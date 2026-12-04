@@ -1,0 +1,503 @@
+package com.pocketap.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.pocketap.core.ApMode
+import com.pocketap.core.Homelab
+import com.pocketap.core.RunState
+import com.pocketap.files.HttpFileServer
+import com.pocketap.net.NetworkScanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val Accent = Color(0xFF7CC4FF)
+private val Ok = Color(0xFF7BD88F)
+private val Warn = Color(0xFFFFB86C)
+private val Bad = Color(0xFFFF6B6B)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppUi(onStart: () -> Unit, onStop: () -> Unit, onVpn: (Boolean) -> Unit, onQuit: () -> Unit) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF2B7FD1), onPrimary = Color.White, background = Color(0xFF0F1419), surface = Color(0xFF0F1419))) {
+        var tab by remember { mutableIntStateOf(0) }
+        val tabs = listOf("Übersicht" to Icons.Default.Home, "Dateien" to Icons.Default.Folder, "Sicherheit" to Icons.Default.Security,
+            "Geräte" to Icons.Default.Devices, "Log" to Icons.AutoMirrored.Filled.List)
+        Scaffold(
+            topBar = {
+                TopAppBar(title = { Text("PocketAP") }, actions = {
+                    IconButton(onClick = onQuit) { Icon(Icons.Default.PowerSettingsNew, "Beenden", tint = Bad) }
+                })
+            },
+            bottomBar = {
+                NavigationBar {
+                    tabs.forEachIndexed { i, (label, icon) ->
+                        NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) }, label = { Text(label, fontSize = 11.sp) })
+                    }
+                }
+            },
+        ) { pad ->
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                when (tab) {
+                    0 -> OverviewScreen(onStart, onStop)
+                    1 -> FilesScreen()
+                    2 -> SecurityScreen(onVpn)
+                    3 -> DevicesScreen()
+                    4 -> LogScreen()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF1B2530))) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, fontWeight = FontWeight.Bold, color = Accent)
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CopyRow(label: String, value: String) {
+    val ctx = LocalContext.current
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 12.sp, color = Color.Gray)
+            Text(value, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
+        }
+        IconButton(onClick = { copy(ctx, value) }) { Icon(Icons.Default.ContentCopy, "Kopieren") }
+    }
+}
+
+private fun copy(ctx: Context, v: String) {
+    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("PocketAP", v))
+    Toast.makeText(ctx, "Kopiert", Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, sub: String? = null, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(label)
+            if (sub != null) Text(sub, fontSize = 12.sp, color = Color.Gray)
+        }
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag("switch:$label"))
+    }
+}
+
+// ============================================================ Übersicht
+@Composable
+private fun OverviewScreen(onStart: () -> Unit, onStop: () -> Unit) {
+    val st by Homelab.status.collectAsState()
+    val s by Homelab.settings.collectAsState()
+    val running = st.state == RunState.RUNNING || st.state == RunState.STARTING
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Section("Status") {
+            val (txt, col) = when (st.state) {
+                RunState.STOPPED -> "Gestoppt" to Color.Gray
+                RunState.STARTING -> "Startet …" to Warn
+                RunState.RUNNING -> "Aktiv" to Ok
+                RunState.ERROR -> "Fehler" to Bad
+            }
+            Text(txt, color = col, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            st.error?.let { Text(it, color = Bad) }
+            Text("Internet (Uplink): ${st.upstream}", color = if (st.upstream == "offline") Warn else Ok)
+            if (st.upstream == "offline") Text("Offline-Modus: Dateiaustausch funktioniert trotzdem.", fontSize = 12.sp, color = Color.Gray)
+            Spacer(Modifier.height(10.dp))
+            if (!running) {
+                Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Access Point starten", fontSize = 17.sp) }
+            } else {
+                Button(onClick = onStop, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Bad)) {
+                    Text("Stoppen", fontSize = 17.sp)
+                }
+            }
+        }
+        if (st.ap.ssid.isNotEmpty()) {
+            Section("WLAN beitreten") {
+                CopyRow("Netzwerkname (SSID)", st.ap.ssid)
+                CopyRow("Passwort", st.ap.passphrase)
+                CopyRow("IP des Handys", st.ap.ip)
+                Text("${st.ap.clients.size} Gerät(e) verbunden", color = Ok)
+                Spacer(Modifier.height(8.dp))
+                Text("Mit der Kamera scannen zum Verbinden:", fontSize = 12.sp, color = Color.Gray)
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QrCode(QrPayload.wifi(st.ap.ssid, st.ap.passphrase), tag = "qr_wifi") }
+            }
+        }
+        if (st.ap.ip.isNotEmpty()) {
+            val ip = st.ap.ip
+            Section("Dateien teilen") {
+                if (s.webEnabled) CopyRow("Browser (alle Geräte, auch iPhone)", "http://$ip:${s.webPort}")
+                if (s.smbEnabled) {
+                    CopyRow("SMB (macOS/Linux/Android-Dateimanager)", "smb://$ip:${s.smbPort}/${s.shareName}")
+                    CopyRow("SMB Benutzer / Passwort", "${s.smbUser} / ${s.smbPassword}")
+                    Text("Windows: Netzlaufwerk über Port ${s.smbPort} erfordert eine Portweiterleitung – einfacher per Browser.", fontSize = 12.sp, color = Color.Gray)
+                    Text("Aktive SMB-Sitzungen: ${st.smbSessions}", fontSize = 13.sp)
+                }
+            }
+            if (s.proxyEnabled) Section("Internet teilen") {
+                Text("Auf dem Gerät im WLAN-Netz unter „Proxy“ eintragen:", fontSize = 13.sp)
+                CopyRow("Proxy manuell (Host:Port)", "$ip:${s.proxyPort}")
+                if (s.webEnabled) CopyRow("oder Proxy automatisch (PAC-URL)", "http://$ip:${s.webPort}/proxy.pac")
+                Text("Funktioniert mit Hotel-WLAN oder Mobilfunk als Uplink. Werbe-/Tracker-Blocking wirkt für alle Geräte.", fontSize = 12.sp, color = Color.Gray)
+            }
+        }
+        if (!running) SettingsSection()
+    }
+}
+
+@Composable
+private fun SettingsSection() {
+    val s by Homelab.settings.collectAsState()
+    Section("Access-Point-Einstellungen") {
+        Text("Modus", fontSize = 12.sp, color = Color.Gray)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = s.apMode == ApMode.WIFI_DIRECT, onClick = { Homelab.update { it.copy(apMode = ApMode.WIFI_DIRECT) } }, label = { Text("Wi-Fi Direct (empfohlen)") })
+            FilterChip(selected = s.apMode == ApMode.LOCAL_ONLY, onClick = { Homelab.update { it.copy(apMode = ApMode.LOCAL_ONLY) } }, label = { Text("Local-Only Hotspot") })
+        }
+        Text(
+            if (s.apMode == ApMode.WIFI_DIRECT) "Eigener Name + Passwort, funktioniert parallel zum Hotel-WLAN und komplett offline."
+            else "Vom System verwaltet; SSID/Passwort werden zufällig vergeben. Kann bestehendes WLAN trennen.",
+            fontSize = 12.sp, color = Color.Gray,
+        )
+        if (s.apMode == ApMode.WIFI_DIRECT) {
+            var name by remember(s.networkName) { mutableStateOf(s.networkName) }
+            var pass by remember(s.passphrase) { mutableStateOf(s.passphrase) }
+            OutlinedTextField(name, { name = it; Homelab.update { c -> c.copy(networkName = it) } }, label = { Text("Name (wird zu DIRECT-PA-…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(pass, { pass = it; if (it.length >= 8) Homelab.update { c -> c.copy(passphrase = it) } },
+                label = { Text("WLAN-Passwort (min. 8 Zeichen)") }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = pass.length < 8)
+            SwitchRow("5 GHz verwenden", s.band5GHz, "Schneller, aber nicht jedes Gerät/Land unterstützt es") { v -> Homelab.update { it.copy(band5GHz = v) } }
+        }
+    }
+    Section("Dienste") {
+        SwitchRow("SMB-Server", s.smbEnabled, "Port ${s.smbPort}") { v -> Homelab.update { it.copy(smbEnabled = v) } }
+        SwitchRow("Web-Dateiserver", s.webEnabled, "Port ${s.webPort}") { v -> Homelab.update { it.copy(webEnabled = v) } }
+        SwitchRow("Internet teilen (Proxy)", s.proxyEnabled, "Port ${s.proxyPort}") { v -> Homelab.update { it.copy(proxyEnabled = v) } }
+        SwitchRow("Nur lesen", s.readOnly, "Andere Geräte können nichts ändern/löschen") { v -> Homelab.update { it.copy(readOnly = v) } }
+        var user by remember(s.smbUser) { mutableStateOf(s.smbUser) }
+        var pw by remember(s.smbPassword) { mutableStateOf(s.smbPassword) }
+        OutlinedTextField(user, { user = it; if (it.isNotBlank()) Homelab.update { c -> c.copy(smbUser = it.trim()) } }, label = { Text("Benutzer (SMB + Web)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(pw, { pw = it; if (it.isNotEmpty()) Homelab.update { c -> c.copy(smbPassword = it) } }, label = { Text("Passwort (SMB + Web)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        SwitchRow("Gastzugang SMB (ohne Passwort)", s.smbGuest) { v -> Homelab.update { it.copy(smbGuest = v) } }
+        SwitchRow("Web-Login verlangen", s.webAuth) { v -> Homelab.update { it.copy(webAuth = v) } }
+        PortField("SMB-Port", s.smbPort, setOf(s.webPort, s.proxyPort)) { p -> Homelab.update { it.copy(smbPort = p) } }
+        PortField("Web-Port", s.webPort, setOf(s.smbPort, s.proxyPort)) { p -> Homelab.update { it.copy(webPort = p) } }
+        PortField("Proxy-Port", s.proxyPort, setOf(s.smbPort, s.webPort)) { p -> Homelab.update { it.copy(proxyPort = p) } }
+    }
+}
+
+@Composable
+private fun PortField(label: String, value: Int, taken: Set<Int>, onChange: (Int) -> Unit) {
+    var t by remember(value) { mutableStateOf(value.toString()) }
+    fun valid(v: String) = v.toIntOrNull()?.let { it in 1025..65535 && it !in taken } ?: false
+    OutlinedTextField(t, { v -> t = v; if (valid(v)) onChange(v.toInt()) }, label = { Text(label) },
+        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+        isError = !valid(t), supportingText = if (!valid(t)) ({ Text("1025–65535, nicht doppelt belegt") }) else null)
+}
+
+// ============================================================ Dateien
+@Composable
+private fun FilesScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dir = remember { Homelab.shareDir(ctx) }
+    var cwd by remember { mutableStateOf(dir) }
+    var files by remember { mutableStateOf(listOf<File>()) }
+    val tick by Homelab.tick.collectAsState()
+    var refresh by remember { mutableIntStateOf(0) }
+    var toDelete by remember { mutableStateOf<File?>(null) }
+    toDelete?.let { f ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text("Löschen?") },
+            text = { Text(if (f.isDirectory) "Ordner „${f.name}“ mit allen Inhalten löschen?" else "„${f.name}“ löschen?") },
+            confirmButton = { TextButton(onClick = { if (f.isDirectory) f.deleteRecursively() else f.delete(); toDelete = null; refresh++ }) { Text("Löschen", color = Bad) } },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Abbrechen") } },
+        )
+    }
+    LaunchedEffect(cwd, tick, refresh) {
+        files = withContext(Dispatchers.IO) { (cwd.listFiles() ?: emptyArray()).sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        scope.launch(Dispatchers.IO) {
+            uris.forEach { importUri(ctx, it, cwd) }
+            withContext(Dispatchers.Main) { refresh++; Toast.makeText(ctx, "${uris.size} Datei(en) importiert", Toast.LENGTH_SHORT).show() }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { picker.launch("*/*") }) { Text("＋ Importieren") }
+            OutlinedButton(onClick = { picker.launch("image/*") }) { Text("Fotos") }
+            if (cwd != dir) OutlinedButton(onClick = { cwd = cwd.parentFile ?: dir }) { Text("⬆ Zurück") }
+        }
+        Text("Freigabe: /${cwd.path.removePrefix(dir.path).trim('/')}", Modifier.padding(horizontal = 12.dp), fontSize = 12.sp, color = Color.Gray)
+        if (files.isEmpty()) Text("Noch keine Dateien. Importiere Fotos oder lade sie von einem anderen Gerät hoch.", Modifier.padding(16.dp), color = Color.Gray)
+        LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(files, key = { it.path }) { f ->
+                Row(Modifier.fillMaxWidth().clickable { if (f.isDirectory) cwd = f else open(ctx, f) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (f.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile, null, tint = Accent)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(f.name, maxLines = 1)
+                        if (f.isFile) Text("${fmtSize(f.length())} · ${SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date(f.lastModified()))}", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    if (f.isFile) {
+                        IconButton(onClick = { scope.launch(Dispatchers.IO) { val ok = exportToDownloads(ctx, f); withContext(Dispatchers.Main) {
+                            Toast.makeText(ctx, if (ok) "In Downloads/PocketAP gespeichert" else "Export fehlgeschlagen", Toast.LENGTH_SHORT).show() } } }) {
+                            Icon(Icons.Default.Save, "Speichern")
+                        }
+                        IconButton(onClick = { share(ctx, f) }) { Icon(Icons.Default.Share, "Teilen") }
+                    }
+                    IconButton(onClick = { toDelete = f }) { Icon(Icons.Default.Delete, "Löschen", tint = Bad) }
+                }
+                HorizontalDivider(color = Color(0xFF263240))
+            }
+        }
+    }
+}
+
+private fun fmtSize(b: Long) = when { b < 1024 -> "$b B"; b < 1 shl 20 -> "${b / 1024} KB"; b < 1 shl 30 -> "%.1f MB".format(b / 1048576.0); else -> "%.2f GB".format(b / 1073741824.0) }
+
+private fun importUri(ctx: Context, uri: Uri, dir: File) {
+    var name = "datei_${System.currentTimeMillis()}"
+    ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0)?.let { name = it.replace('/', '_') }
+    }
+    var target = File(dir, name)
+    var i = 1
+    while (target.exists()) { target = File(dir, name.substringBeforeLast('.') + " ($i)" + (if (name.contains('.')) "." + name.substringAfterLast('.') else "")); i++ }
+    ctx.contentResolver.openInputStream(uri)?.use { inp -> target.outputStream().use { inp.copyTo(it, 64 * 1024) } }
+}
+
+private fun exportToDownloads(ctx: Context, f: File): Boolean = runCatching {
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+        put(MediaStore.MediaColumns.MIME_TYPE, HttpFileServer.mimeOf(f.name).substringBefore(';'))
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/PocketAP")
+    }
+    val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+    ctx.contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o, 64 * 1024) } }
+    true
+}.getOrDefault(false)
+
+private fun uriFor(ctx: Context, f: File) = FileProvider.getUriForFile(ctx, "com.pocketap.files", f)
+
+private fun open(ctx: Context, f: File) {
+    runCatching {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(ctx, f), HttpFileServer.mimeOf(f.name).substringBefore(';'))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }.onFailure { Toast.makeText(ctx, "Keine App zum Öffnen gefunden", Toast.LENGTH_SHORT).show() }
+}
+
+private fun share(ctx: Context, f: File) {
+    val i = Intent(Intent.ACTION_SEND).setType(HttpFileServer.mimeOf(f.name).substringBefore(';'))
+        .putExtra(Intent.EXTRA_STREAM, uriFor(ctx, f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(Intent.createChooser(i, "Teilen"))
+}
+
+// ============================================================ Sicherheit
+@Composable
+private fun SecurityScreen(onVpn: (Boolean) -> Unit) {
+    val s by Homelab.settings.collectAsState()
+    val st by Homelab.status.collectAsState()
+    Homelab.tick.collectAsState().value
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Section("Werbe- & Tracker-Blocking") {
+            SwitchRow("Domain-Blocking aktiv", s.blocking, "${Homelab.blocklist.size} Domains in der Sperrliste") { v -> Homelab.update { it.copy(blocking = v) } }
+            SwitchRow("Eingebaute Liste verwenden", s.useDefaultBlocklist) { v -> Homelab.update { it.copy(useDefaultBlocklist = v) } }
+            var txt by remember(s.customBlocklist) { mutableStateOf(s.customBlocklist) }
+            OutlinedTextField(txt, { txt = it }, label = { Text("Eigene Sperrliste (eine Domain pro Zeile, hosts-Format ok)") },
+                modifier = Modifier.fillMaxWidth().height(160.dp))
+            Button(onClick = { Homelab.update { it.copy(customBlocklist = txt) } }) { Text("Liste übernehmen") }
+            Text("Gilt für alle Geräte, die über den Proxy surfen, und – mit DNS-Filter – für dieses Handy.", fontSize = 12.sp, color = Color.Gray)
+        }
+        Section("DNS-Filter / VPN für dieses Handy") {
+            SwitchRow("DNS-Filter-VPN", st.vpnActive, "Lokales VPN, filtert DNS-Anfragen aller Apps. Endet automatisch beim Schliessen.") { onVpn(it) }
+            Text("Hinweis: „Privates DNS“ in den Android-Einstellungen umgeht den Filter. Es wird keine Systemeinstellung verändert.", fontSize = 12.sp, color = Color.Gray)
+        }
+        Section("VPN-Kette für verbundene Geräte") {
+            var socks by remember(s.upstreamSocks) { mutableStateOf(s.upstreamSocks) }
+            OutlinedTextField(socks, { socks = it }, label = { Text("Upstream-SOCKS5 (host:port), z. B. 127.0.0.1:9050") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { Homelab.update { it.copy(upstreamSocks = socks.trim()) } }) { Text("Übernehmen") }
+            Text("Leitet den gesamten Proxy-Verkehr deiner Geräte über einen SOCKS5-Tunnel (z. B. Orbot/Tor, SSH-Tunnel oder eine VPN-App mit SOCKS). " +
+                "Läuft auf dem Handy eine andere VPN-App, nutzt der Proxy diese automatisch.", fontSize = 12.sp, color = Color.Gray)
+        }
+        Section("Abschottung") {
+            Text("• Dienste lauschen nur im eigenen Access-Point-Netz – nicht im Hotel-WLAN.\n" +
+                "• SMB mit NTLMv2-Login und Signierung, Web-Zugang mit Passwort.\n" +
+                "• Beim Beenden/Wegwischen der App werden AP, Server und VPN entfernt – keine Android-Einstellung bleibt verändert.", fontSize = 13.sp)
+        }
+    }
+}
+
+// ============================================================ Geräte
+@Composable
+private fun DevicesScreen() {
+    val st by Homelab.status.collectAsState()
+    val scan by Homelab.scan.collectAsState()
+    val progress by Homelab.scanProgress.collectAsState()
+    val tick by Homelab.tick.collectAsState()
+    val monitorVersion = Homelab.monitor.version
+    val clients = remember(tick, monitorVersion) { Homelab.monitor.clients.values.sortedByDescending { it.up.get() + it.down.get() } }
+    val scope = rememberCoroutineScope()
+    LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Section("Verbundene Geräte (Wi-Fi Direct)") {
+                if (st.ap.clients.isEmpty()) Text("Keine", color = Color.Gray)
+                st.ap.clients.forEach { Text("• $it") }
+            }
+        }
+        item {
+            Section("Netzwerkscan") {
+                Button(enabled = st.ap.ip.isNotEmpty() && progress < 0, onClick = {
+                    val ip = st.ap.ip
+                    scope.launch(Dispatchers.IO) {
+                        Homelab.scanProgress.value = 0
+                        val res = NetworkScanner.scan(ip) { Homelab.scanProgress.value = it }
+                        Homelab.setScan(res)
+                        Homelab.log("Netzwerkscan: ${res.size} Gerät(e) gefunden")
+                        Homelab.scanProgress.value = -1
+                    }
+                }) { Text(if (progress >= 0) "Scanne … $progress%" else "Netz scannen") }
+                if (progress >= 0) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                if (st.ap.ip.isEmpty()) Text("Erst Access Point starten.", fontSize = 12.sp, color = Color.Gray)
+                scan.forEach { h ->
+                    Spacer(Modifier.height(8.dp))
+                    Text("${h.ip}${h.hostname?.let { " · $it" } ?: ""}  (${h.latencyMs} ms)", fontWeight = FontWeight.Bold)
+                    h.mac?.let { Text("MAC $it", fontSize = 12.sp, color = Color.Gray) }
+                    Text(if (h.openPorts.isEmpty()) "keine offenen Ports" else h.openPorts.joinToString { p -> "$p ${NetworkScanner.PORT_NAMES[p] ?: ""}".trim() },
+                        fontSize = 13.sp, color = if (h.openPorts.any { it in listOf(21, 23, 445, 3389) }) Warn else Color.LightGray)
+                }
+            }
+        }
+        item {
+            Section("Traffic pro Gerät") {
+                if (clients.isEmpty()) Text("Noch kein Verkehr.", color = Color.Gray)
+                clients.forEach { c ->
+                    Text(c.ip, fontWeight = FontWeight.Bold)
+                    Text("↑ ${fmtSize(c.up.get())}  ↓ ${fmtSize(c.down.get())}  · ${c.requests.get()} Verb. · ${c.blocked.get()} blockiert", fontSize = 13.sp)
+                    val top = c.hosts.entries.sortedByDescending { it.value }.take(5).joinToString { "${it.key} (${it.value})" }
+                    if (top.isNotEmpty()) Text("Top: $top", fontSize = 12.sp, color = Color.Gray)
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (clients.isNotEmpty()) OutlinedButton(onClick = { Homelab.monitor.clear() }) { Text("Zurücksetzen") }
+            }
+        }
+    }
+}
+
+// ============================================================ Log
+@Composable
+private fun LogScreen() {
+    val logs by Homelab.logs.collectAsState()
+    val tick by Homelab.tick.collectAsState()
+    val monitorVersion = Homelab.monitor.version
+    val recent = remember(tick, monitorVersion) { Homelab.monitor.recent() }
+    var showConn by remember { mutableStateOf(true) }
+    Column {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = showConn, onClick = { showConn = true }, label = { Text("Verbindungen") })
+            FilterChip(selected = !showConn, onClick = { showConn = false }, label = { Text("Ereignisse") })
+        }
+        val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.GERMANY) }
+        LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+            if (showConn) {
+                items(recent) { r ->
+                    Text("${fmt.format(Date(r.time))} ${r.client} ${r.kind} ${r.host}:${r.port}" +
+                        (if (r.blocked) "  ⛔ blockiert" else "  ↑${fmtSize(r.up)} ↓${fmtSize(r.down)}"),
+                        fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = if (r.blocked) Bad else Color.LightGray)
+                }
+            } else {
+                items(logs) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+            }
+        }
+    }
+}

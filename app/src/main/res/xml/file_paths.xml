@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="share" path="Share/" />
+    <files-path name="share_int" path="Share/" />
+</paths>
