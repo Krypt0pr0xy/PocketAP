@@ -223,15 +223,18 @@ private fun OverviewScreen(onStart: () -> Unit, onStop: () -> Unit) {
         if (running && st.endpoints.isEmpty() && st.state != RunState.STARTING) Section("Warte auf Netzwerk") {
             Text("Noch keine Schnittstelle aktiv. USB-Tethering in Android einschalten oder eine USB-Netzwerkkarte anschliessen.", fontSize = 13.sp)
         }
-        st.endpoints.forEach { e -> EndpointSection(e, s, st.smbSessions) }
+        st.endpoints.groupBy { it.name }.values.forEach { g -> EndpointSection(g, s, st.smbSessions) }
+        RtlSection(st, s, running)
         if (!running) SettingsSection()
     }
 }
 
+/** Access to the services over one interface: URLs for its IPv4 address, then its IPv6 addresses. */
 @Composable
-private fun EndpointSection(e: NetIf, s: Settings, sessions: Int) {
-    val ip = e.ip
-    Section("Zugriff über ${e.kind.label} · $ip") {
+private fun EndpointSection(group: List<NetIf>, s: Settings, sessions: Int) {
+    val main = group.firstOrNull { !it.v6 } ?: group.firstOrNull { !it.linkLocal } ?: group.first()
+    val ip = main.urlHost
+    Section("Zugriff über ${main.kind.label} · ${main.ip.substringBefore('%')}") {
         if (s.webEnabled) CopyRow("Browser (alle Geräte, auch iPhone)", "http://$ip:${s.webPort}")
         if (s.smbEnabled) {
             CopyRow("SMB (macOS/Linux/Android-Dateimanager)", "smb://$ip:${s.smbPort}/${s.shareName}")
@@ -241,11 +244,44 @@ private fun EndpointSection(e: NetIf, s: Settings, sessions: Int) {
         }
         if (s.proxyEnabled) {
             Spacer(Modifier.height(6.dp))
-            Text(if (e.kind == IfKind.USB_TETHER) "Internet hat der PC über USB-Tethering bereits. Proxy nur für Werbe-Blocking nötig:"
+            Text(if (main.kind == IfKind.USB_TETHER) "Internet hat der PC über USB-Tethering bereits. Proxy nur für Werbe-Blocking nötig:"
                 else "Internet teilen – auf dem Gerät unter „Proxy“ eintragen:", fontSize = 13.sp)
             CopyRow("Proxy manuell (Host:Port)", "$ip:${s.proxyPort}")
             if (s.webEnabled) CopyRow("oder Proxy automatisch (PAC-URL)", "http://$ip:${s.webPort}/proxy.pac")
         }
+        val v6 = group.filter { it.v6 && it !== main }
+        if (v6.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text("IPv6", fontSize = 12.sp, color = TextDim)
+            v6.forEach { e ->
+                val h = if (e.linkLocal) "[${e.ip.substringBefore('%')}%…]" else e.urlHost
+                if (s.webEnabled && !e.linkLocal) CopyRow("Browser (IPv6)", "http://$h:${s.webPort}")
+                else CopyRow(if (e.linkLocal) "Link-Local (mit eigener Schnittstelle, z. B. %wlan0)" else "IPv6-Adresse", e.ip.substringBefore('%'))
+            }
+        }
+    }
+}
+
+/** rtl_tcp server for an RTL-SDR stick on the USB port. */
+@Composable
+private fun RtlSection(st: com.pocketap.core.Status, s: Settings, running: Boolean) {
+    val ctx = LocalContext.current
+    Section("RTL-SDR-Server (rtl_tcp)") {
+        SwitchRow("RTL-SDR-Stick im Netz freigeben", s.rtlEnabled, "Stick per USB-OTG anstecken · Port ${s.rtlPort}") { v -> Homelab.update { it.copy(rtlEnabled = v) } }
+        if (!s.rtlEnabled) return@Section
+        val r = st.rtl
+        if (running) {
+            Text(r.stick?.let { "Stick bereit · Tuner $it" } ?: (r.note ?: "Suche Stick …"), color = if (r.stick != null) Ok else Warn, fontSize = 13.sp)
+            if (r.client != null) Text("Verbunden: ${r.client} · ${fmtSize(r.bytesPerSec)}/s", color = Ok, fontSize = 13.sp)
+            else if (r.stick != null) Text("Wartet auf Client (ein Client gleichzeitig)", fontSize = 13.sp, color = TextDim)
+            st.endpoints.filter { !it.linkLocal }.forEach { e -> CopyRow("rtl_tcp über ${e.kind.label}${if (e.v6) " (IPv6)" else ""}", "${e.urlHost}:${s.rtlPort}") }
+            if (r.stick == null) OutlinedButton(onClick = {
+                com.pocketap.net.RtlTcpServer.init(ctx); com.pocketap.net.RtlTcpServer.ensureStick()
+            }) { Text("Stick erneut suchen") }
+        } else Text("Startet zusammen mit PocketAP.", fontSize = 12.sp, color = TextDim)
+        Text("Auf dem anderen Gerät z. B. SDR++, SDR#, GQRX oder eine rtl_tcp-App: Quelle „RTL-TCP“, Adresse und Port von oben eintragen.",
+            fontSize = 12.sp, color = TextDim)
+        PortField("rtl_tcp-Port", s.rtlPort, setOf(s.smbPort, s.webPort, s.proxyPort)) { p -> Homelab.update { it.copy(rtlPort = p) } }
     }
 }
 
@@ -290,9 +326,9 @@ private fun SettingsSection() {
         OutlinedTextField(pw, { pw = it; if (it.isNotEmpty()) Homelab.update { c -> c.copy(smbPassword = it) } }, label = { Text("Passwort (SMB + Web)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         SwitchRow("Gastzugang SMB (ohne Passwort)", s.smbGuest) { v -> Homelab.update { it.copy(smbGuest = v) } }
         SwitchRow("Web-Login verlangen", s.webAuth) { v -> Homelab.update { it.copy(webAuth = v) } }
-        PortField("SMB-Port", s.smbPort, setOf(s.webPort, s.proxyPort)) { p -> Homelab.update { it.copy(smbPort = p) } }
-        PortField("Web-Port", s.webPort, setOf(s.smbPort, s.proxyPort)) { p -> Homelab.update { it.copy(webPort = p) } }
-        PortField("Proxy-Port", s.proxyPort, setOf(s.smbPort, s.webPort)) { p -> Homelab.update { it.copy(proxyPort = p) } }
+        PortField("SMB-Port", s.smbPort, setOf(s.webPort, s.proxyPort, s.rtlPort)) { p -> Homelab.update { it.copy(smbPort = p) } }
+        PortField("Web-Port", s.webPort, setOf(s.smbPort, s.proxyPort, s.rtlPort)) { p -> Homelab.update { it.copy(webPort = p) } }
+        PortField("Proxy-Port", s.proxyPort, setOf(s.smbPort, s.webPort, s.rtlPort)) { p -> Homelab.update { it.copy(proxyPort = p) } }
     }
 }
 
@@ -473,7 +509,8 @@ private fun DevicesScreen() {
         }
     }
     var scanTarget by remember { mutableStateOf<String?>(null) }
-    val target = st.endpoints.firstOrNull { it.ip == scanTarget } ?: st.endpoints.firstOrNull()
+    val scanEps = st.endpoints.filter { !it.v6 }  // IPv6 subnets are far too large to sweep
+    val target = scanEps.firstOrNull { it.ip == scanTarget } ?: scanEps.firstOrNull()
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Section("Schnittstellen & USB") {
@@ -511,8 +548,8 @@ private fun DevicesScreen() {
         }
         item {
             Section("Netzwerkscan") {
-                if (st.endpoints.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    st.endpoints.forEach { e -> FilterChip(selected = e == target, onClick = { scanTarget = e.ip }, label = { Text(e.kind.label.substringBefore(' ')) }) }
+                if (scanEps.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    scanEps.forEach { e -> FilterChip(selected = e == target, onClick = { scanTarget = e.ip }, label = { Text(e.kind.label.substringBefore(' ')) }) }
                 }
                 Button(enabled = target != null && progress < 0, onClick = {
                     val ip = target?.ip ?: return@Button
@@ -526,6 +563,7 @@ private fun DevicesScreen() {
                 }) { Text(if (progress >= 0) "Scanne … $progress%" else "Netz scannen") }
                 if (progress >= 0) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
                 if (target == null) Text("Erst PocketAP starten.", fontSize = 12.sp, color = TextDim)
+                else Text("Scannt das IPv4-Subnetz (IPv6-Netze sind zu gross für einen Scan).", fontSize = 12.sp, color = TextDim)
                 scan.forEach { h ->
                     Spacer(Modifier.height(8.dp))
                     Text("${h.ip}${h.hostname?.let { " · $it" } ?: ""}  (${h.latencyMs} ms)", fontWeight = FontWeight.Bold)

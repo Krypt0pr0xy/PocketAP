@@ -1,6 +1,6 @@
 package com.pocketap.security
 
-/** Helpers to parse DNS queries out of raw IPv4/UDP packets and build replies (pure JVM). */
+/** Helpers to parse DNS queries out of raw IPv4/IPv6 UDP packets and build replies (pure JVM). */
 object DnsPacket {
 
     data class Query(
@@ -8,6 +8,52 @@ object DnsPacket {
         val srcPort: Int, val dstPort: Int,
         val dns: ByteArray, val name: String, val qtype: Int,
     )
+
+    /** IPv4 or IPv6 packet from the tunnel. */
+    fun parseUdp(p: ByteArray, len: Int): Query? = when (if (len > 0) p[0].toInt() ushr 4 else 0) {
+        4 -> parseIpv4Udp(p, len)
+        6 -> parseIpv6Udp(p, len)
+        else -> null
+    }
+
+    /** IPv6 + UDP (no extension headers: DNS queries from the resolver never carry them). */
+    fun parseIpv6Udp(p: ByteArray, len: Int): Query? {
+        if (len < 48 || (p[0].toInt() ushr 4) != 6 || p[6].toInt() != 17) return null
+        val total = minOf(len, 40 + u16(p, 4))
+        if (total < 48) return null
+        val srcPort = u16(p, 40); val dstPort = u16(p, 42)
+        if (dstPort != 53) return null
+        val dns = p.copyOfRange(48, total)
+        val (name, qtype) = questionName(dns) ?: return null
+        return Query(p.copyOfRange(8, 24), p.copyOfRange(24, 40), srcPort, dstPort, dns, name, qtype)
+    }
+
+    /** Reply packet in the family of the addresses (4 or 16 bytes). */
+    fun buildUdp(src: ByteArray, dst: ByteArray, srcPort: Int, dstPort: Int, payload: ByteArray): ByteArray =
+        if (src.size == 16) buildIpv6Udp(src, dst, srcPort, dstPort, payload) else buildIpv4Udp(src, dst, srcPort, dstPort, payload)
+
+    /** IPv6/UDP packet; the UDP checksum is mandatory in IPv6. */
+    fun buildIpv6Udp(src: ByteArray, dst: ByteArray, srcPort: Int, dstPort: Int, payload: ByteArray): ByteArray {
+        val ul = 8 + payload.size
+        val p = ByteArray(40 + ul)
+        p[0] = 0x60; p[4] = (ul shr 8).toByte(); p[5] = ul.toByte(); p[6] = 17; p[7] = 64
+        System.arraycopy(src, 0, p, 8, 16); System.arraycopy(dst, 0, p, 24, 16)
+        p[40] = (srcPort shr 8).toByte(); p[41] = srcPort.toByte()
+        p[42] = (dstPort shr 8).toByte(); p[43] = dstPort.toByte()
+        p[44] = (ul shr 8).toByte(); p[45] = ul.toByte()
+        System.arraycopy(payload, 0, p, 48, payload.size)
+        var sum = 0L
+        for (i in 8 until 40 step 2) sum += u16(p, i)          // pseudo header: addresses
+        sum += ul.toLong() + 17                                 // length + next header
+        var i = 40
+        while (i + 1 < p.size) { sum += u16(p, i); i += 2 }
+        if (i < p.size) sum += (p[i].toInt() and 0xff) shl 8
+        while (sum ushr 16 != 0L) sum = (sum and 0xffff) + (sum ushr 16)
+        var cs = (sum.inv() and 0xffff).toInt()
+        if (cs == 0) cs = 0xffff
+        p[46] = (cs shr 8).toByte(); p[47] = cs.toByte()
+        return p
+    }
 
     fun parseIpv4Udp(p: ByteArray, len: Int): Query? {
         if (len < 28) return null

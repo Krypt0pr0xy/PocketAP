@@ -69,8 +69,8 @@ class ProxyServer(
             val target = parts[1]
 
             if (method == "CONNECT") {
-                val host = target.substringBeforeLast(':').trim('[', ']')
-                val port = target.substringAfterLast(':').toIntOrNull() ?: 443
+                val (host, p) = Interfaces.splitHostPort(target)
+                val port = p ?: 443
                 if (blockingEnabled && blocklist.isBlocked(host)) {
                     monitor.record(ConnRecord(System.currentTimeMillis(), ip, host, port, "CONNECT", true))
                     cout.write("HTTP/1.1 403 Blocked by PocketAP\r\nContent-Length: 0\r\n\r\n".toByteArray()); cout.flush()
@@ -86,8 +86,9 @@ class ProxyServer(
             } else {
                 val uri = try { URI(target) } catch (e: Exception) { null }
                 val hostHeader = lines.firstOrNull { it.startsWith("Host:", true) }?.substringAfter(':')?.trim()
-                val host = uri?.host ?: hostHeader?.substringBefore(':') ?: return
-                val port = if (uri != null && uri.port > 0) uri.port else hostHeader?.substringAfter(':', "")?.toIntOrNull() ?: 80
+                val hh = hostHeader?.let { Interfaces.splitHostPort(it) }
+                val host = uri?.host?.trim('[', ']') ?: hh?.first ?: return
+                val port = if (uri != null && uri.port > 0) uri.port else hh?.second ?: 80
                 if (blockingEnabled && blocklist.isBlocked(host)) {
                     monitor.record(ConnRecord(System.currentTimeMillis(), ip, host, port, "HTTP", true))
                     val body = "Blocked by PocketAP: $host"
@@ -131,8 +132,14 @@ class ProxyServer(
         val o = s.getOutputStream(); val i = s.getInputStream()
         o.write(byteArrayOf(5, 1, 0)); o.flush()
         if (i.read() != 5 || i.read() != 0) throw IOException("SOCKS5 handshake failed")
-        val hb = host.toByteArray()
-        o.write(byteArrayOf(5, 1, 0, 3, hb.size.toByte()) + hb + byteArrayOf((port shr 8).toByte(), port.toByte())); o.flush()
+        // numeric IPv4/IPv6 targets as address (ATYP 1/4), names as domain (ATYP 3)
+        val lit = Interfaces.bytes(host)
+        val addr = when (lit?.size) {
+            4 -> byteArrayOf(1) + lit
+            16 -> byteArrayOf(4) + lit
+            else -> host.toByteArray().let { byteArrayOf(3, it.size.toByte()) + it }
+        }
+        o.write(byteArrayOf(5, 1, 0) + addr + byteArrayOf((port shr 8).toByte(), port.toByte())); o.flush()
         val hdr = ByteArray(4)
         readFully(i, hdr)
         if (hdr[1].toInt() != 0) throw IOException("SOCKS5 connect failed: ${hdr[1]}")

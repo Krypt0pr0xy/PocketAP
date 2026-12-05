@@ -54,7 +54,7 @@ class UiTest {
         Homelab.init(ApplicationProvider.getApplicationContext())
         com.pocketap.ui.AppTheme.load(ApplicationProvider.getApplicationContext())
         com.pocketap.ui.AppTheme.set(com.pocketap.ui.ThemeStyle.STANDARD, com.pocketap.ui.ThemeMode.DARK)
-        Homelab.updateSettings(Settings(passphrase = "urlaub2026", smbPassword = "foto1234"))
+        Homelab.updateSettings(Settings(passphrase = "urlaub2026", smbPassword = "foto1234", rtlEnabled = true))
         Homelab.setStatus { Status() }
         Homelab.setScan(emptyList())
         Homelab.monitor.clear()
@@ -70,7 +70,8 @@ class UiTest {
         it.copy(
             state = RunState.RUNNING, upstream = "WLAN", smbSessions = 1,
             ap = ApInfo("DIRECT-PA-PocketAP", "urlaub2026", "192.168.49.1", "p2p-wlan0-0", listOf("Pixel 8 (aa:bb:cc:dd:ee:ff)")),
-            endpoints = listOf(NetIf("p2p-wlan0-0", "192.168.49.1", 24, IfKind.AP, true)),
+            endpoints = listOf(NetIf("p2p-wlan0-0", "192.168.49.1", 24, IfKind.AP, true), NetIf("p2p-wlan0-0", "fe80::1%p2p-wlan0-0", 64, IfKind.AP, true)),
+            rtl = com.pocketap.core.RtlInfo(stick = "R820T", client = "192.168.49.23", bytesPerSec = 4_096_000),
         )
     }
 

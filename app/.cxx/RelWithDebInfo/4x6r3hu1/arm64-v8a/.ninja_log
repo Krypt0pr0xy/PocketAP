@@ -1,0 +1,21 @@
+# ninja log v5
+9	135	1796502980095104508	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/strerror.c.o	80cff36f69eae3fb
+1	155	1796502980118105075	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/hotplug.c.o	8788df9802c973bb
+5	179	1796502980139105592	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/sync.c.o	596a86d636da6ffa
+1	195	1796502980158106060	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/os/linux_netlink.c.o	e119dedcdc264235
+155	239	1796502980203107168	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/os/threads_posix.c.o	e60447ae0b71a04c
+5	291	1796502980253108399	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/io.c.o	b1e00b20ca72f2c8
+136	293	1796502980254108424	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/os/events_posix.c.o	3574d855f44dcaae
+240	346	1796502980310109803	CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc0012.c.o	cc4f62940fb39ed4
+292	427	1796502980393111847	CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc0013.c.o	650179b6c6cd41e2
+179	492	1796502980445113127	CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_e4k.c.o	c1844217d9d5371c
+428	505	1796502980471113768	CMakeFiles/pocketap.dir/rtl_jni.c.o	8ed7586bb6c5edd1
+1	516	1796502980481114014	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/descriptor.c.o	4fd08f435173912a
+1	530	1796502980495114359	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/core.c.o	79a95dd6be83faa8
+293	530	1796502980483114063	CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc2580.c.o	8299c9670001e11
+346	607	1796502980573116280	CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_r82xx.c.o	5077c70f7cf85b17
+196	676	1796502980641117954	CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/librtlsdr.c.o	332dc22f809aeda7
+11	834	1796502980796121771	CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/os/linux_usbfs.c.o	c33843739148e9e1
+835	887	1796502980852123150	libusb1.a	b9b85dddf2b32c6d
+887	897	1796502980863123421	librtlsdr.a	7afe38c23de3501a
+897	925	1796502980892124135	/root/PocketAP+/app/build/intermediates/cxx/RelWithDebInfo/4x6r3hu1/obj/arm64-v8a/libpocketap.so	6a49b3b5f816de18

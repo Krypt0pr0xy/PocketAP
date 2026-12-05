@@ -84,6 +84,11 @@ class HomelabService : Service() {
 
     private fun startAll() {
         started = true
+        com.pocketap.net.RtlTcpServer.init(this)
+        com.pocketap.net.RtlTcpServer.log = Homelab::log
+        com.pocketap.net.RtlTcpServer.onState = { r ->
+            Homelab.setStatus { it.copy(rtl = com.pocketap.core.RtlInfo(r.stick, r.client, r.bytesPerSec, r.note)) }
+        }
         Homelab.setStatus { it.copy(state = RunState.STARTING, error = null) }
         Homelab.log("Starte PocketAP …")
         startHotspot()
@@ -132,7 +137,7 @@ class HomelabService : Service() {
 
     @Synchronized private fun refresh() {
         val s = Homelab.settings.value
-        endpoints.sync(EndpointPolicy.desired(Interfaces.list(), apIp, s))
+        endpoints.sync(EndpointPolicy.desired(Interfaces.list(), apIp, s, Homelab.status.value.ap.iface))
         val eps = endpoints.endpoints()
         val sessions = endpoints.each { (it as? ServerSet)?.smb?.sessions ?: 0 }.sum()
         Homelab.setStatus { it.copy(upstream = upstreamType(), endpoints = eps, smbSessions = sessions) }
@@ -140,7 +145,7 @@ class HomelabService : Service() {
         val ap = Homelab.status.value.ap
         val text = buildString {
             if (ap.ssid.isNotEmpty()) append("${ap.ssid} · ${ap.clients.size} Gerät(e)")
-            eps.filter { it.kind != com.pocketap.net.IfKind.AP }.forEach { if (isNotEmpty()) append(" · "); append("${it.kind.label} ${it.ip}") }
+            eps.filter { it.kind != com.pocketap.net.IfKind.AP && !it.v6 }.forEach { if (isNotEmpty()) append(" · "); append("${it.kind.label} ${it.ip}") }
             if (isEmpty()) append(if (s.apMode == ApMode.NONE) "Warte auf USB/Ethernet …" else "Startet …")
         }
         if (text != lastNotification) {
@@ -180,10 +185,11 @@ class HomelabService : Service() {
     override fun onDestroy() {
         scope.cancel()
         endpoints.closeAll()
+        com.pocketap.net.RtlTcpServer.stopAll()
         hotspot?.stop(); hotspot = null
         apIp = null
         DnsVpnService.stop(this)
-        Homelab.setStatus { it.copy(state = RunState.STOPPED, ap = ApInfo(), smbSessions = 0, error = null, endpoints = emptyList()) }
+        Homelab.setStatus { it.copy(state = RunState.STOPPED, ap = ApInfo(), smbSessions = 0, error = null, endpoints = emptyList(), rtl = com.pocketap.core.RtlInfo()) }
         Homelab.log("PocketAP gestoppt – alle Änderungen zurückgesetzt")
         super.onDestroy()
     }

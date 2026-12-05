@@ -35,6 +35,11 @@ class DnsVpnService : VpnService() {
             .addAddress(TUN_ADDR, 32)
             .addRoute(DNS_ADDR, 32)
             .addDnsServer(DNS_ADDR)
+            // IPv6 too: without an IPv6 address Android blocks all IPv6 traffic while the VPN runs;
+            // only the DNS address is routed, everything else keeps using the real network
+            .addAddress(TUN_ADDR6, 128)
+            .addRoute(DNS_ADDR6, 128)
+            .addDnsServer(DNS_ADDR6)
             .setBlocking(true)
         runCatching { builder.addDisallowedApplication(packageName) }
         tun = builder.establish()
@@ -52,7 +57,8 @@ class DnsVpnService : VpnService() {
         for (n in cm.allNetworks) {
             val caps = cm.getNetworkCapabilities(n) ?: continue
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-            val dns = cm.getLinkProperties(n)?.dnsServers?.firstOrNull { it.address.size == 4 } ?: continue
+            val servers = cm.getLinkProperties(n)?.dnsServers.orEmpty()
+            val dns = servers.firstOrNull { it.address.size == 4 } ?: servers.firstOrNull() ?: continue
             return dns to n
         }
         return InetAddress.getByName("9.9.9.9") to null
@@ -66,10 +72,10 @@ class DnsVpnService : VpnService() {
         while (running) {
             val n = try { input.read(buf) } catch (e: Exception) { break }
             if (n <= 0) continue
-            val q = DnsPacket.parseIpv4Udp(buf, n) ?: continue
+            val q = DnsPacket.parseUdp(buf, n) ?: continue
             if (Homelab.settings.value.blocking && Homelab.blocklist.isBlocked(q.name)) {
                 Homelab.monitor.record(ConnRecord(System.currentTimeMillis(), "Dieses Handy", q.name, 53, "DNS", true))
-                val reply = DnsPacket.buildIpv4Udp(q.dstIp, q.srcIp, 53, q.srcPort, DnsPacket.blockedReply(q.dns))
+                val reply = DnsPacket.buildUdp(q.dstIp, q.srcIp, 53, q.srcPort, DnsPacket.blockedReply(q.dns))
                 synchronized(output) { runCatching { output.write(reply) } }
                 continue
             }
@@ -83,7 +89,7 @@ class DnsVpnService : VpnService() {
                         val rb = ByteArray(4096)
                         val rp = DatagramPacket(rb, rb.size)
                         s.receive(rp)
-                        val reply = DnsPacket.buildIpv4Udp(q.dstIp, q.srcIp, 53, q.srcPort, rb.copyOf(rp.length))
+                        val reply = DnsPacket.buildUdp(q.dstIp, q.srcIp, 53, q.srcPort, rb.copyOf(rp.length))
                         synchronized(output) { output.write(reply) }
                     }
                 } catch (_: Exception) { /* timeout / offline */ }
@@ -106,6 +112,8 @@ class DnsVpnService : VpnService() {
         const val ACTION_STOP = "com.pocketap.STOP_VPN"
         private const val TUN_ADDR = "10.111.222.1"
         private const val DNS_ADDR = "10.111.222.2"
+        private const val TUN_ADDR6 = "fd70:6f63:6b65::1"
+        private const val DNS_ADDR6 = "fd70:6f63:6b65::2"
 
         fun stop(ctx: Context) {
             if (Homelab.status.value.vpnActive) runCatching { ctx.startService(Intent(ctx, DnsVpnService::class.java).setAction(ACTION_STOP)) }

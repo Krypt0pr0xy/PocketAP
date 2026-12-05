@@ -39,6 +39,8 @@ data class Settings(
     val upstreamSocks: String = "",
     val serveUsb: Boolean = true,
     val serveEthernet: Boolean = false,
+    val rtlEnabled: Boolean = false,
+    val rtlPort: Int = 1234,
 )
 
 data class ApInfo(
@@ -59,6 +61,15 @@ data class Status(
     val smbSessions: Int = 0,
     val vpnActive: Boolean = false,
     val endpoints: List<NetIf> = emptyList(),
+    val rtl: RtlInfo = RtlInfo(),
+)
+
+/** rtl_tcp server state: stick (tuner name) or null, connected client, data rate. */
+data class RtlInfo(
+    val stick: String? = null,
+    val client: String? = null,
+    val bytesPerSec: Long = 0,
+    val note: String? = null,
 )
 
 /** Process-wide state. Everything lives inside the app; nothing is written to system settings. */
@@ -111,6 +122,8 @@ object Homelab {
             upstreamSocks = p.getString("upstreamSocks", "")!!,
             serveUsb = p.getBoolean("serveUsb", true),
             serveEthernet = p.getBoolean("serveEthernet", false),
+            rtlEnabled = p.getBoolean("rtlEnabled", false),
+            rtlPort = p.getInt("rtlPort", 1234),
         )
         if (s.passphrase.length < 8) s = s.copy(passphrase = randomSecret(10))
         if (s.smbPassword.isEmpty()) s = s.copy(smbPassword = randomSecret(8))
@@ -129,6 +142,7 @@ object Homelab {
             putInt("proxyPort", s.proxyPort); putBoolean("blocking", s.blocking); putString("customBlocklist", s.customBlocklist)
             putBoolean("useDefaultBlocklist", s.useDefaultBlocklist); putString("upstreamSocks", s.upstreamSocks)
             putBoolean("serveUsb", s.serveUsb); putBoolean("serveEthernet", s.serveEthernet)
+            putBoolean("rtlEnabled", s.rtlEnabled); putInt("rtlPort", s.rtlPort)
             apply()
         }
     }

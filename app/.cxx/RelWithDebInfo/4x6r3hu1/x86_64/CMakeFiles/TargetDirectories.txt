@@ -1,0 +1,5 @@
+/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/x86_64/CMakeFiles/usb1.dir
+/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/x86_64/CMakeFiles/rtlsdr.dir
+/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/x86_64/CMakeFiles/pocketap.dir
+/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/x86_64/CMakeFiles/edit_cache.dir
+/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/x86_64/CMakeFiles/rebuild_cache.dir

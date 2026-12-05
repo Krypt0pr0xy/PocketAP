@@ -15,11 +15,14 @@ import java.net.InetSocketAddress
 
 /** Which interfaces the services should listen on, according to the settings. */
 object EndpointPolicy {
-    fun desired(all: List<NetIf>, apIp: String?, s: Settings): List<NetIf> = all.filter { nif ->
-        nif.up && when (nif.kind) {
-            IfKind.AP -> nif.ip == apIp
-            IfKind.USB_TETHER -> s.serveUsb
-            IfKind.ETHERNET -> s.serveEthernet
+    /** IPv4 and IPv6 addresses of the AP interface ([apIface]) count as AP endpoints. */
+    fun desired(all: List<NetIf>, apIp: String?, s: Settings, apIface: String? = null): List<NetIf> = all.filter { nif ->
+        nif.up && when {
+            nif.ip == apIp -> true
+            !apIface.isNullOrEmpty() && nif.name == apIface -> apIp != null
+            nif.kind == IfKind.AP -> false
+            nif.kind == IfKind.USB_TETHER -> s.serveUsb
+            nif.kind == IfKind.ETHERNET -> s.serveEthernet
             else -> false // never on hotel Wi-Fi, mobile or VPN uplinks
         }
     } + (if (apIp != null && all.none { it.ip == apIp }) listOf(NetIf("ap", apIp, 24, IfKind.AP, true)) else emptyList())
@@ -41,6 +44,7 @@ class ServerSet(val nif: NetIf, private val d: ServerDeps) : AutoCloseable {
     var smb: SmbServer? = null; private set
     var proxy: ProxyServer? = null; private set
     var web: HttpFileServer? = null; private set
+    private var rtlPort = -1
 
     fun start(): ServerSet {
         val s = d.settings()
@@ -73,6 +77,10 @@ class ServerSet(val nif: NetIf, private val d: ServerDeps) : AutoCloseable {
                 it.start(s.webPort, nif.ip)
             }
         }.onFailure { d.log("Web-Server auf $where fehlgeschlagen: ${it.message}") }
+        if (s.rtlEnabled) runCatching {
+            com.pocketap.net.RtlTcpServer.listen(nif.ip, s.rtlPort, filter)
+            rtlPort = s.rtlPort
+        }.onFailure { d.log("rtl_tcp auf $where fehlgeschlagen: ${it.message}") }
         d.log("Dienste aktiv auf $where")
         return this
     }
@@ -84,16 +92,37 @@ class ServerSet(val nif: NetIf, private val d: ServerDeps) : AutoCloseable {
         web?.readOnly = s.readOnly
         web?.credentials = if (s.webAuth) s.smbUser to s.smbPassword else null
         smb?.config = d.smbConfig()
+        // rtl_tcp can be switched on/off and moved to another port while running
+        val want = if (s.rtlEnabled) s.rtlPort else -1
+        if (want != rtlPort) {
+            if (rtlPort > 0) com.pocketap.net.RtlTcpServer.unlisten(nif.ip, rtlPort)
+            rtlPort = -1
+            if (want > 0) runCatching {
+                com.pocketap.net.RtlTcpServer.listen(nif.ip, want) { Interfaces.inSubnet(it, nif.ip, nif.prefix) }
+                rtlPort = want
+            }.onFailure { d.log("rtl_tcp auf ${nif.ip} fehlgeschlagen: ${it.message}") }
+        }
     }
 
     override fun close() {
         smb?.stop(); proxy?.stop(); web?.stop()
+        if (rtlPort > 0) com.pocketap.net.RtlTcpServer.unlisten(nif.ip, rtlPort)
         smb = null; proxy = null; web = null
         d.log("Dienste beendet auf ${nif.kind.label} ${nif.ip}")
     }
 
     companion object {
         fun pac(nif: NetIf, port: Int): String {
+            if (nif.v6) {
+                val ip = nif.ip.substringBefore('%')
+                return """
+                    function FindProxyForURL(url, host) {
+                      if (isPlainHostName(host) || host == "$ip" || host == "[$ip]")
+                        return "DIRECT";
+                      return "PROXY ${nif.urlHost}:$port";
+                    }
+                """.trimIndent()
+            }
             val mask = if (nif.prefix >= 32) "255.255.255.255" else {
                 val m = -1 shl (32 - nif.prefix); "${(m ushr 24) and 255}.${(m ushr 16) and 255}.${(m ushr 8) and 255}.${m and 255}"
             }
@@ -108,7 +137,7 @@ class ServerSet(val nif: NetIf, private val d: ServerDeps) : AutoCloseable {
 
         fun parseSocks(v: String): InetSocketAddress? {
             val t = v.trim(); if (t.isEmpty()) return null
-            val host = t.substringBeforeLast(':'); val port = t.substringAfterLast(':').toIntOrNull() ?: return null
+            val (host, p) = Interfaces.splitHostPort(t); val port = p ?: return null
             return runCatching { InetSocketAddress(host, port) }.getOrNull()
         }
     }

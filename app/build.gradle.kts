@@ -18,13 +18,16 @@ val selfUpdate = providers.gradleProperty("selfUpdate").map { it != "false" }.ge
 android {
     namespace = "com.pocketap"
     compileSdk = 35
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.pocketap"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        externalNativeBuild { cmake { arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON" } }
         manifestPlaceholders["buildId"] = providers.gradleProperty("buildId").getOrElse("0")
     }
 
@@ -48,6 +51,8 @@ android {
             signingConfig = if (signing.isNotEmpty()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
+    // librtlsdr + libusb for the rtl_tcp server (app/src/main/cpp)
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

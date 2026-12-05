@@ -1,0 +1,87 @@
+[
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/core.c.o -c /root/PocketAP+/third_party/libusb/libusb/core.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/core.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/descriptor.c.o -c /root/PocketAP+/third_party/libusb/libusb/descriptor.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/descriptor.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/hotplug.c.o -c /root/PocketAP+/third_party/libusb/libusb/hotplug.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/hotplug.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/io.c.o -c /root/PocketAP+/third_party/libusb/libusb/io.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/io.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/sync.c.o -c /root/PocketAP+/third_party/libusb/libusb/sync.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/sync.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/strerror.c.o -c /root/PocketAP+/third_party/libusb/libusb/strerror.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/strerror.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/os/linux_usbfs.c.o -c /root/PocketAP+/third_party/libusb/libusb/os/linux_usbfs.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/os/linux_usbfs.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/os/linux_netlink.c.o -c /root/PocketAP+/third_party/libusb/libusb/os/linux_netlink.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/os/linux_netlink.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/os/events_posix.c.o -c /root/PocketAP+/third_party/libusb/libusb/os/events_posix.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/os/events_posix.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/android -I/root/PocketAP+/app/src/main/cpp/gen -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/usb1.dir/root/PocketAP+/third_party/libusb/libusb/os/threads_posix.c.o -c /root/PocketAP+/third_party/libusb/libusb/os/threads_posix.c",
+  "file": "/root/PocketAP+/third_party/libusb/libusb/os/threads_posix.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -DDETACH_KERNEL_DRIVER=1 -Drtlsdr_STATIC -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/rtl-sdr/include -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/librtlsdr.c.o -c /root/PocketAP+/third_party/rtl-sdr/src/librtlsdr.c",
+  "file": "/root/PocketAP+/third_party/rtl-sdr/src/librtlsdr.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -DDETACH_KERNEL_DRIVER=1 -Drtlsdr_STATIC -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/rtl-sdr/include -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_e4k.c.o -c /root/PocketAP+/third_party/rtl-sdr/src/tuner_e4k.c",
+  "file": "/root/PocketAP+/third_party/rtl-sdr/src/tuner_e4k.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -DDETACH_KERNEL_DRIVER=1 -Drtlsdr_STATIC -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/rtl-sdr/include -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc0012.c.o -c /root/PocketAP+/third_party/rtl-sdr/src/tuner_fc0012.c",
+  "file": "/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc0012.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -DDETACH_KERNEL_DRIVER=1 -Drtlsdr_STATIC -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/rtl-sdr/include -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc0013.c.o -c /root/PocketAP+/third_party/rtl-sdr/src/tuner_fc0013.c",
+  "file": "/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc0013.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -DDETACH_KERNEL_DRIVER=1 -Drtlsdr_STATIC -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/rtl-sdr/include -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc2580.c.o -c /root/PocketAP+/third_party/rtl-sdr/src/tuner_fc2580.c",
+  "file": "/root/PocketAP+/third_party/rtl-sdr/src/tuner_fc2580.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -DDETACH_KERNEL_DRIVER=1 -Drtlsdr_STATIC -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/rtl-sdr/include -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -w -o CMakeFiles/rtlsdr.dir/root/PocketAP+/third_party/rtl-sdr/src/tuner_r82xx.c.o -c /root/PocketAP+/third_party/rtl-sdr/src/tuner_r82xx.c",
+  "file": "/root/PocketAP+/third_party/rtl-sdr/src/tuner_r82xx.c"
+},
+{
+  "directory": "/root/PocketAP+/app/.cxx/RelWithDebInfo/4x6r3hu1/armeabi-v7a",
+  "command": "/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=armv7-none-linux-androideabi29 --sysroot=/opt/android-sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot -Dpocketap_EXPORTS -Drtlsdr_STATIC -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/rtl-sdr/include -I/root/PocketAP+/app/src/main/cpp/../../../../third_party/libusb/libusb -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D__BIONIC_NO_PAGE_SIZE_MACRO -D_FORTIFY_SOURCE=2 -march=armv7-a -mthumb -Wformat -Werror=format-security  -O2 -g -DNDEBUG -fPIC -O2 -ffile-prefix-map=/root/PocketAP+=. -o CMakeFiles/pocketap.dir/rtl_jni.c.o -c /root/PocketAP+/app/src/main/cpp/rtl_jni.c",
+  "file": "/root/PocketAP+/app/src/main/cpp/rtl_jni.c"
+}
+]
