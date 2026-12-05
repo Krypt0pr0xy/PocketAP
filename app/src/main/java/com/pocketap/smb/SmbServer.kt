@@ -36,6 +36,7 @@ interface SmbListener {
  */
 class SmbServer(@Volatile var config: SmbConfig, private val listener: SmbListener = object : SmbListener {}) {
     @Volatile var debug = false
+    @Volatile var clientFilter: (String) -> Boolean = { true }
     private var server: ServerSocket? = null
     private val connections = ConcurrentHashMap.newKeySet<Socket>()
     private val serverGuid = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -45,6 +46,7 @@ class SmbServer(@Volatile var config: SmbConfig, private val listener: SmbListen
     private val activeSessions = AtomicLong(0)
 
     val port: Int get() = server?.localPort ?: -1
+    val sessions: Int get() = activeSessions.get().toInt()
 
     fun start(port: Int, bindAddress: String? = null) {
         val ss = ServerSocket()
@@ -55,6 +57,7 @@ class SmbServer(@Volatile var config: SmbConfig, private val listener: SmbListen
         Thread({
             while (!ss.isClosed) {
                 val s = try { ss.accept() } catch (e: IOException) { break }
+                if (!clientFilter(s.inetAddress?.hostAddress ?: "")) { runCatching { s.close() }; continue }
                 connections += s
                 Thread({ Connection(s).run() }, "smb-conn").apply { isDaemon = true }.start()
             }

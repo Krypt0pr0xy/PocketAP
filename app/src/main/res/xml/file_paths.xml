@@ -2,4 +2,5 @@
 <paths>
     <external-files-path name="share" path="Share/" />
     <files-path name="share_int" path="Share/" />
+    <cache-path name="update" path="update/" />
 </paths>

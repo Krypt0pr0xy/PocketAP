@@ -25,6 +25,8 @@ import com.pocketap.core.Settings
 import com.pocketap.core.Status
 import com.pocketap.net.ConnRecord
 import com.pocketap.net.ScanHost
+import com.pocketap.net.IfKind
+import com.pocketap.net.NetIf
 import com.pocketap.ui.AppUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +52,8 @@ class UiTest {
 
     @Before fun reset() {
         Homelab.init(ApplicationProvider.getApplicationContext())
+        com.pocketap.ui.AppTheme.load(ApplicationProvider.getApplicationContext())
+        com.pocketap.ui.AppTheme.set(com.pocketap.ui.ThemeStyle.STANDARD, com.pocketap.ui.ThemeMode.DARK)
         Homelab.updateSettings(Settings(passphrase = "urlaub2026", smbPassword = "foto1234"))
         Homelab.setStatus { Status() }
         Homelab.setScan(emptyList())
@@ -66,7 +70,24 @@ class UiTest {
         it.copy(
             state = RunState.RUNNING, upstream = "WLAN", smbSessions = 1,
             ap = ApInfo("DIRECT-PA-PocketAP", "urlaub2026", "192.168.49.1", "p2p-wlan0-0", listOf("Pixel 8 (aa:bb:cc:dd:ee:ff)")),
+            endpoints = listOf(NetIf("p2p-wlan0-0", "192.168.49.1", 24, IfKind.AP, true)),
         )
+    }
+
+    // ------------------------------------------------------------ Einstellungen / Themes
+    @Test fun settingsSwitchTheme() {
+        rule.onNodeWithContentDescription("Einstellungen").performClick()
+        rule.onNodeWithText("Magazin").performClick()
+        rule.onNodeWithText("Hell").performClick()
+        assertEquals(com.pocketap.ui.ThemeStyle.MAGAZIN, com.pocketap.ui.AppTheme.style)
+        assertEquals(com.pocketap.ui.ThemeMode.LIGHT, com.pocketap.ui.AppTheme.mode)
+        rule.onNodeWithText("Schliessen").performClick()
+        shot("00_theme_magazin_light")
+        rule.onNodeWithContentDescription("Einstellungen").performClick()
+        rule.onNodeWithText("Terminal").performClick()
+        rule.onNodeWithText("Dunkel").performClick()
+        rule.onNodeWithText("Schliessen").performClick()
+        shot("00_theme_terminal_dark")
     }
 
     // ------------------------------------------------------------ Übersicht
@@ -80,7 +101,7 @@ class UiTest {
     }
 
     @Test fun overviewModeAndSettingsEditing() {
-        rule.onNodeWithText("Local-Only Hotspot").performScrollTo().performClick()
+        rule.onNodeWithText("Local-Only").performScrollTo().performClick()
         assertEquals(ApMode.LOCAL_ONLY, Homelab.settings.value.apMode)
         rule.onNodeWithText("Wi-Fi Direct (empfohlen)").performClick()
         assertEquals(ApMode.WIFI_DIRECT, Homelab.settings.value.apMode)
@@ -123,6 +144,31 @@ class UiTest {
         shot("03_overview_running")
         rule.onNodeWithText("Stoppen").performScrollTo().performClick()
         assertEquals(1, stopped)
+    }
+
+    @Test fun overviewUsbTetherAndNoApMode() {
+        rule.onNodeWithText("Ohne AP").performScrollTo().performClick()
+        assertEquals(ApMode.NONE, Homelab.settings.value.apMode)
+        rule.onNodeWithText("Kein WLAN-AP", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Name (wird zu DIRECT-PA-…)").assertDoesNotExist()
+        toggleFor("Über USB-Tethering anbieten").performScrollTo().assertIsOn()
+        toggleFor("Über Ethernet / USB-Netzwerkkarte anbieten").performScrollTo().assertIsOff().performClick()
+        assertTrue(Homelab.settings.value.serveEthernet)
+
+        Homelab.setStatus { it.copy(state = RunState.RUNNING) }
+        rule.onNodeWithText("Warte auf Netzwerk").assertIsDisplayed()
+        Homelab.setStatus {
+            it.copy(endpoints = listOf(
+                NetIf("rndis0", "192.168.42.129", 24, IfKind.USB_TETHER, true),
+                NetIf("eth0", "192.168.1.50", 24, IfKind.ETHERNET, true),
+            ))
+        }
+        rule.onNodeWithText("Zugriff über USB-Tethering · 192.168.42.129").assertIsDisplayed()
+        rule.onNodeWithText("smb://192.168.42.129:4445/share").assertIsDisplayed()
+        rule.onNodeWithText("Internet hat der PC über USB-Tethering bereits", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Zugriff über Ethernet / USB-Netzwerkkarte · 192.168.1.50").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("http://192.168.1.50:8080").performScrollTo().assertIsDisplayed()
+        shot("04b_overview_usb_ethernet")
     }
 
     @Test fun overviewErrorAllowsRetry() {
@@ -201,21 +247,23 @@ class UiTest {
     // ------------------------------------------------------------ Geräte
     @Test fun devicesShowsClientsScanAndTraffic() {
         rule.onNodeWithText("Geräte").performClick()
-        rule.onNodeWithText("Erst Access Point starten.").assertIsDisplayed()
+        rule.onNodeWithText("Schnittstellen & USB").assertIsDisplayed()
+        rule.onNodeWithText("USB-Tethering in Android öffnen").assertIsDisplayed()
+        rule.onNodeWithText("Erst PocketAP starten.").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Netz scannen").assertExists()
         running()
         Homelab.setScan(listOf(ScanHost("192.168.49.23", "iphone", null, listOf(62078, 7000), 4)))
         Homelab.monitor.record(ConnRecord(System.currentTimeMillis(), "192.168.49.23", "example.com", 443, "CONNECT", false))
         Homelab.monitor.addBytes("192.168.49.23", 5000, 2_000_000)
         Homelab.tick.value = System.nanoTime()
-        rule.onNodeWithText("Pixel 8", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("192.168.49.23 · iphone", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("62078 iPhone-Sync, 7000 AirPlay").assertIsDisplayed()
+        rule.onNodeWithText("Pixel 8", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("192.168.49.23 · iphone", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("62078 iPhone-Sync, 7000 AirPlay").performScrollTo().assertIsDisplayed()
         shot("07_devices")
         rule.onNodeWithText("Top: example.com (1)").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Zurücksetzen").performClick()
+        rule.onNodeWithText("Zurücksetzen").performScrollTo().performClick()
         Homelab.tick.value = System.nanoTime()
-        rule.onNodeWithText("Noch kein Verkehr.").assertIsDisplayed()
+        rule.onNodeWithText("Noch kein Verkehr.").performScrollTo().assertIsDisplayed()
     }
 
     // ------------------------------------------------------------ Log

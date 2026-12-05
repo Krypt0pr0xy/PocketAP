@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.pocketap.core.Homelab
@@ -34,7 +35,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Homelab.init(this)
+        AppTheme.load(this)
+        AppTheme.systemDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        applySystemBars()
         setContent {
+            // status and navigation bar icons follow the theme's brightness
+            val dark = AppTheme.isDark
+            androidx.compose.runtime.LaunchedEffect(dark) { applySystemBars() }
             AppUi(
                 onStart = ::requestStart,
                 onStop = { HomelabService.stop(this) },
@@ -42,6 +50,12 @@ class MainActivity : ComponentActivity() {
                 onQuit = ::quit,
             )
         }
+    }
+
+    private fun applySystemBars() {
+        val style = if (AppTheme.isDark) androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        else androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
     private fun missingPermissions(): List<String> {

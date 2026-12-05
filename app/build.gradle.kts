@@ -1,8 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Release signing key (not in git): keystore.properties next to settings.gradle.kts
+val signing = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+// -PselfUpdate (scripts/publish-apk.sh): build that updates itself from the "apk" branch on
+// GitHub (adds REQUEST_INSTALL_PACKAGES, see update/Updater.kt).
+val selfUpdate = providers.gradleProperty("selfUpdate").map { it != "false" }.getOrElse(false)
 
 android {
     namespace = "com.pocketap"
@@ -12,16 +23,29 @@ android {
         applicationId = "com.pocketap"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        manifestPlaceholders["buildId"] = providers.gradleProperty("buildId").getOrElse("0")
     }
+
+    signingConfigs {
+        create("release") {
+            if (signing.isNotEmpty()) {
+                storeFile = rootProject.file(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
+    }
+    if (selfUpdate) sourceSets["release"].manifest.srcFile("src/selfupdate/AndroidManifest.xml")
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (signing.isNotEmpty()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {

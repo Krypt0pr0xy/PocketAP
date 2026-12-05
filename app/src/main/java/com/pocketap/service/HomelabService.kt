@@ -15,15 +15,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.pocketap.R
 import com.pocketap.core.ApInfo
+import com.pocketap.core.ApMode
 import com.pocketap.core.Homelab
 import com.pocketap.core.RunState
-import com.pocketap.files.HttpFileServer
 import com.pocketap.net.HotspotController
-import com.pocketap.net.ProxyServer
-import com.pocketap.security.DnsVpnService
+import com.pocketap.net.Interfaces
 import com.pocketap.smb.SmbConfig
-import com.pocketap.smb.SmbListener
-import com.pocketap.smb.SmbServer
+import com.pocketap.security.DnsVpnService
 import com.pocketap.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,19 +30,25 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import java.net.InetSocketAddress
 
 /**
- * Foreground service that owns every running component. When the app is closed (task removed,
- * "Beenden" pressed or activity finished) everything is torn down – no system setting stays changed.
+ * Foreground service that owns every running component. Services are offered on the app's own access
+ * point and – if enabled – on USB tethering and Ethernet (USB network card) interfaces, never on the
+ * Wi-Fi/mobile uplink. When the app is closed everything is torn down – no system setting stays changed.
  */
 class HomelabService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var hotspot: HotspotController? = null
-    private var smb: SmbServer? = null
-    private var web: HttpFileServer? = null
-    private var proxy: ProxyServer? = null
-    private var boundIp: String? = null
+    @Volatile private var apIp: String? = null
+    private var started = false
+    private var lastNotification = ""
+
+    private val endpoints = EndpointManager { nif ->
+        ServerSet(nif, ServerDeps(
+            blocklist = Homelab.blocklist, monitor = Homelab.monitor, log = Homelab::log,
+            smbConfig = ::smbConfig, settings = { Homelab.settings.value }, webRoot = { Homelab.shareDir(this) },
+        )).start()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -53,7 +57,7 @@ class HomelabService : Service() {
         Homelab.init(this)
         startForegroundCompat("Startet …")
         when {
-            hotspot == null -> startAll()
+            !started -> startAll()
             Homelab.status.value.state == RunState.ERROR -> restartHotspot()
         }
         return START_NOT_STICKY
@@ -62,10 +66,7 @@ class HomelabService : Service() {
     private fun startForegroundCompat(text: String) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "PocketAP", NotificationManager.IMPORTANCE_LOW))
-        ServiceCompat.startForeground(
-            this, 1, notification(text),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-        )
+        ServiceCompat.startForeground(this, 1, notification(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
     }
 
     private fun notification(text: String): Notification {
@@ -81,62 +82,71 @@ class HomelabService : Service() {
             .build()
     }
 
-    /** Retry after an error (e.g. Wi-Fi was off) without restarting the whole service. */
-    private fun restartHotspot() {
-        stopServers()
-        boundIp = null
-        hotspot?.stop()
-        Homelab.setStatus { it.copy(state = RunState.STARTING, error = null) }
-        hotspot?.start(Homelab.settings.value)
-    }
-
     private fun startAll() {
+        started = true
         Homelab.setStatus { it.copy(state = RunState.STARTING, error = null) }
         Homelab.log("Starte PocketAP …")
-        val hs = HotspotController(this) { Homelab.log(it) }
-        hotspot = hs
+        startHotspot()
+
+        scope.launch {
+            while (true) {
+                refresh()
+                delay(2000)
+            }
+        }
+        // Apply setting changes live.
+        scope.launch {
+            Homelab.settings.drop(1).collect { s -> endpoints.each { (it as? ServerSet)?.apply(s) }; refresh() }
+        }
+    }
+
+    private fun startHotspot() {
+        if (Homelab.settings.value.apMode == ApMode.NONE) {
+            Homelab.log("Ohne Access Point – Dienste nur über USB/Ethernet")
+            Homelab.setStatus { it.copy(state = RunState.RUNNING) }
+            return
+        }
+        val hs = hotspot ?: HotspotController(this) { Homelab.log(it) }.also { hotspot = it }
         hs.onError = { msg ->
             Homelab.log("Fehler: $msg")
             Homelab.setStatus { it.copy(state = RunState.ERROR, error = msg) }
         }
         hs.onUpdate = { ap -> onAp(ap) }
         hs.start(Homelab.settings.value)
+    }
 
-        scope.launch {
-            while (true) {
-                Homelab.setStatus { it.copy(upstream = upstreamType()) }
-                Homelab.tick.value = System.currentTimeMillis()
-                delay(2000)
-            }
-        }
-        // Apply setting changes live.
-        scope.launch {
-            Homelab.settings.drop(1).collect { s ->
-                proxy?.blockingEnabled = s.blocking
-                proxy?.upstreamSocks = parseSocks(s.upstreamSocks)
-                web?.readOnly = s.readOnly
-                web?.credentials = if (s.webAuth) s.smbUser to s.smbPassword else null
-                smb?.config = smbConfig()
-            }
-        }
+    /** Retry after an error (e.g. Wi-Fi was off) without restarting the whole service. */
+    private fun restartHotspot() {
+        apIp = null
+        hotspot?.stop()
+        Homelab.setStatus { it.copy(state = RunState.STARTING, error = null, ap = ApInfo()) }
+        startHotspot()
+        scope.launch { refresh() }
     }
 
     private fun onAp(ap: ApInfo) {
         Homelab.setStatus { it.copy(ap = ap, state = if (ap.ip.isNotEmpty()) RunState.RUNNING else RunState.STARTING) }
-        val ip = ap.ip.ifEmpty { return }
-        if (ip == boundIp) {
-            updateNotification(ap)
-            return
-        }
-        boundIp = ip
-        stopServers()
-        scope.launch { startServers(ip) }
-        updateNotification(ap)
+        if (ap.ip.isNotEmpty()) apIp = ap.ip
+        scope.launch { refresh() }
     }
 
-    private fun updateNotification(ap: ApInfo) {
-        getSystemService(NotificationManager::class.java)
-            .notify(1, notification("${ap.ssid} · ${ap.clients.size} Gerät(e) · ${ap.ip}"))
+    @Synchronized private fun refresh() {
+        val s = Homelab.settings.value
+        endpoints.sync(EndpointPolicy.desired(Interfaces.list(), apIp, s))
+        val eps = endpoints.endpoints()
+        val sessions = endpoints.each { (it as? ServerSet)?.smb?.sessions ?: 0 }.sum()
+        Homelab.setStatus { it.copy(upstream = upstreamType(), endpoints = eps, smbSessions = sessions) }
+        Homelab.tick.value = System.currentTimeMillis()
+        val ap = Homelab.status.value.ap
+        val text = buildString {
+            if (ap.ssid.isNotEmpty()) append("${ap.ssid} · ${ap.clients.size} Gerät(e)")
+            eps.filter { it.kind != com.pocketap.net.IfKind.AP }.forEach { if (isNotEmpty()) append(" · "); append("${it.kind.label} ${it.ip}") }
+            if (isEmpty()) append(if (s.apMode == ApMode.NONE) "Warte auf USB/Ethernet …" else "Startet …")
+        }
+        if (text != lastNotification) {
+            lastNotification = text
+            getSystemService(NotificationManager::class.java).notify(1, notification(text))
+        }
     }
 
     private fun smbConfig() = Homelab.settings.value.let { s ->
@@ -146,72 +156,20 @@ class HomelabService : Service() {
         )
     }
 
-    private fun startServers(ip: String) {
-        val s = Homelab.settings.value
-        val subnet = ip.substringBeforeLast('.') + "."
-        val filter: (String) -> Boolean = { it.startsWith(subnet) }
-        if (s.smbEnabled) runCatching {
-            smb = SmbServer(smbConfig(), object : SmbListener {
-                override fun onLog(msg: String) = Homelab.log(msg)
-                override fun onSessionCount(count: Int) = Homelab.setStatus { it.copy(smbSessions = count) }
-                override fun onTransfer(client: String, read: Long, written: Long) = Homelab.monitor.addBytes(client, written, read)
-            }).also { it.start(s.smbPort, ip) }
-        }.onFailure { Homelab.log("SMB-Start fehlgeschlagen: ${it.message}") }
-
-        if (s.proxyEnabled) runCatching {
-            proxy = ProxyServer(Homelab.blocklist, Homelab.monitor) { Homelab.log(it) }.also {
-                it.blockingEnabled = s.blocking
-                it.upstreamSocks = parseSocks(s.upstreamSocks)
-                it.clientFilter = filter
-                it.start(s.proxyPort, ip)
-            }
-        }.onFailure { Homelab.log("Proxy-Start fehlgeschlagen: ${it.message}") }
-
-        if (s.webEnabled) runCatching {
-            web = HttpFileServer(Homelab.shareDir(this)) { Homelab.log(it) }.also {
-                it.readOnly = s.readOnly
-                it.credentials = if (s.webAuth) s.smbUser to s.smbPassword else null
-                it.clientFilter = filter
-                it.onTransfer = { c, d, u -> Homelab.monitor.addBytes(c, u, d) }
-                it.pac = pac(ip, s.proxyPort)
-                it.start(s.webPort, ip)
-            }
-        }.onFailure { Homelab.log("Web-Server-Start fehlgeschlagen: ${it.message}") }
-    }
-
-    private fun pac(ip: String, port: Int) = """
-        function FindProxyForURL(url, host) {
-          if (isPlainHostName(host) || isInNet(host, "${ip.substringBeforeLast('.')}.0", "255.255.255.0") || host == "$ip")
-            return "DIRECT";
-          return "PROXY $ip:$port";
-        }
-    """.trimIndent()
-
-    private fun parseSocks(v: String): InetSocketAddress? {
-        val t = v.trim(); if (t.isEmpty()) return null
-        val host = t.substringBeforeLast(':'); val port = t.substringAfterLast(':').toIntOrNull() ?: return null
-        return runCatching { InetSocketAddress(host, port) }.getOrNull()
-    }
-
     private fun upstreamType(): String {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "offline"
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return "offline"
         val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         val t = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WLAN"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobilfunk"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_USB) -> "USB"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
             else -> "online"
         }
         return if (validated) t else "$t (ohne Internet / Login nötig)"
-    }
-
-    private fun stopServers() {
-        smb?.stop(); smb = null
-        proxy?.stop(); proxy = null
-        web?.stop(); web = null
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -221,11 +179,11 @@ class HomelabService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        stopServers()
+        endpoints.closeAll()
         hotspot?.stop(); hotspot = null
-        boundIp = null
+        apIp = null
         DnsVpnService.stop(this)
-        Homelab.setStatus { it.copy(state = RunState.STOPPED, ap = ApInfo(), smbSessions = 0, error = null) }
+        Homelab.setStatus { it.copy(state = RunState.STOPPED, ap = ApInfo(), smbSessions = 0, error = null, endpoints = emptyList()) }
         Homelab.log("PocketAP gestoppt – alle Änderungen zurückgesetzt")
         super.onDestroy()
     }

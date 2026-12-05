@@ -1,6 +1,7 @@
 package com.pocketap.core
 
 import android.content.Context
+import com.pocketap.net.NetIf
 import com.pocketap.net.ScanHost
 import com.pocketap.net.TrafficMonitor
 import com.pocketap.security.DomainBlocklist
@@ -13,7 +14,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class ApMode { WIFI_DIRECT, LOCAL_ONLY }
+enum class ApMode { WIFI_DIRECT, LOCAL_ONLY, NONE }
 
 data class Settings(
     val apMode: ApMode = ApMode.WIFI_DIRECT,
@@ -36,6 +37,8 @@ data class Settings(
     val customBlocklist: String = "",
     val useDefaultBlocklist: Boolean = true,
     val upstreamSocks: String = "",
+    val serveUsb: Boolean = true,
+    val serveEthernet: Boolean = false,
 )
 
 data class ApInfo(
@@ -55,6 +58,7 @@ data class Status(
     val upstream: String = "offline",
     val smbSessions: Int = 0,
     val vpnActive: Boolean = false,
+    val endpoints: List<NetIf> = emptyList(),
 )
 
 /** Process-wide state. Everything lives inside the app; nothing is written to system settings. */
@@ -105,6 +109,8 @@ object Homelab {
             customBlocklist = p.getString("customBlocklist", "")!!,
             useDefaultBlocklist = p.getBoolean("useDefaultBlocklist", true),
             upstreamSocks = p.getString("upstreamSocks", "")!!,
+            serveUsb = p.getBoolean("serveUsb", true),
+            serveEthernet = p.getBoolean("serveEthernet", false),
         )
         if (s.passphrase.length < 8) s = s.copy(passphrase = randomSecret(10))
         if (s.smbPassword.isEmpty()) s = s.copy(smbPassword = randomSecret(8))
@@ -122,6 +128,7 @@ object Homelab {
             putInt("webPort", s.webPort); putBoolean("webAuth", s.webAuth); putBoolean("proxyEnabled", s.proxyEnabled)
             putInt("proxyPort", s.proxyPort); putBoolean("blocking", s.blocking); putString("customBlocklist", s.customBlocklist)
             putBoolean("useDefaultBlocklist", s.useDefaultBlocklist); putString("upstreamSocks", s.upstreamSocks)
+            putBoolean("serveUsb", s.serveUsb); putBoolean("serveEthernet", s.serveEthernet)
             apply()
         }
     }

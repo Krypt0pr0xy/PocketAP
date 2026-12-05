@@ -41,6 +41,7 @@ class HotspotController(private val ctx: Context, private val log: (String) -> U
 
     fun start(s: Settings) {
         stopped = false
+        if (s.apMode == ApMode.NONE) return
         val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         if (!wifi.isWifiEnabled) {
             onError("WLAN ist ausgeschaltet. Bitte WLAN einschalten (es muss mit keinem Netz verbunden sein).")
@@ -49,6 +50,7 @@ class HotspotController(private val ctx: Context, private val log: (String) -> U
         when (s.apMode) {
             ApMode.WIFI_DIRECT -> startP2p(s)
             ApMode.LOCAL_ONLY -> startLocalOnly(wifi)
+            ApMode.NONE -> {}
         }
     }
 

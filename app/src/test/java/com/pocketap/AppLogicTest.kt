@@ -78,6 +78,32 @@ class AppLogicTest {
         assertTrue(Homelab.logs.value.first().contains("gestoppt"))
     }
 
+    @Test fun serviceWithoutApServesEthernetOnlyWhenEnabled() {
+        Homelab.init(app)
+        val base = Homelab.settings.value
+        Homelab.updateSettings(base.copy(apMode = com.pocketap.core.ApMode.NONE, serveEthernet = false,
+            smbPort = 34445, webPort = 38080, proxyPort = 38282, webAuth = false))
+        val ctl = Robolectric.buildService(HomelabService::class.java).create().startCommand(0, 1)
+        try {
+            assertEquals(RunState.RUNNING, Homelab.status.value.state)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(3, java.util.concurrent.TimeUnit.SECONDS)
+            Thread.sleep(500)
+            assertTrue("no endpoints on ethernet by default", Homelab.status.value.endpoints.none { it.kind == com.pocketap.net.IfKind.ETHERNET })
+            val eth = com.pocketap.net.Interfaces.list().firstOrNull { it.kind == com.pocketap.net.IfKind.ETHERNET && it.up }
+            org.junit.Assume.assumeTrue("host has an eth interface", eth != null)
+            Homelab.update { it.copy(serveEthernet = true) }
+            var ok = false
+            repeat(40) { if (!ok) { Thread.sleep(100); ok = Homelab.status.value.endpoints.any { it.ip == eth!!.ip } } }
+            assertTrue("ethernet endpoint active", ok)
+            val c = java.net.URL("http://${eth!!.ip}:38080/").openConnection() as java.net.HttpURLConnection
+            assertEquals(200, c.responseCode)
+        } finally {
+            ctl.destroy()
+            Homelab.updateSettings(base)
+        }
+        assertTrue(Homelab.status.value.endpoints.isEmpty())
+    }
+
     @Test fun serviceStopsWhenTaskRemoved() {
         Homelab.init(app)
         @Suppress("DEPRECATION") (app.getSystemService(Context.WIFI_SERVICE) as WifiManager).isWifiEnabled = false

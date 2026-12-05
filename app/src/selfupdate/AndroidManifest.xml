@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only in builds made with -PselfUpdate (scripts/publish-apk.sh): enables the in-app update. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- build id (publish time), compared with version.json: newer test builds of the same version update too -->
+    <application>
+        <meta-data android:name="pocketap.buildId" android:value="${buildId}" />
+    </application>
+</manifest>
