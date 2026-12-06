@@ -39,7 +39,10 @@ object Interfaces {
         else -> IfKind.OTHER
     }
 
-    fun list(): List<NetIf> = runCatching {
+    /** Tests/screenshots: fixed interfaces instead of the machine's real ones (no real addresses in images). */
+    @Volatile var fake: List<NetIf>? = null
+
+    fun list(): List<NetIf> = fake ?: runCatching {
         NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
             .filter { !it.isLoopback }
             .flatMap { ni ->

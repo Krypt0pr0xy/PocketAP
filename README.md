@@ -1,34 +1,99 @@
-# PocketAP 0.1.0
+<p align="center">
+  <img src="docs/icon.png" width="96" alt="PocketAP-Icon">
+</p>
 
-Portables Homelab für Android (ab Android 10, ohne Root). Alles läuft nur innerhalb der App: Wird die App beendet oder weggewischt, werden Access Point, Server und VPN entfernt. Keine Android-Einstellung wird verändert.
+<h1 align="center">PocketAP</h1>
+
+<p align="center">
+  <b>Dein Homelab für unterwegs: eigenes WLAN, Dateiserver, Internet teilen, Werbeblocker und RTL-SDR-Server.</b><br>
+  Ohne Root, ohne Konto, ohne Cloud. Beim Schliessen der App bleibt keine Android-Einstellung verändert.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk"><img src="https://img.shields.io/badge/Download-APK-2EA66F?style=for-the-badge&logo=android&logoColor=white" alt="APK herunterladen"></a>
+  <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 10+">
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin">
+  <img src="https://img.shields.io/badge/IPv4%20%2B%20IPv6-✓-2EC4B6?style=for-the-badge" alt="IPv4 und IPv6">
+</p>
+
+<p align="center">
+  <img src="docs/screens.png" alt="Übersicht mit WLAN-QR-Code, Zugriff und RTL-SDR-Server, Dateien, Sicherheit, Geräte">
+</p>
 
 ## Funktionen
-- **Access Point**: Wi-Fi-Direct-Gruppe mit eigenem Namen/Passwort und QR-Code zum Beitreten. Läuft parallel zum Hotel-WLAN und offline; alternativ Local-Only-Hotspot.
-- **Dateien teilen**: SMB-2/3-Server (Port 4445, NTLMv2 + Signierung), Web-Dateiserver (Port 8080, für jeden Browser), Import/Export in der App.
-- **Internet teilen**: HTTP/HTTPS-Proxy (Port 8282, PAC unter `/proxy.pac`) über WLAN oder Mobilfunk als Uplink.
-- **Sicherheit**: Domain-Blocking (Proxy und DNS-Filter-VPN fürs Handy), optionale SOCKS5-VPN-Kette, Netzwerkscan mit Ports, Traffic pro Gerät, Verbindungslog.
 
-## Grenzen ohne Root
-- Internet-Sharing nur per Proxy (kein NAT).
-- SMB nicht auf Port 445. Unter Windows deshalb besser den Browser verwenden.
+| | |
+|---|---|
+| 📶 **Eigener Access Point** | Wi-Fi-Direct-Gruppe mit eigenem Namen und Passwort, QR-Code zum Beitreten. Läuft parallel zum Hotel-WLAN und komplett offline. Alternativ Local-Only-Hotspot |
+| 🔌 **USB & Ethernet** | Dienste auch über USB-Tethering (PC am Kabel) und USB-Netzwerkkarten. Nie auf dem Hotel-WLAN oder Mobilfunk |
+| 📁 **Dateien teilen** | SMB-2/3-Server (Port 4445, NTLMv2 + Signierung) und Web-Dateiserver (Port 8080, für jeden Browser, auch iPhone). Import und Export in der App |
+| 🌍 **Internet teilen** | HTTP/HTTPS-Proxy (Port 8282) mit PAC-Datei: Laptop und Tablet surfen über das WLAN oder den Mobilfunk des Handys |
+| 🛡️ **Werbe- & Tracker-Blocker** | Domain-Blocking für alle Geräte am Proxy und per DNS-Filter-VPN für das Handy selbst. Eigene Sperrliste im hosts-Format |
+| 📻 **RTL-SDR-Server** | RTL-SDR-Stick per USB-OTG anstecken: die App macht daraus einen rtl_tcp-Server (Port 1234). Andere Handys oder PCs empfangen über SDR++, SDR#, GQRX oder rtl_tcp-Apps |
+| 🌐 **IPv4 und IPv6** | Alle Server lauschen auch auf IPv6, der Proxy versteht IPv6-Ziele, der DNS-Filter arbeitet über beide Protokolle |
+| 🔍 **Netzwerk im Blick** | Netzwerkscan mit offenen Ports, Traffic pro Gerät, Verbindungs- und Ereignislog |
+| 🔗 **VPN-Kette** | Optional ein Upstream-SOCKS5-Server, z. B. Tor oder ein eigener Server |
+| 🎨 **5 Designs** | Standard, Kontrast, Feuilleton, Magazin, Terminal, jeweils hell und dunkel, gleich wie in allen Pocket-Apps |
+| ⬆️ **Update in der App** | Die App sucht beim Start nach neuen Versionen, *Einstellungen → Nach Updates suchen* lädt sie direkt herunter |
 
-## Build & Tests
+## So verbindest du dich
+
+| Gerät | Weg |
+|---|---|
+| Laptop, Tablet, Handy | WLAN per QR-Code beitreten, dann im Browser `http://192.168.49.1:8080` |
+| macOS, Linux, Android-Dateimanager | `smb://192.168.49.1:4445/share` mit Benutzer und Passwort aus der App |
+| PC am USB-Kabel | USB-Tethering in Android einschalten, die Adresse zeigt die App an |
+| Internet für andere Geräte | Proxy `192.168.49.1:8282` eintragen oder PAC-URL `http://192.168.49.1:8080/proxy.pac` |
+| SDR-Software | Quelle *RTL-TCP*, Adresse `192.168.49.1`, Port `1234` |
+
+Alle Adressen zeigt die App zum Kopieren an, auch die IPv6-Adressen.
+
+## Designs
+
+<p align="center">
+  <img src="docs/themes.png" alt="Die fünf Designs in hell und dunkel">
+</p>
+
+## Installation
+
+1. [**PocketAP.apk**](https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk) auf dem Handy herunterladen und öffnen.
+2. Falls gefragt: *Installation aus unbekannten Quellen* erlauben.
+3. Spätere Versionen bietet die App selbst an.
+
+## Funktionsweise und Grenzen
+
+Alles läuft in der App selbst: Wird sie beendet oder weggewischt, verschwinden Access Point, Server und VPN.
+Ohne Root gibt es Grenzen:
+
+- Internet teilen geht nur per Proxy, nicht per NAT. Apps, die keinen Proxy nutzen, gehen nicht ins Internet.
+- SMB läuft auf Port 4445 statt 445. Unter Windows deshalb besser den Browser verwenden.
+- Der Netzwerkscan durchsucht nur IPv4-Netze (IPv6-Netze sind zu gross).
+- Der RTL-SDR-Server bedient einen Client gleichzeitig, wie das Original rtl_tcp.
+
+## Für Entwickler
+
+```bash
+./gradlew testDebugUnitTest           # Unit-, SMB- (benötigt smbclient), IPv6- und UI-Tests (Screenshots in app/build/outputs/roborazzi)
+./gradlew assembleRelease             # -> app/build/outputs/apk/release/app-release.apk
+scripts/publish-apk.sh                # bauen und auf Branch apk veröffentlichen (version.json fürs Update)
+python3 scripts/make-docs.py          # Bilder dieser Seite aus den DocsTest-Screenshots
 ```
-./gradlew assembleRelease      # app/build/outputs/apk/release/app-release.apk
-./gradlew testDebugUnitTest    # Unit-, SMB- (benötigt smbclient) und Robolectric-UI-Tests
+
 ```
-UI-Screenshots der Tests: `app/build/outputs/roborazzi/`.
+app/src/main/java/com/pocketap/
+  core/      Einstellungen und Zustand
+  net/       Access Point, Proxy, Netzwerkscan, Schnittstellen, rtl_tcp-Server
+  smb/       SMB-2/3-Server mit NTLMv2
+  files/     Web-Dateiserver
+  security/  Sperrliste, DNS-Filter-VPN
+  service/   Vordergrund-Dienst, Server pro Schnittstelle
+  ui/        Compose-Oberfläche, Designs, Update
+  update/    Update vom Branch apk
+app/src/main/cpp/   JNI-Brücke zu librtlsdr
+third_party/        librtlsdr, libusb
+```
 
-## RTL-SDR-Server (rtl_tcp)
-RTL-SDR-Stick per USB-OTG anstecken, unter „RTL-SDR-Server“ einschalten. Die App bietet den Stick per
-rtl_tcp-Protokoll (Port 1234) auf allen Dienst-Schnittstellen an (AP, USB-Tethering, Ethernet; IPv4 und IPv6),
-ein Client gleichzeitig. Clients: SDR++, SDR#, GQRX, rtl_tcp-Apps auf anderen Handys. Ohne Root (librtlsdr mit
-`rtlsdr_open_fd` über die USB-Freigabe von Android).
+## Lizenz
 
-## IPv6
-Alle Server lauschen zusätzlich auf den IPv6-Adressen der freigegebenen Schnittstellen (auch Link-Local),
-der Proxy versteht IPv6-Ziele (`[v6]:port`, SOCKS5 ATYP 4), der DNS-Filter arbeitet über IPv4 und IPv6.
-Der Netzwerkscan bleibt bei IPv4 (IPv6-Subnetze sind zu gross).
-
-## Lizenzen
-`third_party/rtl-sdr` (GPL-2.0-or-later) und `third_party/libusb` (LGPL-2.1) – damit steht die App unter GPL-2.0-or-later.
+Enthält `third_party/rtl-sdr` (GPL-2.0-or-later) und `third_party/libusb` (LGPL-2.1).
+Die App steht deshalb unter GPL-2.0-or-later.
