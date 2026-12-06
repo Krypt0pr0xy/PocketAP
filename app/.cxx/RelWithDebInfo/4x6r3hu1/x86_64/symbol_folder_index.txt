@@ -1,1 +1,0 @@
-/root/PocketAP+/app/build/intermediates/cxx/RelWithDebInfo/4x6r3hu1/obj/x86_64
