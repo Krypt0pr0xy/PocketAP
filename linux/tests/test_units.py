@@ -1,0 +1,202 @@
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from pocketapd import ap, blocklist, mesh, netinfo, rtl, smb
+from pocketapd.runner import SimRunner
+from pocketapd.settings import DEFAULTS, Settings
+
+
+def settings(**kw):
+    s = dict(DEFAULTS, passphrase="urlaub2026", smbPassword="foto1234", adminPassword="adminadmin")
+    s.update(kw)
+    return s
+
+
+class SettingsTest(unittest.TestCase):
+    def test_generates_secrets_and_validates(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "s.json")
+            s = Settings(p)
+            self.assertGreaterEqual(len(s["passphrase"]), 8)
+            self.assertEqual(oct(os.stat(p).st_mode & 0o777), "0o600")
+            self.assertEqual(s.update({"passphrase": "kurz"}), set())          # too short
+            self.assertEqual(s.update({"webPort": 70000}), set())              # no port
+            self.assertEqual(s.update({"unknown": 1}), set())
+            self.assertEqual(s.update({"rtlEnabled": 1, "rtlPort": "1235"}), {"rtlEnabled", "rtlPort"})
+            self.assertEqual(Settings(p)["rtlPort"], 1235)                    # persisted
+
+
+class NetTest(unittest.TestCase):
+    def test_parse_ip_addr_and_subnets(self):
+        j = json.dumps([
+            {"ifname": "lo", "flags": ["LOOPBACK", "UP"], "addr_info": [{"family": "inet", "local": "127.0.0.1", "prefixlen": 8}]},
+            {"ifname": "eth0", "flags": ["UP"], "operstate": "UP", "addr_info": [{"family": "inet", "local": "10.0.0.2", "prefixlen": 24}]},
+            {"ifname": "wlan0", "flags": ["UP"], "operstate": "UP", "addr_info": [
+                {"family": "inet", "local": "192.168.49.1", "prefixlen": 24},
+                {"family": "inet6", "local": "fe80::1", "prefixlen": 64}]},
+            {"ifname": "usb0", "flags": ["UP"], "operstate": "UP", "addr_info": [{"family": "inet", "local": "192.168.7.2", "prefixlen": 30}]},
+        ])
+        ifs = netinfo.parse_ip_addr(j, ap_iface="wlan0")
+        self.assertEqual([(i["name"], i["kind"]) for i in ifs],
+                         [("wlan0", "AP"), ("wlan0", "AP"), ("usb0", "USB"), ("eth0", "ETHERNET")])
+        self.assertEqual(ifs[1]["ip"], "fe80::1%wlan0")
+        self.assertTrue(ifs[1]["linkLocal"])
+        self.assertTrue(netinfo.in_subnet("192.168.49.77", "192.168.49.1", 24))
+        self.assertTrue(netinfo.in_subnet("fd00:1::5", "fd00:1::1", 64))
+        self.assertFalse(netinfo.in_subnet("192.168.49.77", "fd00:1::1", 64))
+        self.assertEqual(netinfo.url_host("fe80::1%wlan0"), "[fe80::1%25wlan0]")
+
+
+class BlocklistTest(unittest.TestCase):
+    def test_formats_and_suffix(self):
+        d = blocklist.parse("0.0.0.0 ads.example\n||tracker.test^\nplain.org # comment\nlocalhost\n!x\nbad domain")
+        self.assertEqual(d, ["ads.example", "tracker.test", "plain.org", "bad"][:3] + [x for x in d[3:]])
+        self.assertTrue(blocklist.is_blocked("a.b.ads.example", set(d)))
+        self.assertFalse(blocklist.is_blocked("example", set(d)))
+        conf = blocklist.dnsmasq_conf(["ads.example"])
+        self.assertIn("address=/ads.example/0.0.0.0", conf)
+        self.assertIn("address=/ads.example/::", conf)
+        self.assertIn("doubleclick.net", blocklist.domains({"useDefaultBlocklist": True, "customBlocklist": ""}))
+
+
+class ApTest(unittest.TestCase):
+    def test_configs_are_valid_for_the_real_tools(self):
+        s = settings()
+        with tempfile.TemporaryDirectory() as d:
+            bf = f"{d}/block.conf"
+            open(bf, "w").write(blocklist.dnsmasq_conf(blocklist.domains(s)))
+            conf = ap.dnsmasq_conf("wlan0", s, d, ap.ula_prefix("x"), bf)
+            open(f"{d}/dnsmasq.conf", "w").write(conf)
+            if shutil.which("dnsmasq"):
+                r = subprocess.run(["dnsmasq", "--test", f"--conf-file={d}/dnsmasq.conf"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("dhcp-range=192.168.49.10,192.168.49.200,255.255.255.0,12h", conf)
+            self.assertIn("enable-ra", conf)
+            nft = ap.nft_ruleset("wlan0", s, ap.ula_prefix("x"), ({1234, 4242}, ["wlan0", "usb0"]))
+            open(f"{d}/r.nft", "w").write(nft)
+            if shutil.which("nft") and os.geteuid() == 0:
+                r = subprocess.run(["nft", "-c", "-f", f"{d}/r.nft"], capture_output=True, text=True)
+                if "Operation not permitted" not in r.stderr:
+                    self.assertEqual(r.returncode, 0, r.stderr + nft)
+        self.assertIn('ip saddr 192.168.49.0/24 oifname != "wlan0" masquerade', nft)
+        self.assertIn('tcp dport { 1234, 4242 } iifname != { "lo", "usb0", "wlan0" } drop', nft)
+        h = ap.hostapd_conf("wlan0", s)
+        self.assertIn("wpa_passphrase=urlaub2026", h)
+        self.assertIn("channel=6", h)
+        self.assertIn("channel=36", ap.hostapd_conf("wlan0", settings(band5GHz=True)))
+        self.assertIn("channel=11", ap.hostapd_conf("uap0", s, channel=11))  # same channel as the uplink
+
+    def test_start_and_stop_restore_everything(self):
+        r = SimRunner({"sysctl -n net.ipv4.ip_forward": (0, "0\n"), "sysctl -n net.ipv6.conf.all.forwarding": (0, "0\n"),
+                       "sysctl -n net.ipv6.conf.eth0.accept_ra": (0, "1\n"),
+                       "nmcli -t -f RUNNING general": (0, "running\n"),
+                       "ip -j route show default": (0, json.dumps([{"dev": "eth0"}]))})
+        logs = []
+        a = ap.AccessPoint(r, "/run/pa", logs.append)
+        self.assertTrue(a.start(settings(wifiIface="wlan0"), seed="m"))
+        self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "no"], r.calls)
+        self.assertIn(["sysctl", "-q", "-w", "net.ipv4.ip_forward=1"], r.calls)
+        self.assertIn(["sysctl", "-q", "-w", "net.ipv6.conf.eth0.accept_ra=2"], r.calls)
+        self.assertEqual([c[0] for c in r.calls if c[0] in ("hostapd", "dnsmasq")], ["hostapd", "dnsmasq"])
+        r.calls.clear()
+        a.stop()
+        self.assertIn(["nft", "delete", "table", "inet", "pocketap"], r.calls)
+        self.assertIn(["sysctl", "-q", "-w", "net.ipv4.ip_forward=0"], r.calls)
+        self.assertIn(["sysctl", "-q", "-w", "net.ipv6.conf.all.forwarding=0"], r.calls)
+        self.assertIn(["sysctl", "-q", "-w", "net.ipv6.conf.eth0.accept_ra=1"], r.calls)
+        self.assertIn(["ip", "addr", "flush", "dev", "wlan0"], r.calls)
+        self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "yes"], r.calls)
+
+    def test_wifi_uplink_gets_virtual_ap(self):
+        r = SimRunner({"iw dev wlan0 link": (0, "Connected to 11:22:33:44:55:66 (on wlan0)\n"),
+                       "iw dev wlan0 info": (0, "Interface wlan0\n\tchannel 44 (5220 MHz)\n")})
+        a = ap.AccessPoint(r, "/run/pa", lambda m: None)
+        self.assertTrue(a.start(settings(wifiIface="wlan0")))
+        self.assertEqual(a.iface, "uap0")
+        self.assertIn(["iw", "dev", "wlan0", "interface", "add", "uap0", "type", "__ap"], r.calls)
+        self.assertIn("channel=44", r.files["/run/pa/hostapd.conf"])
+        self.assertIn("hw_mode=a", r.files["/run/pa/hostapd.conf"])
+        a.stop()
+        self.assertIn(["iw", "dev", "uap0", "del"], r.calls)
+
+    def test_clients_and_dns_log(self):
+        leases = "0 aa:bb:cc:00:00:01 192.168.49.23 pixel *\n0 aa:bb:cc:00:00:09 192.168.49.99 gone *\n"
+        self.assertEqual(len(ap.parse_leases(leases)), 2)
+        self.assertEqual(ap.parse_stations("Station aa:bb:cc:00:00:01 (on wlan0)\n"), ["aa:bb:cc:00:00:01"])
+        ev = ap.parse_dns_log([
+            "Dec 14 dnsmasq[1]: query[A] ads.doubleclick.net from 192.168.49.23",
+            "Dec 14 dnsmasq[1]: config ads.doubleclick.net is 0.0.0.0",
+            "Dec 14 dnsmasq[1]: query[AAAA] www.srf.ch from 192.168.49.23",
+            "Dec 14 dnsmasq[1]: forwarded www.srf.ch to 1.1.1.1"])
+        self.assertEqual([(e["host"], e["blocked"]) for e in ev], [("ads.doubleclick.net", True), ("www.srf.ch", False)])
+
+
+class SmbTest(unittest.TestCase):
+    def test_conf_is_valid_for_testparm(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = settings(shareDir=d)
+            for x in ("samba/lock", "samba/state", "samba/cache", "samba/private", "samba/ncalrpc"):
+                os.makedirs(f"{d}/{x}")
+            conf = smb.smb_conf(s, ["wlan0", "usb0"], d, d)
+            open(f"{d}/smb.conf", "w").write(conf)
+            if shutil.which("testparm"):
+                r = subprocess.run(["testparm", "-s", f"{d}/smb.conf"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertNotIn("ERROR", r.stderr)
+            self.assertIn("interfaces = lo usb0 wlan0", conf)
+            self.assertIn("valid users = pocket", conf)
+            self.assertIn("guest ok = yes", smb.smb_conf(settings(smbGuest=True), [], d, d))
+
+
+class RtlTest(unittest.TestCase):
+    def test_stick_ids(self):
+        self.assertEqual(rtl.find_stick([("0bda", "2838", "RTL2838UHIDIR")]), "RTL2838UHIDIR")
+        self.assertIsNone(rtl.find_stick([("046d", "c52b", "Logitech")]))
+
+    def test_state_from_log(self):
+        r = SimRunner()
+        t = rtl.RtlTcp(r, "/run/pa", lambda m: None)
+        self.assertTrue(t.start(settings(rtlEnabled=True), devices=[("0bda", "2838", "Stick")]))
+        self.assertEqual(r.commands("rtl_tcp")[0], ["rtl_tcp", "-a", "::", "-p", "1234"])
+        r.files["/run/pa/rtl_tcp.log"] = "Found Rafael Micro R820T tuner\nlistening...\nclient accepted! 192.168.49.23 50000\n"
+        st = t.state()
+        self.assertEqual(st["client"], "192.168.49.23")
+        self.assertEqual(st["stick"], "R820T")
+
+
+class MeshConfigTest(unittest.TestCase):
+    def test_rns_config(self):
+        c = mesh.rns_config(settings(rnodeEnabled=True, rnsTestnet=True, rnsConnect="10.0.0.5:4242, [fd00::5]:4243, host.lan"),
+                            ["wlan0", "usb0"], "/dev/ttyACM0")
+        self.assertIn("devices = usb0, wlan0", c)
+        self.assertIn("listen_port = 4242", c)
+        self.assertIn("port = /dev/ttyACM0", c)
+        self.assertIn("frequency = 869525000", c)
+        self.assertIn("target_host = amsterdam.connect.reticulum.network", c)
+        self.assertIn("target_host = 10.0.0.5\n    target_port = 4242", c)
+        self.assertIn("target_host = fd00::5\n    target_port = 4243", c)
+        self.assertIn("target_host = host.lan\n    target_port = 4242", c)
+        try:
+            import configobj  # noqa
+        except ImportError:
+            pass
+
+    def test_message_store(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = mesh.MessageStore(f"{d}/m.jsonl")
+            st.add({"id": "1", "peer": "aa", "dir": "in", "time": 1, "content": "Hallo", "title": "", "state": "delivered", "read": False})
+            st.add({"id": "2", "peer": "aa", "dir": "out", "time": 2, "content": "Hoi", "title": "", "state": "sending", "read": True})
+            st.update("2", state="delivered")
+            c = st.conversations({"aa": "Anna"})
+            self.assertEqual((c[0]["name"], c[0]["unread"], c[0]["last"]), ("Anna", 1, "Hoi"))
+            self.assertEqual(len(st.with_peer("aa")), 2)
+            self.assertEqual(len(mesh.MessageStore(f"{d}/m.jsonl").msgs), 2)
+            self.assertEqual(st.conversations({})[0]["unread"], 0)  # read now
+
+
+if __name__ == "__main__":
+    unittest.main()

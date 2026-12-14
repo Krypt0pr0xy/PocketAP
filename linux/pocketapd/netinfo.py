@@ -1,0 +1,122 @@
+"""Network interfaces of the machine (ip -j addr) and their role, like Interfaces.kt in the app."""
+import ipaddress
+import json
+import os
+
+KIND_LABEL = {
+    "AP": "WLAN-Access-Point",
+    "USB": "USB (Gadget/Tethering)",
+    "ETHERNET": "Ethernet",
+    "WIFI": "WLAN (Uplink)",
+    "MOBILE": "Mobilfunk",
+    "VPN": "VPN",
+    "OTHER": "Sonstige",
+}
+
+
+def classify(name, ap_iface=None):
+    if ap_iface and name == ap_iface:
+        return "AP"
+    if name.startswith(("usb", "rndis", "ncm")):
+        return "USB"
+    if name.startswith(("eth", "enx", "end", "enp", "eno", "ens")):
+        return "ETHERNET"
+    if name.startswith(("wlan", "wlp", "wlx", "uap")):
+        return "WIFI"
+    if name.startswith(("wwan", "ppp", "rmnet", "wwp")):
+        return "MOBILE"
+    if name.startswith(("tun", "wg", "tap", "ipsec")):
+        return "VPN"
+    return "OTHER"
+
+
+def parse_ip_addr(text, ap_iface=None):
+    """Parses `ip -j addr` into [{name, ip, prefix, kind, up, v6}] (loopback left out)."""
+    out = []
+    for i in json.loads(text or "[]"):
+        name = i.get("ifname", "")
+        if name == "lo" or "LOOPBACK" in i.get("flags", []):
+            continue
+        up = "UP" in i.get("flags", []) and i.get("operstate") != "DOWN"
+        for a in i.get("addr_info", []):
+            fam = a.get("family")
+            if fam not in ("inet", "inet6"):
+                continue
+            ip = a.get("local", "")
+            v6 = fam == "inet6"
+            if v6 and ip.startswith("fe80"):
+                ip = f"{ip}%{name}"
+            out.append({"name": name, "ip": ip, "prefix": a.get("prefixlen", 0),
+                        "kind": classify(name, ap_iface), "up": up, "v6": v6,
+                        "linkLocal": v6 and ip.startswith("fe80")})
+    kinds = list(KIND_LABEL)
+    out.sort(key=lambda n: (kinds.index(n["kind"]), n["name"], n["v6"], n["linkLocal"]))
+    return out
+
+
+def list_interfaces(runner, ap_iface=None):
+    code, text = runner.run(["ip", "-j", "addr"])
+    if code != 0:
+        return []
+    try:
+        return parse_ip_addr(text, ap_iface)
+    except ValueError:
+        return []
+
+
+def default_uplink(runner):
+    """Interface of the default route (IPv4), or None."""
+    code, text = runner.run(["ip", "-j", "route", "show", "default"])
+    try:
+        routes = json.loads(text) if code == 0 and text.strip() else []
+    except ValueError:
+        routes = []
+    return routes[0].get("dev") if routes else None
+
+
+def in_subnet(ip, net, prefix):
+    try:
+        a = ipaddress.ip_address(ip.split("%")[0].strip("[]"))
+        n = ipaddress.ip_network(f"{net.split('%')[0]}/{prefix}", strict=False)
+        return a.version == n.version and a in n
+    except ValueError:
+        return False
+
+
+def url_host(ip):
+    return "[" + ip.replace("%", "%25") + "]" if ":" in ip else ip
+
+
+def wifi_ifaces(sysfs="/sys/class/net"):
+    try:
+        return sorted(n for n in os.listdir(sysfs) if os.path.isdir(os.path.join(sysfs, n, "wireless")))
+    except OSError:
+        return []
+
+
+def usb_devices(sysfs="/sys/bus/usb/devices"):
+    """[(vendor, product, name)] of attached USB devices (hex ids)."""
+    out = []
+    try:
+        for d in sorted(os.listdir(sysfs)):
+            p = os.path.join(sysfs, d)
+            try:
+                with open(os.path.join(p, "idVendor")) as f:
+                    v = f.read().strip()
+                with open(os.path.join(p, "idProduct")) as f:
+                    pr = f.read().strip()
+            except OSError:
+                continue
+            name = ""
+            for fn in ("manufacturer", "product"):
+                try:
+                    with open(os.path.join(p, fn)) as f:
+                        name += f.read().strip() + " "
+                except OSError:
+                    pass
+            if v.lower() == "1d6b":
+                continue  # Linux root hubs
+            out.append((v.lower(), pr.lower(), name.strip()))
+    except OSError:
+        pass
+    return out

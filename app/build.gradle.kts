@@ -24,8 +24,8 @@ android {
         applicationId = "com.pocketap"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON" } }
         manifestPlaceholders["buildId"] = providers.gradleProperty("buildId").getOrElse("0")
@@ -42,6 +42,8 @@ android {
         }
     }
     if (selfUpdate) sourceSets["release"].manifest.srcFile("src/selfupdate/AndroidManifest.xml")
+    // the same web GUI as the Linux edition (repo folder webui/), served by the app's web server
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/webassets"))
 
     buildTypes {
         release {
@@ -94,3 +96,9 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.29.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+val copyWebUi by tasks.registering(Sync::class) {
+    from(rootProject.file("webui"))
+    into(layout.buildDirectory.dir("generated/webassets/webui"))
+}
+tasks.named("preBuild") { dependsOn(copyWebUi) }

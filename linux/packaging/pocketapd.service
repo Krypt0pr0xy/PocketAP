@@ -1,0 +1,16 @@
+[Unit]
+Description=PocketAP – WLAN-Access-Point, Dateifreigabe, RTL-SDR-Server und Reticulum-Knoten
+Documentation=https://github.com/Krypt0pr0xy/PocketAP
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pocketapd
+Restart=always
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

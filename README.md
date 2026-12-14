@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk"><img src="https://img.shields.io/badge/Download-APK-2EA66F?style=for-the-badge&logo=android&logoColor=white" alt="APK herunterladen"></a>
+  <a href="https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.deb"><img src="https://img.shields.io/badge/Download-.deb%20(Pi%20%2F%20BeagleBone)-C51A4A?style=for-the-badge&logo=raspberrypi&logoColor=white" alt="Linux-Paket herunterladen"></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 10+">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin">
   <img src="https://img.shields.io/badge/IPv4%20%2B%20IPv6-✓-2EC4B6?style=for-the-badge" alt="IPv4 und IPv6">
@@ -34,6 +35,7 @@
 | 🔍 **Netzwerk im Blick** | Netzwerkscan mit offenen Ports, Traffic pro Gerät, Verbindungs- und Ereignislog |
 | 🔗 **VPN-Kette** | Optional ein Upstream-SOCKS5-Server, z. B. Tor oder ein eigener Server |
 | 🎨 **5 Designs** | Standard, Kontrast, Feuilleton, Magazin, Terminal, jeweils hell und dunkel, gleich wie in allen Pocket-Apps |
+| 🖥️ **Web-GUI** | Dieselbe Oberfläche im Browser (Port 8080): Dateimanager mit Upload, Ordnern und Download, alle Designs |
 | ⬆️ **Update in der App** | Die App sucht beim Start nach neuen Versionen, *Einstellungen → Nach Updates suchen* lädt sie direkt herunter |
 
 ## So verbindest du dich
@@ -60,9 +62,43 @@ Alle Adressen zeigt die App zum Kopieren an, auch die IPv6-Adressen.
 2. Falls gefragt: *Installation aus unbekannten Quellen* erlauben.
 3. Spätere Versionen bietet die App selbst an.
 
+## Linux-Version (Raspberry Pi, BeagleBone)
+
+<p align="center">
+  <img src="docs/webui.png" alt="Web-GUI der Linux-Version: Übersicht, Dateien, Reticulum, Sicherheit">
+</p>
+
+PocketAP läuft auch headless auf Raspberry Pi, BeagleBone und jedem anderen Debian-System
+(Raspberry Pi OS, Debian, Ubuntu; arm64, armhf, x86). Bedient wird es über das Web-GUI, das genau
+so aussieht wie die App. Als Systemdienst gibt es dort keine Grenzen wie auf dem Handy:
+
+| | |
+|---|---|
+| 📶 **Echter Access Point** | hostapd mit DHCP, NAT für IPv4 und IPv6 (eigenes ULA-Netz mit Router Advertisements). Ist WLAN der Uplink, läuft der AP als zweite Schnittstelle `uap0` |
+| 📁 **SMB auf Port 445** | Samba mit eigener Konfiguration, damit funktioniert auch der Windows-Explorer direkt |
+| 🛡️ **DNS-Filter für alle** | dnsmasq beantwortet gesperrte Domains mit 0.0.0.0 und ::, Anfragen pro Gerät im Log |
+| 📻 **rtl_tcp** | RTL-SDR-Stick anstecken, Server auf Port 1234 (IPv4 und IPv6) |
+| 🕸️ **Reticulum-Knoten** | Transport-Knoten für das [Reticulum](https://reticulum.network)-Netz: findet Geräte im PocketAP-Netz automatisch, TCP-Server für andere Knoten, optional Testnetz |
+| 📡 **LoRa per RNode** | RNode-Funkmodul per USB anstecken: Frequenz, Bandbreite, Spreading-Faktor und Sendeleistung im Web-GUI |
+| 💬 **LXMF-Chat** | Eigene LXMF-Adresse, Nachrichten an Sideband, NomadNet und MeshChat direkt im Browser; Propagation-Node speichert Nachrichten für Teilnehmer, die gerade offline sind |
+| 🔒 **Sicher** | Web-GUI mit Admin-Passwort, Freigabe-Benutzer sieht nur die Dateien. rtl_tcp und Reticulum-TCP sind nur aus den PocketAP-Netzen erreichbar. Beim Stoppen wird alles zurückgesetzt |
+| ⬆️ **Update im Web-GUI** | *Einstellungen → Nach Updates suchen* installiert die neue Version (SHA-256 geprüft) |
+
+**Installation**
+
+```bash
+wget https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.deb
+sudo apt install ./PocketAP.deb     # installiert hostapd, dnsmasq, samba, nftables … und startet den Dienst
+sudo pocketapd --info               # WLAN-Passwort und Zugang zum Web-GUI
+```
+
+Danach im Browser `http://<IP des Pi>:8080` öffnen (Benutzer `admin`). Der Dienst heisst `pocketapd`
+(`systemctl status pocketapd`); die Einstellungen liegen in `/etc/pocketap/settings.json`.
+Ausprobieren ohne Systemänderungen: `pocketapd --demo --port 8080 --config /tmp/pa.json --state /tmp/pa --run /tmp/pa-run`.
+
 ## Funktionsweise und Grenzen
 
-Alles läuft in der App selbst: Wird sie beendet oder weggewischt, verschwinden Access Point, Server und VPN.
+Android: Alles läuft in der App selbst: Wird sie beendet oder weggewischt, verschwinden Access Point, Server und VPN.
 Ohne Root gibt es Grenzen:
 
 - Internet teilen geht nur per Proxy, nicht per NAT. Apps, die keinen Proxy nutzen, gehen nicht ins Internet.
@@ -77,6 +113,9 @@ Ohne Root gibt es Grenzen:
 ./gradlew assembleRelease             # -> app/build/outputs/apk/release/app-release.apk
 scripts/publish-apk.sh                # bauen und auf Branch apk veröffentlichen (version.json fürs Update)
 python3 scripts/make-docs.py          # Bilder dieser Seite aus den DocsTest-Screenshots
+scripts/build-deb.sh                  # Linux-Paket -> linux/build/pocketap_<version>_all.deb
+cd linux && python3 -m unittest discover -s tests -t .   # Linux-Tests (Mesh-Test braucht rns + lxmf)
+python3 scripts/make-web-themes.py    # webui/themes.js aus Theme.kt (gleiche Designs wie die App)
 ```
 
 ```
@@ -91,9 +130,14 @@ app/src/main/java/com/pocketap/
   update/    Update vom Branch apk
 app/src/main/cpp/   JNI-Brücke zu librtlsdr
 third_party/        librtlsdr, libusb
+webui/              Web-GUI (HTML/JS ohne Build-Schritt), von App und Linux-Version ausgeliefert
+linux/pocketapd/    Linux-Dienst: hostapd/dnsmasq/nftables, Samba, rtl_tcp, Reticulum + LXMF, Web-API
+linux/packaging/    systemd-Unit und Paket-Skripte
 ```
 
 ## Lizenz
 
 Enthält `third_party/rtl-sdr` (GPL-2.0-or-later) und `third_party/libusb` (LGPL-2.1).
 Die App steht deshalb unter GPL-2.0-or-later.
+Das Linux-Paket enthält unverändert [Reticulum](https://github.com/markqvist/Reticulum) und
+[LXMF](https://github.com/markqvist/LXMF) von Mark Qvist (Reticulum License) sowie qrcode-generator (MIT).

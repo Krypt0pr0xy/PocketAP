@@ -1,0 +1,4 @@
+#!/bin/sh
+# PocketAP für Linux (Daemon + Web-GUI). Reticulum/LXMF liegen mit im Paket.
+export PYTHONPATH="/usr/lib/pocketap:/usr/lib/pocketap/vendor${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m pocketapd "$@"

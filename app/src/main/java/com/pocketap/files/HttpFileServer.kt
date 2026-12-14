@@ -17,10 +17,14 @@ import java.util.Base64
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Tiny browser-based file sharing server (works on every device incl. iPhones, no app needed).
- * Also serves the proxy auto-config file (/proxy.pac) for internet sharing.
+ * Serves the PocketAP web GUI (same as the Linux edition, from the app's assets) with its JSON API
+ * for the file manager, the legacy /f/ paths (HTTP Basic auth, for scripts) and the proxy
+ * auto-config file (/proxy.pac) for internet sharing.
  */
 class HttpFileServer(
     @Volatile var root: File,
@@ -31,6 +35,11 @@ class HttpFileServer(
     @Volatile var pac: String = ""
     @Volatile var clientFilter: (String) -> Boolean = { true }
     @Volatile var onTransfer: (String, Long, Long) -> Unit = { _, _, _ -> }
+    /** Web GUI files (index.html, app.js, …) or null: then the simple built-in page is served. */
+    @Volatile var assets: ((String) -> ByteArray?)? = null
+    @Volatile var version: String = ""
+    @Volatile var theme: Pair<String, String> = "STANDARD" to "SYSTEM"
+    private val sessions = ConcurrentHashMap<String, Long>()
 
     private var server: ServerSocket? = null
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
@@ -107,16 +116,38 @@ class HttpFileServer(
         }
     }
 
+    private fun session(r: Req): Boolean {
+        val tok = r.headers["cookie"]?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("pa=") }?.removePrefix("pa=") ?: return false
+        val exp = sessions[tok] ?: return false
+        return exp > System.currentTimeMillis()
+    }
+
+    private fun authorized(r: Req): Boolean {
+        val cred = credentials ?: return true
+        if (session(r)) return true
+        val auth = r.headers["authorization"]
+        return auth?.startsWith("Basic ") == true && try {
+            String(Base64.getDecoder().decode(auth.removePrefix("Basic "))) == "${cred.first}:${cred.second}"
+        } catch (e: IllegalArgumentException) { false }
+    }
+
     private fun handle(r: Req, inp: InputStream, out: OutputStream, ip: String): Boolean {
         if (r.path == "/proxy.pac" || r.path == "/wpad.dat") {
             send(out, 200, "application/x-ns-proxy-autoconfig", pac.toByteArray()); return true
         }
+        if (r.path.startsWith("/api/")) return api(r, inp, out, ip)
+        val gui = assets
+        if (gui != null && r.method == "GET" && !r.path.startsWith("/f/")) {
+            val name = r.path.trim('/').ifEmpty { "index.html" }
+            val body = if (name.split('/').any { it == ".." || it.isEmpty() }) null else gui(name)
+            val (n, b) = if (body != null) name to body else "index.html" to (gui("index.html") ?: ByteArray(0))
+            send(out, 200, staticMime(n), b, "Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'\r\n" +
+                "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n")
+            return true
+        }
         val cred = credentials
         if (cred != null) {
-            val auth = r.headers["authorization"]
-            val ok = auth?.startsWith("Basic ") == true && try {
-                String(Base64.getDecoder().decode(auth.removePrefix("Basic "))) == "${cred.first}:${cred.second}"
-            } catch (e: IllegalArgumentException) { false }
+            val ok = authorized(r)
             if (!ok) {
                 drain(r, inp)
                 send(out, 401, "text/plain", "Login erforderlich".toByteArray(), "WWW-Authenticate: Basic realm=\"PocketAP\"\r\n")
@@ -156,6 +187,127 @@ class HttpFileServer(
         }
         drain(r, inp)
         return notFound(out)
+    }
+
+    // ------------------------------------------------------------------ JSON API (web GUI)
+    private class ApiError(val code: Int, msg: String) : Exception(msg)
+
+    private fun api(r: Req, inp: InputStream, out: OutputStream, ip: String): Boolean {
+        var bodyRead = false
+        try {
+            val get = r.method == "GET" || r.method == "HEAD"
+            if (!get && r.headers["x-pocketap"] != "1") throw ApiError(403, "Header X-PocketAP fehlt")
+            val res: JSONObject? = when (r.method to r.path) {
+                "GET" to "/api/info" -> JSONObject().put("platform", "android").put("version", version).put("name", "PocketAP")
+                    .put("defaultUser", credentials?.first ?: "")
+                    .put("features", JSONObject().put("ap", true).put("smb", true).put("rtl", true).put("mesh", false)
+                        .put("proxy", true).put("update", false).put("scan", false).put("dnsFilter", true))
+                "GET" to "/api/me" -> JSONObject().put("role", if (authorized(r)) "files" else JSONObject.NULL)
+                    .put("webAuth", credentials != null).put("theme", theme.first).put("themeMode", theme.second)
+                "POST" to "/api/login" -> {
+                    val j = JSONObject(readBody(r, inp, 64 * 1024)); bodyRead = true
+                    val cred = credentials
+                    if (cred != null && !(j.optString("user") == cred.first && j.optString("password") == cred.second)) {
+                        Thread.sleep(1000)
+                        log("Web-Anmeldung fehlgeschlagen von $ip")
+                        throw ApiError(401, "Benutzer oder Passwort falsch")
+                    }
+                    val now = System.currentTimeMillis()
+                    sessions.entries.removeIf { it.value < now }
+                    val tok = ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }
+                        .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+                    sessions[tok] = now + 12 * 3600_000L
+                    sendJson(out, 200, JSONObject().put("role", "files"),
+                        "Set-Cookie: pa=$tok; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200\r\n")
+                    return true
+                }
+                "POST" to "/api/logout" -> {
+                    drain(r, inp); bodyRead = true
+                    sendJson(out, 200, JSONObject().put("ok", true), "Set-Cookie: pa=; Path=/; Max-Age=0; SameSite=Strict\r\n")
+                    return true
+                }
+                else -> null
+            }
+            if (res != null) { if (!get) drain(r, inp); sendJson(out, 200, res); return true }
+            if (!authorized(r)) throw ApiError(401, "Anmeldung nötig")
+            val rel = (r.query["path"] ?: "").trim('/')
+            when (r.method to r.path) {
+                "GET" to "/api/files" -> {
+                    val d = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
+                    if (!d.isDirectory) throw ApiError(404, "nicht gefunden")
+                    val arr = JSONArray()
+                    (d.listFiles() ?: emptyArray()).filter { !it.name.startsWith(".") }
+                        .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })).forEach {
+                            arr.put(JSONObject().put("name", it.name).put("dir", it.isDirectory).put("size", it.length()).put("mtime", it.lastModified() / 1000))
+                        }
+                    val base = root.canonicalFile
+                    sendJson(out, 200, JSONObject().put("path", d.canonicalPath.removePrefix(base.path).trim('/')).put("files", arr)
+                        .put("readOnly", readOnly).put("free", base.usableSpace).put("total", base.totalSpace))
+                }
+                "GET" to "/api/file", "HEAD" to "/api/file" -> {
+                    val f = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
+                    if (!f.isFile) throw ApiError(404, "nicht gefunden")
+                    download(f, Req(r.method, r.path, mapOf("dl" to "1"), r.headers), out) // always attachment: no uploaded HTML runs in our origin
+                    onTransfer(ip, f.length(), 0)
+                }
+                "PUT" to "/api/file" -> {
+                    if (readOnly) throw ApiError(403, "Freigabe ist schreibgeschützt")
+                    val f = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
+                    if (rel.isEmpty() || f.isDirectory) throw ApiError(409, "Ordner mit diesem Namen existiert")
+                    val len = r.headers["content-length"]?.toLongOrNull() ?: throw ApiError(411, "Länge fehlt")
+                    f.parentFile?.mkdirs()
+                    val tmp = File(f.path + ".part")
+                    FileOutputStream(tmp).use { fo -> copy(inp, fo, len) }
+                    bodyRead = true
+                    if (!tmp.renameTo(f)) { tmp.delete(); throw ApiError(500, "Speichern fehlgeschlagen") }
+                    log("Web-Upload von $ip: /$rel (${len / 1024} KB)")
+                    onTransfer(ip, 0, len)
+                    sendJson(out, 200, JSONObject().put("ok", true))
+                }
+                "DELETE" to "/api/file" -> {
+                    if (readOnly) throw ApiError(403, "Freigabe ist schreibgeschützt")
+                    val f = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
+                    if (rel.isEmpty()) throw ApiError(403, "Freigabe selbst kann nicht gelöscht werden")
+                    if (!f.exists()) throw ApiError(404, "nicht gefunden")
+                    val ok = if (f.isDirectory) f.deleteRecursively() else f.delete()
+                    if (!ok) throw ApiError(500, "Löschen fehlgeschlagen")
+                    log("Web: gelöscht /$rel von $ip")
+                    sendJson(out, 200, JSONObject().put("ok", true))
+                }
+                "POST" to "/api/mkdir" -> {
+                    if (readOnly) throw ApiError(403, "Freigabe ist schreibgeschützt")
+                    val f = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
+                    f.mkdirs()
+                    sendJson(out, 200, JSONObject().put("ok", true))
+                }
+                else -> throw ApiError(404, "nicht gefunden")
+            }
+            if (!bodyRead && r.method != "PUT") drain(r, inp)
+            return true
+        } catch (e: ApiError) {
+            if (!bodyRead) drain(r, inp)
+            sendJson(out, e.code, JSONObject().put("error", e.message))
+            return !(r.method == "PUT" && !bodyRead)
+        } catch (e: org.json.JSONException) {
+            sendJson(out, 400, JSONObject().put("error", "ungültiges JSON")); return false
+        }
+    }
+
+    private fun readBody(r: Req, inp: InputStream, max: Int): String {
+        val len = r.headers["content-length"]?.toIntOrNull() ?: 0
+        if (len > max) throw ApiError(413, "zu gross")
+        val b = ByteArray(len)
+        var o = 0
+        while (o < len) { val n = inp.read(b, o, len - o); if (n < 0) throw IOException("EOF"); o += n }
+        return String(b, Charsets.UTF_8)
+    }
+
+    private fun sendJson(out: OutputStream, code: Int, j: JSONObject, extra: String = "") =
+        send(out, code, "application/json; charset=utf-8", j.toString().toByteArray(), "X-Content-Type-Options: nosniff\r\n$extra")
+
+    private fun staticMime(n: String) = when (n.substringAfterLast('.')) {
+        "html" -> "text/html; charset=utf-8"; "js" -> "application/javascript; charset=utf-8"; "css" -> "text/css; charset=utf-8"
+        "svg" -> "image/svg+xml"; "png" -> "image/png"; "json" -> "application/json"; else -> "application/octet-stream"
     }
 
     private fun drain(r: Req, inp: InputStream) {
@@ -204,7 +356,7 @@ class HttpFileServer(
     }
 
     private fun header(out: OutputStream, code: Int, type: String, len: Long, extra: String = "") {
-        val msg = when (code) { 200 -> "OK"; 201 -> "Created"; 206 -> "Partial Content"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 411 -> "Length Required"; else -> "Error" }
+        val msg = when (code) { 200 -> "OK"; 201 -> "Created"; 206 -> "Partial Content"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 409 -> "Conflict"; 411 -> "Length Required"; 413 -> "Payload Too Large"; else -> "Error" }
         out.write("HTTP/1.1 $code $msg\r\nContent-Type: $type\r\nContent-Length: $len\r\nCache-Control: no-store\r\n$extra\r\n".toByteArray())
     }
 

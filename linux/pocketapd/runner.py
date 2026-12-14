@@ -1,0 +1,91 @@
+"""Runs system commands. Tests and the demo mode use a simulated runner that only records them."""
+import subprocess
+import threading
+
+
+class Runner:
+    simulate = False
+
+    def run(self, args, input=None, check=False, timeout=30):
+        """Runs a command, returns (code, output)."""
+        try:
+            p = subprocess.run(args, input=input, capture_output=True, text=True, timeout=timeout)
+        except FileNotFoundError:
+            return 127, f"{args[0]}: nicht installiert"
+        except subprocess.TimeoutExpired:
+            return 124, "Zeitüberschreitung"
+        out = (p.stdout or "") + (p.stderr or "")
+        if check and p.returncode != 0:
+            raise RuntimeError(f"{' '.join(args)}: {out.strip()[:300]}")
+        return p.returncode, out
+
+    def spawn(self, args, log_path=None):
+        """Starts a long running process (hostapd, dnsmasq, smbd, rtl_tcp)."""
+        out = open(log_path, "ab") if log_path else subprocess.DEVNULL
+        return subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def write(self, path, text, mode=0o644):
+        import os
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
+            f.write(text)
+
+    def read(self, path, default=""):
+        try:
+            with open(path) as f:
+                return f.read()
+        except OSError:
+            return default
+
+
+class FakeProc:
+    def __init__(self, args):
+        self.args = args
+        self.returncode = None
+        self.pid = 0
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.returncode = 0
+
+    kill = terminate
+
+    def wait(self, timeout=None):
+        self.returncode = 0
+        return 0
+
+
+class SimRunner(Runner):
+    """Records commands; answers some queries with demo data (GUI demo, tests)."""
+    simulate = True
+
+    def __init__(self, answers=None):
+        self.calls = []
+        self.files = {}
+        self.answers = answers or {}
+        self._lock = threading.Lock()
+
+    def run(self, args, input=None, check=False, timeout=30):
+        with self._lock:
+            self.calls.append(list(args))
+        key = " ".join(args)
+        for prefix, ans in self.answers.items():
+            if key.startswith(prefix):
+                return ans
+        return 0, ""
+
+    def spawn(self, args, log_path=None):
+        with self._lock:
+            self.calls.append(list(args))
+        return FakeProc(args)
+
+    def write(self, path, text, mode=0o644):
+        self.files[path] = text
+
+    def read(self, path, default=""):
+        return self.files.get(path, default)
+
+    def commands(self, prog):
+        return [c for c in self.calls if c and c[0] == prog]

@@ -37,6 +37,10 @@ class ServerDeps(
     val settings: () -> Settings,
     val webRoot: () -> java.io.File,
     val onSmbSessions: (Int) -> Unit = {},
+    /** Web GUI files from the app assets (null: simple built-in page), app version, theme (style, mode). */
+    val webAssets: ((String) -> ByteArray?)? = null,
+    val version: String = "",
+    val theme: () -> Pair<String, String> = { "STANDARD" to "DARK" },
 )
 
 /** SMB + proxy + web server bound to a single interface address. */
@@ -74,6 +78,9 @@ class ServerSet(val nif: NetIf, private val d: ServerDeps) : AutoCloseable {
                 it.clientFilter = filter
                 it.onTransfer = { c, down, up -> d.monitor.addBytes(c, up, down) }
                 it.pac = pac(nif, s.proxyPort)
+                it.assets = d.webAssets
+                it.version = d.version
+                it.theme = d.theme()
                 it.start(s.webPort, nif.ip)
             }
         }.onFailure { d.log("Web-Server auf $where fehlgeschlagen: ${it.message}") }
@@ -91,6 +98,7 @@ class ServerSet(val nif: NetIf, private val d: ServerDeps) : AutoCloseable {
         proxy?.upstreamSocks = parseSocks(s.upstreamSocks)
         web?.readOnly = s.readOnly
         web?.credentials = if (s.webAuth) s.smbUser to s.smbPassword else null
+        web?.theme = d.theme()
         smb?.config = d.smbConfig()
         // rtl_tcp can be switched on/off and moved to another port while running
         val want = if (s.rtlEnabled) s.rtlPort else -1

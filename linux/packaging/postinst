@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    mkdir -p /etc/pocketap /var/lib/pocketap /srv/pocketap
+    chmod 700 /etc/pocketap /var/lib/pocketap
+    # disable the distro's own instances; PocketAP starts its own with private configs
+    for u in hostapd.service dnsmasq.service smbd.service nmbd.service; do
+        if systemctl list-unit-files "$u" >/dev/null 2>&1; then
+            systemctl disable --now "$u" >/dev/null 2>&1 || true
+        fi
+    done
+    systemctl daemon-reload || true
+    systemctl enable pocketapd.service >/dev/null 2>&1 || true
+    systemctl restart pocketapd.service || true
+    sleep 1
+    /usr/bin/pocketapd --info || true
+    echo "Web-GUI: http://<IP dieses Geräts>:8080  (Benutzer admin)"
+fi
+exit 0

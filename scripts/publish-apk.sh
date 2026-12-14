@@ -3,6 +3,7 @@
 # wird jedes Mal ersetzt). Download am Handy:
 #   https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk
 # version.json dort liest die Update-Funktion der App.
+# Zusätzlich: Linux-Paket PocketAP.deb + linux-version.json (Update-Funktion von pocketapd).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BUILD_ID=$(date +%s)
@@ -14,12 +15,17 @@ REV=$(git rev-parse --short HEAD)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 git -C "$TMP" init -q -b apk
 cp "$APK" "$TMP/PocketAP.apk"
+DEB=linux/$(scripts/build-deb.sh "$BUILD_ID")
+cp "$DEB" "$TMP/PocketAP.deb"
+LVER=$(cd linux && python3 -c 'import pocketapd; print(pocketapd.VERSION)')
+printf '{"version":"%s","buildId":%s,"commit":"%s","sha256":"%s","url":"https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.deb"}\n' \
+  "$LVER" "$BUILD_ID" "$REV" "$(sha256sum "$DEB" | cut -d' ' -f1)" > "$TMP/linux-version.json"
 SHA=$(sha256sum "$APK" | cut -d' ' -f1)
 printf '{"versionCode":%s,"buildId":%s,"versionName":"%s","commit":"%s","sha256":"%s","url":"https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk"}\n' \
   "$CODE" "$BUILD_ID" "$VER" "$REV" "$SHA" > "$TMP/version.json"
-printf 'PocketAP %s (Commit %s)\n\nDownload: https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk\n' "$VER" "$REV" > "$TMP/README.md"
+printf 'PocketAP %s (Commit %s)\n\nAndroid: https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk\nLinux (Raspberry Pi, BeagleBone, Debian): https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.deb\n' "$VER" "$REV" > "$TMP/README.md"
 git -C "$TMP" add -A
-git -C "$TMP" -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -qm "APK $VER ($REV)"
+git -C "$TMP" -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -qm "APK $VER, Linux $LVER ($REV)"
 git fetch -q "$TMP" apk
 git push -qf origin FETCH_HEAD:refs/heads/apk
 echo "https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk"

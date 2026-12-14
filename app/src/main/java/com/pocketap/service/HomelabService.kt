@@ -47,6 +47,12 @@ class HomelabService : Service() {
         ServerSet(nif, ServerDeps(
             blocklist = Homelab.blocklist, monitor = Homelab.monitor, log = Homelab::log,
             smbConfig = ::smbConfig, settings = { Homelab.settings.value }, webRoot = { Homelab.shareDir(this) },
+            webAssets = { name -> runCatching { assets.open("webui/$name").use { it.readBytes() } }.getOrNull() },
+            version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "",
+            theme = {
+                val p = getSharedPreferences("pocketap", MODE_PRIVATE)
+                (p.getString("themeStyle", null) ?: "STANDARD") to (p.getString("themeMode", null) ?: "DARK")
+            },
         )).start()
     }
 
