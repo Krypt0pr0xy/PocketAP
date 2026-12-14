@@ -6,7 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
+import android.content.ServiceConnection
+import android.net.wifi.WifiManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -17,6 +20,7 @@ import com.pocketap.R
 import com.pocketap.core.ApInfo
 import com.pocketap.core.ApMode
 import com.pocketap.core.Homelab
+import com.pocketap.core.Mesh
 import com.pocketap.core.RunState
 import com.pocketap.net.HotspotController
 import com.pocketap.net.Interfaces
@@ -57,6 +61,62 @@ class HomelabService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    // ------------------------------------------------------------ Reticulum (process :mesh)
+    private var meshConn: ServiceConnection? = null
+    private var meshCfg: Mesh.Config? = null
+    private var meshPending: Mesh.Config? = null
+    private var meshLogSince = 0.0
+    private var multicast: WifiManager.MulticastLock? = null
+
+    /** Start, restart (settings or interfaces changed) or stop the Reticulum node; forward its log. */
+    private fun syncMesh(s: com.pocketap.core.Settings, eps: List<com.pocketap.net.NetIf>) {
+        val ifaces = eps.filter { !it.v6 && it.name != "ap" }.map { it.name }.distinct()
+        val want = Mesh.config(s, ifaces, apIp)
+        val cur = meshCfg
+        if (cur != null && want == cur) { pollMeshLog(); return }
+        if (want != meshPending) { meshPending = want; return }  // wait until it is stable for one round
+        if (cur != null) { stopMesh(); return }                  // the old process ends; start next round
+        if (want.enabled) startMesh(want)
+    }
+
+    private fun startMesh(cfg: Mesh.Config) {
+        val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val token = Homelab.randomSecret(32)
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
+            override fun onServiceDisconnected(name: ComponentName?) { Homelab.log("Reticulum-Prozess beendet") }
+        }
+        val i = Intent(this, MeshService::class.java)
+            .putExtra(MeshService.EXTRA_PORT, port).putExtra(MeshService.EXTRA_TOKEN, token)
+            .putExtra(MeshService.EXTRA_SETTINGS, cfg.json)
+            .putExtra(MeshService.EXTRA_IFACES, org.json.JSONArray(if (Homelab.settings.value.rnsAutoInterface) cfg.ifaces else emptyList()).toString())
+        if (!bindService(i, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) { Homelab.log("Reticulum konnte nicht starten"); return }
+        meshConn = conn; meshCfg = cfg; meshLogSince = 0.0
+        Mesh.token = token; Mesh.port = port
+        multicast = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+            .createMulticastLock("pocketap-rns").apply { setReferenceCounted(false); acquire() }
+        Homelab.log("Starte Reticulum …")
+    }
+
+    private fun stopMesh() {
+        meshConn?.let { runCatching { unbindService(it) } }
+        if (meshConn != null) Homelab.log("Reticulum beendet")
+        meshConn = null; meshCfg = null
+        Mesh.port = 0
+        multicast?.let { runCatching { it.release() } }; multicast = null
+    }
+
+    private fun pollMeshLog() {
+        runCatching {
+            val a = Mesh.get("/logs?since=$meshLogSince").getJSONArray("logs")
+            for (k in 0 until a.length()) {
+                val l = a.getJSONObject(k)
+                meshLogSince = maxOf(meshLogSince, l.getDouble("time"))
+                Homelab.log(l.getString("msg"))
+            }
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
@@ -147,6 +207,7 @@ class HomelabService : Service() {
         val eps = endpoints.endpoints()
         val sessions = endpoints.each { (it as? ServerSet)?.smb?.sessions ?: 0 }.sum()
         Homelab.setStatus { it.copy(upstream = upstreamType(), endpoints = eps, smbSessions = sessions) }
+        syncMesh(s, eps)
         Homelab.tick.value = System.currentTimeMillis()
         val ap = Homelab.status.value.ap
         val text = buildString {
@@ -190,6 +251,7 @@ class HomelabService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        stopMesh()
         endpoints.closeAll()
         com.pocketap.net.RtlTcpServer.stopAll()
         hotspot?.stop(); hotspot = null

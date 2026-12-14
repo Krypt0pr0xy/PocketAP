@@ -41,6 +41,15 @@ data class Settings(
     val serveEthernet: Boolean = false,
     val rtlEnabled: Boolean = false,
     val rtlPort: Int = 1234,
+    // Reticulum (RNS) + LXMF, see service/MeshService.kt
+    val rnsEnabled: Boolean = false,
+    val rnsTransport: Boolean = true,
+    val rnsAutoInterface: Boolean = true,
+    val rnsTcpPort: Int = 4242,
+    val rnsTestnet: Boolean = false,
+    val rnsConnect: String = "",
+    val rnsDisplayName: String = "PocketAP",
+    val rnsPropagation: Boolean = false,
 )
 
 data class ApInfo(
@@ -124,6 +133,14 @@ object Homelab {
             serveEthernet = p.getBoolean("serveEthernet", false),
             rtlEnabled = p.getBoolean("rtlEnabled", false),
             rtlPort = p.getInt("rtlPort", 1234),
+            rnsEnabled = p.getBoolean("rnsEnabled", false),
+            rnsTransport = p.getBoolean("rnsTransport", true),
+            rnsAutoInterface = p.getBoolean("rnsAutoInterface", true),
+            rnsTcpPort = p.getInt("rnsTcpPort", 4242),
+            rnsTestnet = p.getBoolean("rnsTestnet", false),
+            rnsConnect = p.getString("rnsConnect", "")!!,
+            rnsDisplayName = p.getString("rnsDisplayName", "PocketAP")!!,
+            rnsPropagation = p.getBoolean("rnsPropagation", false),
         )
         if (s.passphrase.length < 8) s = s.copy(passphrase = randomSecret(10))
         if (s.smbPassword.isEmpty()) s = s.copy(smbPassword = randomSecret(8))
@@ -143,6 +160,10 @@ object Homelab {
             putBoolean("useDefaultBlocklist", s.useDefaultBlocklist); putString("upstreamSocks", s.upstreamSocks)
             putBoolean("serveUsb", s.serveUsb); putBoolean("serveEthernet", s.serveEthernet)
             putBoolean("rtlEnabled", s.rtlEnabled); putInt("rtlPort", s.rtlPort)
+            putBoolean("rnsEnabled", s.rnsEnabled); putBoolean("rnsTransport", s.rnsTransport)
+            putBoolean("rnsAutoInterface", s.rnsAutoInterface); putInt("rnsTcpPort", s.rnsTcpPort)
+            putBoolean("rnsTestnet", s.rnsTestnet); putString("rnsConnect", s.rnsConnect)
+            putString("rnsDisplayName", s.rnsDisplayName); putBoolean("rnsPropagation", s.rnsPropagation)
             apply()
         }
     }

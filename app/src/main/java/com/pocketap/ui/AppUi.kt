@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -103,7 +104,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Ok: Color get() = Good
+internal val Ok: Color get() = Good
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,7 +115,7 @@ fun AppUi(onStart: () -> Unit, onStop: () -> Unit, onVpn: (Boolean) -> Unit, onQ
         if (showSettings) SettingsDialog { showSettings = false }
         var tab by remember { mutableIntStateOf(0) }
         val tabs = listOf("Übersicht" to Icons.Default.Home, "Dateien" to Icons.Default.Folder, "Sicherheit" to Icons.Default.Security,
-            "Geräte" to Icons.Default.Devices, "Log" to Icons.AutoMirrored.Filled.List)
+            "Geräte" to Icons.Default.Devices, "Mesh" to Icons.Default.Hub, "Log" to Icons.AutoMirrored.Filled.List)
         Scaffold(
             topBar = {
                 TopAppBar(title = { Text("PocketAP") }, actions = {
@@ -125,7 +126,7 @@ fun AppUi(onStart: () -> Unit, onStop: () -> Unit, onVpn: (Boolean) -> Unit, onQ
             bottomBar = {
                 NavigationBar {
                     tabs.forEachIndexed { i, (label, icon) ->
-                        NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) }, label = { Text(label, fontSize = 11.sp) })
+                        NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) }, label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false) })
                     }
                 }
             },
@@ -136,7 +137,8 @@ fun AppUi(onStart: () -> Unit, onStop: () -> Unit, onVpn: (Boolean) -> Unit, onQ
                     1 -> FilesScreen()
                     2 -> SecurityScreen(onVpn)
                     3 -> DevicesScreen()
-                    4 -> LogScreen()
+                    4 -> MeshScreen()
+                    5 -> LogScreen()
                 }
             }
         }
@@ -144,7 +146,7 @@ fun AppUi(onStart: () -> Unit, onStop: () -> Unit, onVpn: (Boolean) -> Unit, onQ
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+internal fun Section(title: String, content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Surface1)) {
         Column(Modifier.padding(14.dp)) {
             Text(title, fontWeight = FontWeight.Bold, color = Accent)
@@ -155,7 +157,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun CopyRow(label: String, value: String) {
+internal fun CopyRow(label: String, value: String) {
     val ctx = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.weight(1f)) {
@@ -172,7 +174,7 @@ private fun copy(ctx: Context, v: String) {
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, sub: String? = null, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, sub: String? = null, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.weight(1f)) {
             Text(label)
@@ -414,7 +416,7 @@ private fun openTetherSettings(ctx: Context) {
     if (!ok) Toast.makeText(ctx, "Bitte in den Android-Einstellungen „Hotspot & Tethering“ öffnen", Toast.LENGTH_LONG).show()
 }
 
-private fun fmtSize(b: Long) = when { b < 1024 -> "$b B"; b < 1 shl 20 -> "${b / 1024} KB"; b < 1 shl 30 -> "%.1f MB".format(b / 1048576.0); else -> "%.2f GB".format(b / 1073741824.0) }
+internal fun fmtSize(b: Long) = when { b < 1024 -> "$b B"; b < 1 shl 20 -> "${b / 1024} KB"; b < 1 shl 30 -> "%.1f MB".format(b / 1048576.0); else -> "%.2f GB".format(b / 1073741824.0) }
 
 private fun importUri(ctx: Context, uri: Uri, dir: File) {
     var name = "datei_${System.currentTimeMillis()}"

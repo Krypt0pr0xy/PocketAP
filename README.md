@@ -35,6 +35,7 @@
 | 🔍 **Netzwerk im Blick** | Netzwerkscan mit offenen Ports, Traffic pro Gerät, Verbindungs- und Ereignislog |
 | 🔗 **VPN-Kette** | Optional ein Upstream-SOCKS5-Server, z. B. Tor oder ein eigener Server |
 | 🎨 **5 Designs** | Standard, Kontrast, Feuilleton, Magazin, Terminal, jeweils hell und dunkel, gleich wie in allen Pocket-Apps |
+| 🕸️ **Reticulum & LXMF** | Das Handy wird zum Reticulum-Knoten: verschlüsseltes Mesh-Netz auch ohne Internet, Chat mit Sideband, NomadNet und MeshChat, findet andere Knoten im PocketAP-WLAN automatisch (RNS und LXMF laufen unverändert in eingebettetem Python) |
 | 🖥️ **Web-GUI** | Dieselbe Oberfläche im Browser (Port 8080): Dateimanager mit Upload, Ordnern und Download, alle Designs |
 | ⬆️ **Update in der App** | Die App sucht beim Start nach neuen Versionen, *Einstellungen → Nach Updates suchen* lädt sie direkt herunter |
 
@@ -126,8 +127,9 @@ app/src/main/java/com/pocketap/
   files/     Web-Dateiserver
   security/  Sperrliste, DNS-Filter-VPN
   service/   Vordergrund-Dienst, Server pro Schnittstelle
-  ui/        Compose-Oberfläche, Designs, Update
+  ui/        Compose-Oberfläche, Designs, Update, Mesh-Chat
   update/    Update vom Branch apk
+app/src/main/python/ Reticulum-Brücke (Chaquopy, Prozess :mesh); RNS/LXMF-Wheels holt der Build mit SHA-256-Prüfung
 app/src/main/cpp/   JNI-Brücke zu librtlsdr
 third_party/        librtlsdr, libusb
 webui/              Web-GUI (HTML/JS ohne Build-Schritt), von App und Linux-Version ausgeliefert
@@ -139,5 +141,5 @@ linux/packaging/    systemd-Unit und Paket-Skripte
 
 Enthält `third_party/rtl-sdr` (GPL-2.0-or-later) und `third_party/libusb` (LGPL-2.1).
 Die App steht deshalb unter GPL-2.0-or-later.
-Das Linux-Paket enthält unverändert [Reticulum](https://github.com/markqvist/Reticulum) und
+App und Linux-Paket enthalten unverändert [Reticulum](https://github.com/markqvist/Reticulum) und
 [LXMF](https://github.com/markqvist/LXMF) von Mark Qvist (Reticulum License) sowie qrcode-generator (MIT).

@@ -26,7 +26,7 @@ def rns_config(s, ap_ifaces, rnode_port=None):
     c = [
         "[reticulum]",
         f"  enable_transport = {'Yes' if s['rnsTransport'] else 'No'}",
-        "  share_instance = Yes",
+        f"  share_instance = {'Yes' if s.get('rnsShareInstance', True) else 'No'}",
         f"  instance_name = pocketap{'' if base == 37438 else base}",
         f"  shared_instance_port = {base}",
         f"  instance_control_port = {base + 1}",
@@ -42,8 +42,8 @@ def rns_config(s, ap_ifaces, rnode_port=None):
               f"    devices = {', '.join(sorted(set(ap_ifaces)))}", ""]
     if s["rnsTcpPort"]:
         c += ["  [[PocketAP TCP]]", "    type = TCPServerInterface", "    enabled = Yes",
-              "    listen_ip = ::", f"    listen_port = {s['rnsTcpPort']}", "    prefer_ipv6 = Yes", ""]
-    if s["rnodeEnabled"]:
+              f"    listen_ip = {s.get('rnsListenIp') or '::'}", f"    listen_port = {s['rnsTcpPort']}", "    prefer_ipv6 = Yes", ""]
+    if s.get("rnodeEnabled"):
         port = s["rnodePort"] if s["rnodePort"] != "auto" else rnode_port
         if port:
             c += ["  [[RNode LoRa]]", "    type = RNodeInterface", "    enabled = Yes", f"    port = {port}",
@@ -149,7 +149,7 @@ class Mesh:
             return False
         self.RNS, self.LXMF = RNS, LXMF
         os.makedirs(self.dir, exist_ok=True)
-        self.rnode_port = find_rnode_port() if s["rnodeEnabled"] else None
+        self.rnode_port = find_rnode_port() if s.get("rnodeEnabled") else None
         with open(f"{self.dir}/config", "w") as f:
             f.write(rns_config(s, ap_ifaces, self.rnode_port))
         try:
@@ -175,7 +175,7 @@ class Mesh:
         self.started = time.time()
         threading.Thread(target=self._announcer, daemon=True).start()
         self.log(f"Reticulum aktiv, LXMF-Adresse {self.address}" + (f", RNode an {self.rnode_port}" if self.rnode_port else ""))
-        if s["rnodeEnabled"] and not self.rnode_port:
+        if s.get("rnodeEnabled") and not self.rnode_port:
             self.log("RNode: kein serielles USB-Gerät gefunden")
         return True
 

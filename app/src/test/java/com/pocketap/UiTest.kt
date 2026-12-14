@@ -278,4 +278,27 @@ class UiTest {
         rule.onNodeWithText("Test-Ereignis 42", substring = true).assertIsDisplayed()
         shot("09_log_events")
     }
+
+    @Test fun meshTabShowsNodeAndChat() {
+        com.pocketap.ui.MeshPreview.status = org.json.JSONObject("""{"running":true,"address":"412f99b73340bb48444054b1e9826377",
+            "transport":true,"propagation":false,"paths":3,"peers":1,
+            "interfaces":[{"name":"PocketAP TCP","type":"TCPServerInterface","online":true,"rx":1024,"tx":2048,"clients":1}]}""")
+        com.pocketap.ui.MeshPreview.conversations = org.json.JSONArray("""[{"peer":"ab12ab12ab12ab12ab12ab12ab12ab12","name":"Hütte","last":"Grüezi","time":1,"count":1,"unread":1}]""")
+        com.pocketap.ui.MeshPreview.peers = org.json.JSONArray("""[{"hash":"ab12ab12ab12ab12ab12ab12ab12ab12","name":"Hütte","heard":1}]""")
+        try {
+            Homelab.updateSettings(Homelab.settings.value.copy(rnsEnabled = true))
+            Homelab.setStatus { it.copy(state = RunState.RUNNING) }
+            rule.onNodeWithText("Mesh").performClick()
+            rule.onNodeWithText("412f99b73340bb48444054b1e9826377").assertIsDisplayed()
+            rule.onNodeWithText("PocketAP TCP").assertIsDisplayed()
+            rule.onNodeWithText("1 neu").assertIsDisplayed()
+            shot("09_mesh")
+            rule.onNodeWithText("Neue Nachricht").performClick()
+            rule.onNodeWithText("LXMF-Adresse des Empfängers (32 Hex-Zeichen)").assertIsDisplayed()
+        } finally {
+            com.pocketap.ui.MeshPreview.status = null
+            com.pocketap.ui.MeshPreview.conversations = null
+            com.pocketap.ui.MeshPreview.peers = null
+        }
+    }
 }
