@@ -58,11 +58,16 @@ class UiTest {
         Homelab.setStatus { Status() }
         Homelab.setScan(emptyList())
         Homelab.monitor.clear()
+        // never the build machine's real interfaces in screenshots
+        com.pocketap.net.Interfaces.fake = listOf(NetIf("wlan0", "10.0.0.5", 24, IfKind.WIFI, true),
+            NetIf("rndis0", "192.168.42.129", 24, IfKind.USB_TETHER, true))
         Homelab.shareDir(ApplicationProvider.getApplicationContext()).listFiles()?.forEach { it.deleteRecursively() }
         rule.setContent {
             AppUi(onStart = { started++ }, onStop = { stopped++ }, onVpn = { vpnCalls += it }, onQuit = { quit++ })
         }
     }
+
+    @org.junit.After fun clearFake() { com.pocketap.net.Interfaces.fake = null }
 
     private fun shot(name: String) = rule.onRoot().captureRoboImage("$name.png")
 

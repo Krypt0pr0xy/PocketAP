@@ -30,8 +30,11 @@ class HttpFileServer(
     @Volatile var root: File,
     private val log: (String) -> Unit = {},
 ) {
+    private val sessions = ConcurrentHashMap<String, Long>()
     @Volatile var readOnly = false
+    /** User + password for the web GUI (null: no login). A change logs out every browser. */
     @Volatile var credentials: Pair<String, String>? = null
+        set(v) { if (v != field) sessions.clear(); field = v }
     @Volatile var pac: String = ""
     @Volatile var clientFilter: (String) -> Boolean = { true }
     @Volatile var onTransfer: (String, Long, Long) -> Unit = { _, _, _ -> }
@@ -39,7 +42,6 @@ class HttpFileServer(
     @Volatile var assets: ((String) -> ByteArray?)? = null
     @Volatile var version: String = ""
     @Volatile var theme: Pair<String, String> = "STANDARD" to "SYSTEM"
-    private val sessions = ConcurrentHashMap<String, Long>()
 
     private var server: ServerSocket? = null
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
@@ -116,8 +118,14 @@ class HttpFileServer(
         }
     }
 
+    private fun cookieToken(r: Req): String? =
+        r.headers["cookie"]?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("pa=") }?.removePrefix("pa=")
+
+    /** Constant-time comparison (no timing hints about the password). */
+    private fun same(a: String, b: String) = java.security.MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
+
     private fun session(r: Req): Boolean {
-        val tok = r.headers["cookie"]?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("pa=") }?.removePrefix("pa=") ?: return false
+        val tok = cookieToken(r) ?: return false
         val exp = sessions[tok] ?: return false
         return exp > System.currentTimeMillis()
     }
@@ -127,7 +135,7 @@ class HttpFileServer(
         if (session(r)) return true
         val auth = r.headers["authorization"]
         return auth?.startsWith("Basic ") == true && try {
-            String(Base64.getDecoder().decode(auth.removePrefix("Basic "))) == "${cred.first}:${cred.second}"
+            same(String(Base64.getDecoder().decode(auth.removePrefix("Basic "))), "${cred.first}:${cred.second}")
         } catch (e: IllegalArgumentException) { false }
     }
 
@@ -207,7 +215,7 @@ class HttpFileServer(
                 "POST" to "/api/login" -> {
                     val j = JSONObject(readBody(r, inp, 64 * 1024)); bodyRead = true
                     val cred = credentials
-                    if (cred != null && !(j.optString("user") == cred.first && j.optString("password") == cred.second)) {
+                    if (cred != null && !(same(j.optString("user"), cred.first) and same(j.optString("password"), cred.second))) {
                         Thread.sleep(1000)
                         log("Web-Anmeldung fehlgeschlagen von $ip")
                         throw ApiError(401, "Benutzer oder Passwort falsch")
@@ -223,6 +231,7 @@ class HttpFileServer(
                 }
                 "POST" to "/api/logout" -> {
                     drain(r, inp); bodyRead = true
+                    cookieToken(r)?.let { sessions.remove(it) }  // invalid at once, not only in this browser
                     sendJson(out, 200, JSONObject().put("ok", true), "Set-Cookie: pa=; Path=/; Max-Age=0; SameSite=Strict\r\n")
                     return true
                 }

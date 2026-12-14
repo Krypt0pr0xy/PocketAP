@@ -24,9 +24,14 @@ class MeshService : Service() {
             val settings = intent.getStringExtra(EXTRA_SETTINGS) ?: "{}"
             val ifaces = intent.getStringExtra(EXTRA_IFACES) ?: "[]"
             Thread({
-                if (!Python.isStarted()) Python.start(AndroidPlatform(this))
-                Python.getInstance().getModule("meshsvc")
-                    .callAttr("start", filesDir.path + "/mesh", settings, ifaces, port, token)
+                // An uncaught error would crash this process and Android would restart it in a loop.
+                try {
+                    if (!Python.isStarted()) Python.start(AndroidPlatform(this))
+                    Python.getInstance().getModule("meshsvc")
+                        .callAttr("start", filesDir.path + "/mesh", settings, ifaces, port, token)
+                } catch (e: Throwable) {
+                    android.util.Log.e("PocketAP", "Reticulum-Start fehlgeschlagen", e)
+                }
             }, "mesh-start").start()
         }
         return Binder()

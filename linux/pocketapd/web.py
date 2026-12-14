@@ -201,6 +201,10 @@ class Handler(BaseHTTPRequestHandler):
             "Set-Cookie": f"pa={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"})
 
     def api_post_logout(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "pa":
+                self.server.sessions.pop(v, None)  # the token is invalid at once, not only in this browser
         self._send(200, {"ok": True}, headers={"Set-Cookie": "pa=; Path=/; Max-Age=0; SameSite=Strict"})
 
     # ------------------------------------------------------------ admin

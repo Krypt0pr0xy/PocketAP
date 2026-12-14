@@ -107,6 +107,16 @@ Ohne Root gibt es Grenzen:
 - Der Netzwerkscan durchsucht nur IPv4-Netze (IPv6-Netze sind zu gross).
 - Der RTL-SDR-Server bedient einen Client gleichzeitig, wie das Original rtl_tcp.
 
+## Dokumentation
+
+| Dokument | Inhalt |
+|---|---|
+| [Spezifikation](docs/SPEZIFIKATION.md) | Funktionen, Ports, Sicherheitsanforderungen, Grenzen |
+| [Menüs und Bildschirme](docs/MENUES.md) | Alle Tabs der App und des Web-GUI mit Bildern |
+| [Architektur](docs/ARCHITEKTUR.md) | Komponenten, Prozesse, Reticulum auf Android, Build und Veröffentlichung |
+| [Web-API](docs/WEB-API.md) | Alle Endpunkte und Einstellungen |
+| [Code-Review](docs/CODE-REVIEW.md) | Befunde, Korrekturen, bewusste Entscheidungen |
+
 ## Für Entwickler
 
 ```bash

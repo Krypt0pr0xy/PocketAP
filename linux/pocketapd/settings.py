@@ -1,5 +1,7 @@
 """Settings of the Linux edition, stored as JSON (default /etc/pocketap/settings.json)."""
+import ipaddress
 import json
+import re
 import os
 import secrets
 import string
@@ -70,6 +72,44 @@ DEFAULTS = {
 RNS_KEYS = {k for k in DEFAULTS if k.startswith("rns") or k.startswith("rnode")}
 
 
+_SYSTEM_DIRS = ("/", "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var")
+
+
+def valid(k, v):
+    """Rejects values that would break (or inject lines into) hostapd, dnsmasq, Samba or Reticulum configs."""
+    if isinstance(v, str) and k != "customBlocklist" and any(ord(c) < 32 for c in v):
+        return False
+    if isinstance(v, int) and not isinstance(v, bool) and k.endswith("Port"):
+        return 0 <= v <= 65535 if k == "rnsTcpPort" else 1 <= v <= 65535
+    checks = {
+        "ssid": lambda: 1 <= len(v.encode()) <= 32,
+        "passphrase": lambda: 8 <= len(v) <= 63,
+        "adminPassword": lambda: len(v) >= 8,
+        "smbPassword": lambda: len(v) >= 4,
+        "smbUser": lambda: re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", v) is not None and v != "root",
+        "shareName": lambda: re.fullmatch(r"[\w .-]{1,40}", v) is not None,
+        "country": lambda: re.fullmatch(r"[A-Z]{2}", v) is not None,
+        "wifiIface": lambda: re.fullmatch(r"[\w.-]{1,15}", v) is not None,
+        "apIp": lambda: _private_v4(v),
+        "apPrefix": lambda: 16 <= v <= 30,
+        "shareDir": lambda: v.startswith("/") and os.path.realpath(v) not in _SYSTEM_DIRS
+                            and not any(os.path.realpath(v).startswith(d + "/") for d in _SYSTEM_DIRS[1:] if d not in ("/var",))
+                            and not os.path.realpath(v).startswith(("/var/lib", "/var/log", "/var/cache")),
+        "rnsConnect": lambda: re.fullmatch(r"[\w.:\[\], -]*", v) is not None,
+        "rnsDisplayName": lambda: len(v) <= 40,
+        "rnodePort": lambda: v == "auto" or re.fullmatch(r"/dev/[\w/.-]+", v) is not None,
+    }
+    return checks.get(k, lambda: True)()
+
+
+def _private_v4(v):
+    try:
+        a = ipaddress.ip_address(v)
+    except ValueError:
+        return False
+    return a.version == 4 and a.is_private and not a.is_loopback
+
+
 class Settings:
     def __init__(self, path):
         self.path = path
@@ -113,9 +153,7 @@ class Settings:
                         v = str(v)
                 except (TypeError, ValueError):
                     continue
-                if k in ("passphrase",) and len(v) < 8:
-                    continue
-                if k.endswith("Port") and isinstance(v, int) and not 1 <= v <= 65535:
+                if not valid(k, v):
                     continue
                 if self.data.get(k) != v:
                     self.data[k] = v

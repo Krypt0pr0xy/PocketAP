@@ -87,6 +87,17 @@ class WebTest(unittest.TestCase):
         self.assertEqual(a.call("GET", "/api/status")[1]["platform"], "linux")
         self.assertEqual(a.call("GET", "/api/settings")[1]["smbPassword"], "foto1234")
 
+    def test_logout_invalidates_token(self):
+        a = self.admin()
+        cookie = [c for c in a.op.handlers if isinstance(c, urllib.request.HTTPCookieProcessor)][0].cookiejar
+        tok = next(c.value for c in cookie if c.name == "pa")
+        self.assertEqual(a.call("POST", "/api/logout", {})[0], 200)
+        thief = Client(self.base)
+        req = urllib.request.Request(self.base + "/api/status", headers={"Cookie": f"pa={tok}"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            thief.op.open(req, timeout=5)
+        self.assertEqual(e.exception.code, 401)
+
     def test_mutations_need_header(self):
         a = self.admin()
         self.assertEqual(a.call("POST", "/api/stop", {}, header=False)[0], 403)

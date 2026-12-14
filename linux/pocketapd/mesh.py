@@ -238,9 +238,11 @@ class Mesh:
                "state": "sending", "read": True}
         m.register_delivery_callback(lambda x: self.store.update(rec["id"], state="delivered"))
         m.register_failed_callback(lambda x: self.store.update(rec["id"], state="failed"))
-        self.router.handle_outbound(m)
-        rec["id"] = (m.hash or os.urandom(16)).hex()
+        # own id, stored before handle_outbound: a fast delivery callback must find the record.
+        # (Packing early ourselves would skip the stamp and ticket the router adds.)
+        rec["id"] = os.urandom(16).hex()
         self.store.add(rec)
+        self.router.handle_outbound(m)
         return rec
 
     # ------------------------------------------------------------ status

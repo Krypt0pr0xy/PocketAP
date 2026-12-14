@@ -200,3 +200,21 @@ class MeshConfigTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SettingsValidationTest(unittest.TestCase):
+    def test_rejects_config_injection_and_bad_values(self):
+        import tempfile
+        from pocketapd.settings import Settings
+        with tempfile.TemporaryDirectory() as d:
+            s = Settings(f"{d}/s.json")
+            bad = {"ssid": "Netz\nctrl_interface=/tmp", "passphrase": "kurz", "adminPassword": "1234567",
+                   "smbUser": "root", "shareName": "x]\n[global]", "country": "ch", "apIp": "8.8.8.8",
+                   "apPrefix": 8, "shareDir": "/etc", "rnsConnect": "a\n[[x]]", "webPort": 0, "wifiIface": "wlan0;rm"}
+            self.assertEqual(s.update(bad), set())
+            self.assertEqual(s.update({"shareDir": "/usr/share"}), set())
+            good = {"ssid": "Ferienhaus", "passphrase": "langespasswort", "adminPassword": "admin12345",
+                    "smbUser": "gast", "shareName": "Fotos 2026", "country": "DE", "apIp": "10.42.0.1",
+                    "apPrefix": 22, "shareDir": "/srv/fotos", "rnsConnect": "10.0.0.5:4242, [fd00::1]:4242",
+                    "rnsTcpPort": 0, "wifiIface": "wlan1"}
+            self.assertEqual(s.update(good), set(good))

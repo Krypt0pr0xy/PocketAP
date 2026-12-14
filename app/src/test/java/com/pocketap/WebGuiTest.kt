@@ -74,7 +74,13 @@ class WebGuiTest {
             srv.readOnly = true
             assertTrue(JSONObject(call(b, "GET", "/api/files", cookie = ck).body).getBoolean("readOnly"))
             assertEquals(403, call(b, "PUT", "/api/file?path=x.txt", "x".toByteArray(), ck).code)
-            call(b, "POST", "/api/logout", ByteArray(0), ck)
+            srv.readOnly = false
+            assertEquals(200, call(b, "POST", "/api/logout", ByteArray(0), ck).code)
+            assertEquals(401, call(b, "GET", "/api/files", cookie = ck).code)   // token is gone on the server
+            val ck2 = call(b, "POST", "/api/login", """{"user":"pocket","password":"foto1234"}""".toByteArray()).cookie!!
+            assertEquals(200, call(b, "GET", "/api/files", cookie = ck2).code)
+            srv.credentials = "pocket" to "neues-passwort"                       // password change logs everyone out
+            assertEquals(401, call(b, "GET", "/api/files", cookie = ck2).code)
         } finally { srv.stop(); root.deleteRecursively(); outside.delete() }
     }
 }
