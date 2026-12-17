@@ -29,13 +29,35 @@ Muss-Anforderungen:
 - Beim Stoppen werden AP, NAT, Firewall-Regeln, sysctl-Werte und die NetworkManager-Einstellung zurückgesetzt (Linux) bzw. alle Dienste beendet (Android).
 - Dienste werden nur auf den PocketAP-Netzen angeboten (AP, USB, optional Ethernet), nie auf dem Uplink.
 
+### 2.1a Netzwerk-Anschlüsse (Linux)
+Pro Schnittstelle wählbar (Web-GUI → Geräte → Netzwerk-Anschlüsse):
+
+| Rolle | Wirkung |
+|---|---|
+| Automatisch | bisheriges Verhalten (AP auf `wifiIface`, Dienste je nach „Über USB/Ethernet anbieten“) |
+| WLAN-Access-Point | hostapd auf dieser Karte (z. B. `wlan0`) |
+| Internet (WAN/Uplink) | NAT nur über diese Schnittstellen (z. B. `wlan1` im Hotel-WLAN); nie Dienste darauf |
+| Eigenes Netz (DHCP + NAT) | feste Adresse (z. B. `eth1` = `10.7.0.1/24`), DHCP/DNS-Filter von dnsmasq, IPv6-ULA, NAT zum Uplink; Dienste darauf |
+| Nur Dienste | Web, SMB, Mesh, rtl_tcp darauf anbieten, kein DHCP |
+| Nicht verwenden | keine Dienste |
+
+Die PocketAP-Netze (AP und LAN-Anschlüsse) dürfen untereinander kommunizieren; die Firewall lässt Verkehr nur zum Uplink
+und zurück zu. Android: ohne Root entscheidet das System über das Routing, dort gibt es keine Rollen.
+
 ### 2.2 Dateien
 | | Android | Linux |
 |---|---|---|
 | SMB | eigener SMB-2/3-Server, Port 4445, NTLMv2 und Signierung | Samba mit eigener Konfiguration, Port 445 (Fallback 4445) |
 | Web | Web-GUI auf Port 8080 (Dateimanager), dazu `/f/…`-Pfade mit HTTP-Basic-Auth | Web-GUI auf Port 8080 |
 | Ordner | `Android/data/com.pocketap/files/Share` | einstellbar, Standard `/srv/pocketap` |
-| Rechte | Benutzer und Passwort der Freigabe; „Nur lesen“; optional Gastzugang | dito, zusätzlich Admin-Rolle |
+| Rechte | Admin, Benutzerkonten, Freigabe-Benutzer; „Nur lesen“; optional Gastzugang | dito; Benutzerkonten gelten auch für Samba (Systemkonto `pa_<name>`) |
+
+### 2.2a Anmeldung und Benutzer (Web-GUI, Linux und Android)
+- `admin`: alles (Einstellungen, Benutzer, Mesh des Knotens). Passwort: Linux `pocketapd --info`, Android in der App.
+- Benutzerkonten (vom Admin angelegt, max. 50): gemeinsame Freigabe plus eigene LXMF-Adresse mit eigenen Chats;
+  eigenes Passwort änderbar. Passwörter nur als PBKDF2-SHA256-Hash gespeichert.
+- Freigabe-Benutzer: nur Dateien (wie bisher, auch für SMB).
+- Löschen oder Passwortwechsel beendet die Sitzungen des Benutzers sofort.
 
 ### 2.3 Sicherheit und Werbeblocker
 - Eingebaute Sperrliste plus eigene Liste (eine Domain pro Zeile, hosts-Format erlaubt). Subdomains werden mitgesperrt.
@@ -50,6 +72,8 @@ Muss-Anforderungen:
 - Transport-Knoten (leitet für andere weiter), abschaltbar.
 - Schnittstellen: AutoInterface im PocketAP-Netz, TCP-Server (Port 4242, 0 = aus), TCP-Verbindungen zu anderen Knoten, optional öffentliches Testnetz.
 - LXMF: eigene Adresse, Chat (Sideband, NomadNet, MeshChat kompatibel), optional Propagation-Node.
+- Jeder Web-GUI-Benutzer hat eine eigene LXMF-Identität (eigener Router, eigene Nachrichten), alle über denselben
+  Transport-Knoten; Nachrichten an Offline-Teilnehmer laufen über den eigenen Propagation-Node.
 - Linux zusätzlich: RNode-LoRa per USB (Frequenz, Bandbreite, Spreading-Faktor, Coding-Rate, Sendeleistung).
 - Android: RNS und LXMF laufen unverändert in eingebettetem Python im eigenen Prozess `:mesh`.
 - Änderungen an den Reticulum-Einstellungen starten den Knoten neu (Linux: der ganze Dienst).

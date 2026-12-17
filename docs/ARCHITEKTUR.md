@@ -49,6 +49,8 @@ beim Build als Asset ein (`copyWebUi`), das Linux-Paket legt es nach `/usr/share
 | `net` | Hotspot (Wi-Fi Direct / Local-Only), Proxy, Schnittstellen, Netzwerkscan, Traffic, rtl_tcp |
 | `smb` | SMB-2/3-Server mit NTLMv2 und Signierung |
 | `files` | `HttpFileServer`: Web-GUI aus den Assets, JSON-API für Dateien, `/f/`-Pfade, `proxy.pac` |
+| `service/WebAdmin` | Admin- und Benutzerteil der Web-API (Status, Einstellungen, Logs, Scan, Benutzer, Mesh-Proxy) mit denselben Pfaden wie Linux |
+| `core/Users` | Benutzerkonten (PBKDF2-Hash, Regeln wie Linux) |
 | `security` | Sperrliste, DNS-Paketparser, DNS-Filter-VPN |
 | `ui` | Compose-Oberfläche, Designs, Mesh-Chat, Update-Dialog |
 | `update` | Update vom Branch `apk` |
@@ -87,6 +89,9 @@ sequenceDiagram
 | `rtl.py` | `rtl_tcp` starten und Ausgabe auswerten |
 | `mesh.py` | Reticulum-Konfiguration, LXMF-Router, Nachrichtenspeicher (JSON Lines); auch in der App benutzt |
 | `web.py` | HTTP-Server (IPv4/IPv6), Sitzungen, Rollen, API, statische Dateien |
+| `ap.py` | AP (hostapd), LAN-Anschlüsse, dnsmasq für alle PocketAP-Netze, nftables (NAT zum WAN, Weiterleitung zwischen den Netzen) |
+| `mesh.py` | Reticulum + LXMF; ein LXMRouter pro Konto (Knoten + je Benutzer, LXMF erlaubt eine Identität pro Router) |
+| `smb.py` | Samba; Benutzerkonten als Systemkonten `pa_<name>` mit `username map` |
 | `netinfo.py`, `scan.py`, `blocklist.py`, `settings.py`, `runner.py` | Hilfsmodule; `runner.SimRunner` simuliert alle Systembefehle (Tests, Demo) |
 
 ```mermaid

@@ -26,15 +26,31 @@ import org.json.JSONObject
  * for the file manager, the legacy /f/ paths (HTTP Basic auth, for scripts) and the proxy
  * auto-config file (/proxy.pac) for internet sharing.
  */
+/** Thrown by a [WebBackend]: HTTP status and message for the web GUI. */
+class WebError(val code: Int, msg: String) : Exception(msg)
+
+/**
+ * Admin part of the web API (status, settings, users, mesh …), see service/WebAdmin.kt.
+ * Roles: "admin", "user" (own account: files + own LXMF chats), "files" (share user / no login).
+ */
+interface WebBackend {
+    /** Role for admin or a user account, or null (then the share user is tried). */
+    fun login(user: String, password: String): String?
+    fun userExists(name: String): Boolean
+    fun features(): JSONObject
+    /** Answer for [method] [path] or null if unknown; throws [WebError]. */
+    fun handle(role: String, user: String, method: String, path: String, query: Map<String, String>, body: String): JSONObject?
+}
+
 class HttpFileServer(
     @Volatile var root: File,
     private val log: (String) -> Unit = {},
 ) {
-    private val sessions = ConcurrentHashMap<String, Long>()
     @Volatile var readOnly = false
-    /** User + password for the web GUI (null: no login). A change logs out every browser. */
+    /** Share user + password (null: no login for files). A change logs out the browsers of the share user. */
     @Volatile var credentials: Pair<String, String>? = null
-        set(v) { if (v != field) sessions.clear(); field = v }
+        set(v) { if (v != field) sessions.entries.removeIf { it.value.role == "files" }; field = v }
+    @Volatile var backend: WebBackend? = null
     @Volatile var pac: String = ""
     @Volatile var clientFilter: (String) -> Boolean = { true }
     @Volatile var onTransfer: (String, Long, Long) -> Unit = { _, _, _ -> }
@@ -124,15 +140,22 @@ class HttpFileServer(
     /** Constant-time comparison (no timing hints about the password). */
     private fun same(a: String, b: String) = java.security.MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 
-    private fun session(r: Req): Boolean {
-        val tok = cookieToken(r) ?: return false
-        val exp = sessions[tok] ?: return false
-        return exp > System.currentTimeMillis()
+    /** (role, user) of the request's session, or null. */
+    private fun session(r: Req): Pair<String, String>? {
+        val tok = cookieToken(r) ?: return null
+        val s = sessions[tok] ?: return null
+        if (s.exp < System.currentTimeMillis() || (s.role == "user" && backend?.userExists(s.user) != true)) {
+            sessions.remove(tok); return null
+        }
+        return s.role to s.user
     }
+
+    /** Role and user for the API: session, else "files" when no login is needed. */
+    private fun who(r: Req): Pair<String, String>? = session(r) ?: if (credentials == null) "files" to "" else null
 
     private fun authorized(r: Req): Boolean {
         val cred = credentials ?: return true
-        if (session(r)) return true
+        if (session(r) != null) return true
         val auth = r.headers["authorization"]
         return auth?.startsWith("Basic ") == true && try {
             same(String(Base64.getDecoder().decode(auth.removePrefix("Basic "))), "${cred.first}:${cred.second}")
@@ -207,25 +230,31 @@ class HttpFileServer(
             if (!get && r.headers["x-pocketap"] != "1") throw ApiError(403, "Header X-PocketAP fehlt")
             val res: JSONObject? = when (r.method to r.path) {
                 "GET" to "/api/info" -> JSONObject().put("platform", "android").put("version", version).put("name", "PocketAP")
-                    .put("defaultUser", credentials?.first ?: "")
-                    .put("features", JSONObject().put("ap", true).put("smb", true).put("rtl", true).put("mesh", false)
+                    .put("defaultUser", if (backend != null) "admin" else credentials?.first ?: "")
+                    .put("features", backend?.features() ?: JSONObject().put("ap", false).put("smb", true).put("rtl", false).put("mesh", false)
                         .put("proxy", true).put("update", false).put("scan", false).put("dnsFilter", true))
-                "GET" to "/api/me" -> JSONObject().put("role", if (authorized(r)) "files" else JSONObject.NULL)
-                    .put("webAuth", credentials != null).put("theme", theme.first).put("themeMode", theme.second)
+                "GET" to "/api/me" -> who(r).let { w ->
+                    JSONObject().put("role", w?.first ?: JSONObject.NULL).put("user", if (w?.first == "admin") "admin" else w?.second ?: "")
+                        .put("webAuth", credentials != null).put("theme", theme.first).put("themeMode", theme.second)
+                }
                 "POST" to "/api/login" -> {
                     val j = JSONObject(readBody(r, inp, 64 * 1024)); bodyRead = true
+                    val user = j.optString("user"); val pw = j.optString("password")
                     val cred = credentials
-                    if (cred != null && !(same(j.optString("user"), cred.first) and same(j.optString("password"), cred.second))) {
+                    val role = backend?.login(user, pw)
+                        ?: if (cred == null || (same(user, cred.first) and same(pw, cred.second))) "files" else null
+                    if (role == null) {
                         Thread.sleep(1000)
                         log("Web-Anmeldung fehlgeschlagen von $ip")
                         throw ApiError(401, "Benutzer oder Passwort falsch")
                     }
+                    val name = if (role == "user") user else ""
                     val now = System.currentTimeMillis()
-                    sessions.entries.removeIf { it.value < now }
+                    sessions.entries.removeIf { it.value.exp < now }
                     val tok = ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }
                         .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
-                    sessions[tok] = now + 12 * 3600_000L
-                    sendJson(out, 200, JSONObject().put("role", "files"),
+                    sessions[tok] = Session(role, name, now + 12 * 3600_000L)
+                    sendJson(out, 200, JSONObject().put("role", role).put("user", name),
                         "Set-Cookie: pa=$tok; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200\r\n")
                     return true
                 }
@@ -238,8 +267,9 @@ class HttpFileServer(
                 else -> null
             }
             if (res != null) { if (!get) drain(r, inp); sendJson(out, 200, res); return true }
-            if (!authorized(r)) throw ApiError(401, "Anmeldung nötig")
+            val (role, user) = who(r) ?: throw ApiError(401, "Anmeldung nötig")
             val rel = (r.query["path"] ?: "").trim('/')
+            val ro = readOnly && role != "admin"
             when (r.method to r.path) {
                 "GET" to "/api/files" -> {
                     val d = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
@@ -251,7 +281,7 @@ class HttpFileServer(
                         }
                     val base = root.canonicalFile
                     sendJson(out, 200, JSONObject().put("path", d.canonicalPath.removePrefix(base.path).trim('/')).put("files", arr)
-                        .put("readOnly", readOnly).put("free", base.usableSpace).put("total", base.totalSpace))
+                        .put("readOnly", ro).put("free", base.usableSpace).put("total", base.totalSpace))
                 }
                 "GET" to "/api/file", "HEAD" to "/api/file" -> {
                     val f = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
@@ -260,7 +290,7 @@ class HttpFileServer(
                     onTransfer(ip, f.length(), 0)
                 }
                 "PUT" to "/api/file" -> {
-                    if (readOnly) throw ApiError(403, "Freigabe ist schreibgeschützt")
+                    if (ro) throw ApiError(403, "Freigabe ist schreibgeschützt")
                     val f = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
                     if (rel.isEmpty() || f.isDirectory) throw ApiError(409, "Ordner mit diesem Namen existiert")
                     val len = r.headers["content-length"]?.toLongOrNull() ?: throw ApiError(411, "Länge fehlt")
@@ -274,7 +304,7 @@ class HttpFileServer(
                     sendJson(out, 200, JSONObject().put("ok", true))
                 }
                 "DELETE" to "/api/file" -> {
-                    if (readOnly) throw ApiError(403, "Freigabe ist schreibgeschützt")
+                    if (ro) throw ApiError(403, "Freigabe ist schreibgeschützt")
                     val f = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
                     if (rel.isEmpty()) throw ApiError(403, "Freigabe selbst kann nicht gelöscht werden")
                     if (!f.exists()) throw ApiError(404, "nicht gefunden")
@@ -284,12 +314,19 @@ class HttpFileServer(
                     sendJson(out, 200, JSONObject().put("ok", true))
                 }
                 "POST" to "/api/mkdir" -> {
-                    if (readOnly) throw ApiError(403, "Freigabe ist schreibgeschützt")
+                    if (ro) throw ApiError(403, "Freigabe ist schreibgeschützt")
                     val f = resolve(rel) ?: throw ApiError(403, "ausserhalb der Freigabe")
                     f.mkdirs()
                     sendJson(out, 200, JSONObject().put("ok", true))
                 }
-                else -> throw ApiError(404, "nicht gefunden")
+                else -> {
+                    val b = backend ?: throw ApiError(404, "nicht gefunden")
+                    val body = if (get) "" else readBody(r, inp, 1_000_000)
+                    bodyRead = true
+                    val j = try { b.handle(role, user, r.method, r.path, r.query, body) } catch (e: WebError) { throw ApiError(e.code, e.message ?: "") }
+                        catch (e: IllegalArgumentException) { throw ApiError(400, e.message ?: "ungültig") }
+                    sendJson(out, 200, j ?: throw ApiError(404, "unbekannt"))
+                }
             }
             if (!bodyRead && r.method != "PUT") drain(r, inp)
             return true
@@ -427,7 +464,15 @@ async function rm(p){if(!confirm('Löschen: '+p+'?'))return;await fetch('/f/'+p.
     private fun dec(s: String) = try { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") } catch (e: Exception) { s }
     private fun size(b: Long) = when { b < 1024 -> "$b B"; b < 1 shl 20 -> "${b / 1024} KB"; b < 1 shl 30 -> "%.1f MB".format(b / 1048576.0); else -> "%.2f GB".format(b / 1073741824.0) }
 
+    private class Session(val role: String, val user: String, val exp: Long)
+
     companion object {
+        /** Sessions of all web servers (one per interface): a password change or deletion ends them everywhere. */
+        private val sessions = ConcurrentHashMap<String, Session>()
+
+        fun logoutUser(name: String) = sessions.entries.removeIf { it.value.role == "user" && it.value.user == name }
+        fun logoutAll() = sessions.clear()
+
         fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
             "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "gif" -> "image/gif"; "webp" -> "image/webp"; "heic" -> "image/heic"
             "mp4" -> "video/mp4"; "mov" -> "video/quicktime"; "mkv" -> "video/x-matroska"; "mp3" -> "audio/mpeg"

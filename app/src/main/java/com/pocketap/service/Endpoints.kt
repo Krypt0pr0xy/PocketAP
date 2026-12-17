@@ -41,6 +41,8 @@ class ServerDeps(
     val webAssets: ((String) -> ByteArray?)? = null,
     val version: String = "",
     val theme: () -> Pair<String, String> = { "STANDARD" to "DARK" },
+    /** Admin/user part of the web API (null: file manager only). */
+    val webBackend: com.pocketap.files.WebBackend? = null,
 )
 
 /** SMB + proxy + web server bound to a single interface address. */
@@ -79,6 +81,7 @@ class ServerSet(val nif: NetIf, private val d: ServerDeps) : AutoCloseable {
                 it.onTransfer = { c, down, up -> d.monitor.addBytes(c, up, down) }
                 it.pac = pac(nif, s.proxyPort)
                 it.assets = d.webAssets
+                it.backend = d.webBackend
                 it.version = d.version
                 it.theme = d.theme()
                 it.start(s.webPort, nif.ip)

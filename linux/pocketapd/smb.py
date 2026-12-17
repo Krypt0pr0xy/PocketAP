@@ -16,7 +16,12 @@ def port_free(port):
     return True
 
 
-def smb_conf(s, ifaces, rundir, statedir, port=445):
+def unix_name(user):
+    """System account of a web GUI user (prefix: PocketAP never touches the system's own accounts)."""
+    return f"pa_{user}"[:32]
+
+
+def smb_conf(s, ifaces, rundir, statedir, port=445, users=()):
     share = s["shareName"]
     lines = [
         "[global]",
@@ -41,6 +46,7 @@ def smb_conf(s, ifaces, rundir, statedir, port=445):
         "   disable netbios = yes",
         f"   map to guest = {'Bad User' if s['smbGuest'] else 'Never'}",
         "   usershare max shares = 0",
+        f"   username map = {rundir}/samba/users.map",
         "",
         f"[{share}]",
         f"   path = {s['shareDir']}",
@@ -51,7 +57,7 @@ def smb_conf(s, ifaces, rundir, statedir, port=445):
         "   create mask = 0664", "   directory mask = 0775",
     ]
     if not s["smbGuest"]:
-        lines.append(f"   valid users = {s['smbUser']}")
+        lines.append(f"   valid users = {' '.join([s['smbUser']] + [unix_name(u['name']) for u in users])}")
     return "\n".join(lines) + "\n"
 
 
@@ -60,8 +66,35 @@ class Samba:
         self.r, self.rundir, self.statedir, self.log = runner, rundir, statedir, log
         self.proc = None
         self.port = None
+        self.ifaces = []
 
-    def start(self, s, ifaces):
+    def _write(self, s, ifaces, users):
+        conf = f"{self.rundir}/smb.conf"
+        self.r.write(f"{self.rundir}/samba/users.map", "".join(f"{unix_name(u['name'])} = {u['name']}\n" for u in users))
+        self.r.write(conf, smb_conf(s, ifaces, self.rundir, self.statedir, self.port or 445, users))
+        return conf
+
+    def sync_users(self, s, users, changed_pw):
+        """Samba accounts for the web GUI users (same password); removed users are deleted."""
+        conf = self._write(s, self.ifaces, users)
+        for u in users:
+            un = unix_name(u["name"])
+            if self.r.run(["id", "-u", un])[0] != 0:
+                self.r.run(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", un])
+            pw = changed_pw.get(u["name"])
+            if pw:
+                self.r.run(["smbpasswd", "-c", conf, "-s", "-a", un], input=f"{pw}\n{pw}\n")
+        code, out = self.r.run(["pdbedit", "-s", conf, "-L"])
+        names = {unix_name(u["name"]) for u in users}
+        for line in out.splitlines() if code == 0 else []:
+            un = line.split(":")[0]
+            if un.startswith("pa_") and un not in names:
+                self.r.run(["smbpasswd", "-c", conf, "-x", un])
+                self.r.run(["userdel", un])
+        if self.running:
+            self.r.run(["smbcontrol", "--configfile", conf, "smbd", "reload-config"])
+
+    def start(self, s, ifaces, users=()):
         if not self.r.simulate:
             for d in ("samba/cache", "samba/lock", "samba/ncalrpc"):
                 os.makedirs(f"{self.rundir}/{d}", exist_ok=True)
@@ -71,8 +104,8 @@ class Samba:
         self.port = 445 if self.r.simulate or port_free(445) else 4445
         if self.port != 445:
             self.log("Port 445 belegt (läuft schon ein Samba?) – PocketAP-SMB nutzt Port 4445")
-        conf = f"{self.rundir}/smb.conf"
-        self.r.write(conf, smb_conf(s, ifaces, self.rundir, self.statedir, self.port))
+        self.ifaces = ifaces
+        conf = self._write(s, ifaces, users)
         # the share user must exist as system user for Samba; a locked one without shell is created
         code, _ = self.r.run(["id", "-u", s["smbUser"]])
         if code != 0:

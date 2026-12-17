@@ -26,8 +26,9 @@ const svg = (n, cls = "") => `<svg viewBox="0 0 24 24" class="${cls}"><path d="$
 const S = {
   info: null, me: null, status: null, settings: null, tab: "overview", files: null, path: "",
   ifaces: null, scan: null, logs: null, logTab: "conns", conv: null, peers: null, chat: null, chatPeer: null,
-  dialog: null, update: null,
+  dialog: null, update: null, users: null, meshSt: null, roleDraft: {},
 };
+const isAdmin = () => S.me?.role === "admin";
 const $app = () => document.getElementById("app");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtSize = b => b < 1024 ? `${b} B` : b < 1 << 20 ? `${(b / 1024).toFixed(0)} KB` : b < 1 << 30 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(2)} GB`;
@@ -113,9 +114,11 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => them
 const card = (title, body) => `<section class="card">${title ? `<h2>${esc(title)}</h2>` : ""}${body}</section>`;
 const copyRow = (label, value) => `<div class="row copy"><div class="grow"><div class="dim">${esc(label)}</div><div class="v">${esc(value)}</div></div>
   <button class="icon" data-copy="${esc(value)}" title="Kopieren">${svg("copy")}</button></div>`;
-const sw = (key, label, sub, checked, disabled) => `<label class="row"><div class="grow"><div>${esc(label)}</div>${sub ? `<div class="dim">${esc(sub)}</div>` : ""}</div>
+// rows for settings the platform does not have (e.g. NAT on Android, proxy on Linux) are left out
+const has = key => !S.settings || key in S.settings;
+const sw = (key, label, sub, checked, disabled) => !has(key) ? "" : `<label class="row"><div class="grow"><div>${esc(label)}</div>${sub ? `<div class="dim">${esc(sub)}</div>` : ""}</div>
   <span class="switch"><input type="checkbox" data-set="${key}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}><span></span></span></label>`;
-const field = (key, label, value, type = "text", attrs = "") => `<label class="field"><span>${esc(label)}</span>
+const field = (key, label, value, type = "text", attrs = "") => !has(key) ? "" : `<label class="field"><span>${esc(label)}</span>
   <input class="in" data-set="${key}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
 const chips = (items, current, attr) => `<div class="chips">${items.map(([v, l]) => `<button class="chip ${v === current ? "on" : ""}" ${attr}="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
 const feat = f => S.info?.features?.[f];
@@ -184,7 +187,19 @@ function rtlCard(st, s, running) {
 function apSettings(s) {
   if (!feat("ap")) return "";
   const wifi = S.ifaces?.wifi || [];
-  let b = sw("apEnabled", "Eigenes WLAN (Access Point)", "Ohne AP: Dienste nur über USB/Ethernet", s.apEnabled);
+  let b = "";
+  if ("apMode" in s) {  // Android: Wi-Fi Direct group, system hotspot or none
+    b += `<label class="field"><span>Access Point (gilt nach Neustart von PocketAP)</span><select class="in" data-set="apMode">
+      ${[["WIFI_DIRECT", "Wi-Fi Direct (eigener Name, parallel zum WLAN)"], ["LOCAL_ONLY", "Lokaler Hotspot (vom System)"], ["NONE", "Kein eigenes WLAN"]]
+        .map(([v, l]) => `<option value="${v}" ${v === s.apMode ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+    if (s.apMode === "WIFI_DIRECT") {
+      b += field("ssid", "Netzwerkname (wird zu DIRECT-xy-…)", s.ssid, "text", 'maxlength="32"');
+      b += field("passphrase", "WLAN-Passwort (min. 8 Zeichen)", s.passphrase, "text", 'minlength="8" maxlength="63"');
+      b += sw("band5GHz", "5 GHz verwenden", "Schneller, aber nicht jedes Gerät unterstützt es", s.band5GHz);
+    }
+    return card("Access-Point-Einstellungen", b);
+  }
+  b += sw("apEnabled", "Eigenes WLAN (Access Point)", "Ohne AP: Dienste nur über USB/Ethernet", s.apEnabled);
   if (s.apEnabled) {
     b += `<label class="field"><span>WLAN-Schnittstelle</span><select class="in" data-set="wifiIface">
       ${["auto", ...wifi].map(w => `<option value="${esc(w)}" ${w === s.wifiIface ? "selected" : ""}>${w === "auto" ? "Automatisch" : esc(w)}</option>`).join("")}
@@ -207,7 +222,11 @@ function serviceSettings(s) {
   b += field("smbUser", "Benutzer (SMB + Web)", s.smbUser);
   b += field("smbPassword", "Passwort (SMB + Web)", s.smbPassword);
   b += field("shareName", "Name der Freigabe", s.shareName);
-  b += field("shareDir", "Freigegebener Ordner", s.shareDir);
+  if (S.info?.platform === "linux") b += field("shareDir", "Freigegebener Ordner", s.shareDir);
+  b += sw("proxyEnabled", "Internet teilen (Proxy)", `Port ${s.proxyPort} · Geräte tragen den Proxy oder die PAC-URL ein`, s.proxyEnabled);
+  if (s.proxyEnabled) b += field("proxyPort", "Proxy-Port", s.proxyPort, "number", 'min="1025" max="65535"') +
+    field("upstreamSocks", "Weiter über SOCKS5 (host:port, leer = direkt)", s.upstreamSocks || "");
+  b += field("smbPort", "SMB-Port", s.smbPort, "number", 'min="1025" max="65535"');
   b += sw("serveUsb", "Über USB anbieten", "USB-Gadget (BeagleBone) und USB-Tethering", s.serveUsb);
   b += sw("serveEthernet", "Über Ethernet anbieten", "Nur in vertrauenswürdigen Netzen einschalten", s.serveEthernet);
   b += sw("autostart", "Beim Systemstart automatisch starten", "", s.autostart);
@@ -250,14 +269,53 @@ function security() {
      <textarea class="in" id="customBlocklist">${esc(s.customBlocklist)}</textarea></label>
      <button class="btn" data-act="saveBlocklist">Liste übernehmen</button>
      <div class="dim" style="margin-top:8px">Gesperrte Domains und alle Subdomains liefern 0.0.0.0. Geräte mit „DNS über HTTPS“ umgehen den Filter.</div>`) +
+    usersCard() +
     card("Sicherheit", `<div class="small">• Das Web-GUI verlangt das Admin-Passwort, Dateien das Freigabe-Passwort.<br>
+      • Benutzerkonten sehen nur die Freigabe und ihre eigenen Mesh-Chats.<br>
       • rtl_tcp und Reticulum-TCP sind nur aus den PocketAP-Netzen erreichbar, nicht vom Uplink.<br>
       • Beim Stoppen werden AP, NAT, Firewall-Regeln und Netzwerk-Einstellungen zurückgesetzt.</div>`);
+}
+
+function usersCard() {
+  const u = S.users;
+  if (!u) return "";
+  const rows = u.map(x => `<div class="row"><div class="grow"><b>${esc(x.display || x.name)}</b> <span class="dim">(${esc(x.name)})</span>
+      ${x.address ? `<div class="dim mono">LXMF ${esc(x.address)}</div>` : ""}</div>
+    <button class="btn text" data-act="userPw" data-name="${esc(x.name)}">Passwort</button>
+    <button class="icon" data-act="userDel" data-name="${esc(x.name)}" title="Löschen" style="color:var(--bad)">${svg("del")}</button></div>`).join("");
+  return card("Benutzer", `<div class="dim">Jeder Benutzer meldet sich mit eigenem Namen und Passwort an, sieht die gemeinsame Freigabe
+      ${feat("mesh") ? "und hat eine eigene LXMF-Adresse mit eigenen Chats" : ""}${feat("smb") ? " · gilt auch für SMB" : ""}. Der Admin heisst „admin“.</div>
+    ${rows || `<div class="dim" style="margin:8px 0">Noch keine Benutzer.</div>`}
+    <div class="sep"></div>
+    <form id="addUser"><label class="field"><span>Benutzername (a–z, 0–9, _ -)</span><input class="in" name="name" maxlength="24" pattern="[a-z0-9_-]+" autocomplete="off" required></label>
+    <label class="field"><span>Anzeigename (optional, auch im Mesh)</span><input class="in" name="display" maxlength="40"></label>
+    <label class="field"><span>Passwort (min. 8 Zeichen)</span><input class="in" name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+    <button class="btn" type="submit">Benutzer anlegen</button></form>`);
+}
+
+const ROLE_NAMES = [["auto", "Automatisch"], ["ap", "WLAN-Access-Point"], ["wan", "Internet (WAN/Uplink)"],
+  ["lan", "Eigenes Netz (DHCP + NAT)"], ["services", "Nur Dienste anbieten"], ["off", "Nicht verwenden"]];
+
+function rolesCard(d) {
+  if (!d.roles || !d.ports?.length) return "";
+  const rows = d.ports.map(p => {
+    const draft = S.roleDraft[p.name];
+    const role = draft?.role ?? p.role, ip = draft?.ip ?? p.roleIp;
+    const opts = ROLE_NAMES.filter(([v]) => v !== "ap" || p.kind === "WIFI" || p.role === "ap");
+    return `<div style="margin:10px 0"><b>${esc(p.name)}</b> <span class="dim">${esc(p.label)}${p.up ? "" : " · down"}${p.ips?.length ? " · " + esc(p.ips.join(", ")) : ""}</span>
+      <select class="in" style="margin-top:4px" data-role="${esc(p.name)}">${opts.map(([v, l]) => `<option value="${v}" ${v === role ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+      ${role === "lan" ? `<label class="field"><span>Adresse von PocketAP in diesem Netz (privat, z. B. 10.7.0.1/24)</span><input class="in mono" data-roleip="${esc(p.name)}" value="${esc(ip)}"></label>` : ""}</div>`;
+  }).join("");
+  return card("Netzwerk-Anschlüsse", `<div class="dim">Pro Anschluss wählen: Access Point, Internet-Uplink (WAN), eigenes Netz mit DHCP und NAT
+      (z. B. eth1 als LAN für weitere Geräte) oder nur Dienste (Web, SMB, Mesh). „Automatisch“ = bisheriges Verhalten.</div>
+    ${rows}<div class="row"><button class="btn" data-act="saveRoles" ${Object.keys(S.roleDraft).length ? "" : "disabled"}>Übernehmen</button>
+    <span class="dim">Startet PocketAP neu.</span></div>`);
 }
 
 function devices() {
   const st = S.status, d = S.ifaces;
   let h = "";
+  if (d) h += rolesCard(d);
   if (d) {
     const byName = new Map();
     d.interfaces.filter(n => n.kind !== "OTHER").forEach(n => { if (!byName.has(n.name)) byName.set(n.name, []); byName.get(n.name).push(n); });
@@ -285,20 +343,21 @@ function devices() {
 }
 
 function mesh() {
-  const m = S.status?.mesh || {};
+  const m = (isAdmin() ? S.status?.mesh : S.meshSt) || {};
   const s = S.settings || {};
   let h = "";
   if (!m.running) {
-    h += card("Reticulum (RNS)", `<div class="${s.rnsEnabled ? "warn" : "dim"}">${s.rnsEnabled ? esc(m.error || "Startet …") : "Ausgeschaltet"}</div>`);
+    h += card("Reticulum (RNS)", isAdmin() ? `<div class="${s.rnsEnabled ? "warn" : "dim"}">${s.rnsEnabled ? esc(m.error || "Startet …") : "Ausgeschaltet"}</div>`
+      : `<div class="warn">${esc(m.error || "Lade …")}</div>`);
   } else if (S.chatPeer !== null) {
     return chatView();
   } else {
-    h += card("Reticulum-Knoten", copyRow("Meine LXMF-Adresse", m.address) +
+    h += card(isAdmin() ? "Reticulum-Knoten" : `Mesh · ${esc(S.me.user)}`, copyRow("Meine LXMF-Adresse", m.address) +
       `<div class="small">${m.transport ? "Transport-Knoten (leitet für andere weiter)" : "Endpunkt"} · ${m.propagation ? "Propagation-Node aktiv" : "ohne Propagation-Node"}</div>
        <div class="dim">${m.paths} bekannte Pfade · ${m.peers} LXMF-Teilnehmer gehört</div>
        <div class="row" style="margin-top:6px"><button class="btn" data-act="newChat">Neue Nachricht</button>
        <button class="btn outline" data-act="announce">Announce senden</button></div>`);
-    h += card("Schnittstellen", (m.interfaces || []).map(i => `<div class="row"><div class="grow"><b>${esc(i.name)}</b>
+    if (isAdmin()) h += card("Schnittstellen", (m.interfaces || []).map(i => `<div class="row"><div class="grow"><b>${esc(i.name)}</b>
        <div class="dim">↓ ${fmtSize(i.rx || 0)} · ↑ ${fmtSize(i.tx || 0)}${i.clients != null ? ` · ${i.clients} verbunden` : ""}</div></div>
        <div class="small ${i.online ? "good" : "warn"}">${i.online ? "online" : "offline"}</div></div>`).join("") || `<div class="dim">Keine</div>`);
     const conv = S.conv || [];
@@ -376,32 +435,38 @@ function settingsDialog() {
     ${admin ? `<div class="sep"></div><label class="field"><span>Neues Admin-Passwort (min. 8 Zeichen)</span>
       <input class="in" id="newAdminPw" type="password" minlength="8" autocomplete="new-password"></label>
       <button class="btn outline" data-act="changePw">Passwort ändern</button>` : ""}
+    ${S.me?.role === "user" ? `<div class="sep"></div><div class="dim">Angemeldet als ${esc(S.me.user)}</div>
+      <label class="field"><span>Aktuelles Passwort</span><input class="in" id="oldPw" type="password" autocomplete="current-password"></label>
+      <label class="field"><span>Neues Passwort (min. 8 Zeichen)</span><input class="in" id="newPw" type="password" minlength="8" autocomplete="new-password"></label>
+      <button class="btn outline" data-act="changeOwnPw">Passwort ändern</button>` : ""}
     <div class="actions"><button class="btn text" data-act="logout">Abmelden</button><button class="btn text" data-act="closeDialog">Schliessen</button></div>
   </div></div>`;
 }
 const updateText = () => ({ idle: "", current: "Die installierte Version ist aktuell.", found: `Version ${S.update?.version} ist verfügbar.`,
   loading: "Update wird geladen …", installing: "Wird installiert, PocketAP startet neu …", failed: S.update?.error || "Fehlgeschlagen" }[S.update?.state || "idle"] || "");
 
-function confirmDialog(text, action) {
+function confirmDialog(text, action, run) {
+  S.onConfirm = run;
   S.dialog = `<div class="scrim" data-act="closeDialog"><div class="dialog" data-stop><h3>${esc(text)}</h3>
     <div class="actions"><button class="btn text" data-act="closeDialog">Abbrechen</button><button class="btn danger" data-confirm>${esc(action)}</button></div></div></div>`;
 }
 
 // ------------------------------------------------------------------ main render
+// [id, label, icon, roles allowed, feature]
 const TABS = [
-  ["overview", "Übersicht", "home", "admin"], ["files", "Dateien", "folder", "files"], ["security", "Sicherheit", "shield", "admin"],
-  ["devices", "Geräte", "devices", "admin"], ["mesh", "Mesh", "hub", "admin", "mesh"], ["log", "Log", "list", "admin"],
+  ["overview", "Übersicht", "home", "admin"], ["files", "Dateien", "folder", "admin user files"], ["security", "Sicherheit", "shield", "admin"],
+  ["devices", "Geräte", "devices", "admin"], ["mesh", "Mesh", "hub", "admin user", "mesh"], ["log", "Log", "list", "admin"],
 ];
-const visibleTabs = () => TABS.filter(t => (S.me.role === "admin" || t[3] === "files") && (!t[4] || feat(t[4])));
+const visibleTabs = () => TABS.filter(t => t[3].split(" ").includes(S.me.role) && (!t[4] || feat(t[4])));
 
 function loginView() {
   const android = S.info?.platform === "android";
   return `<div class="login"><div class="logo"><img src="icon.svg" alt=""><h1>PocketAP</h1>
-    <div class="dim">${android ? "Anmelden mit Benutzer und Passwort der Freigabe" : "Anmelden (Admin: Benutzer „admin“)"}</div></div>
+    <div class="dim">Admin: Benutzer „admin“ · sonst eigenes Benutzerkonto oder Freigabe-Benutzer</div></div>
     <form class="card" id="login"><label class="field"><span>Benutzer</span><input class="in" name="user" autocomplete="username" value="${esc(S.info?.defaultUser || "admin")}"></label>
     <label class="field"><span>Passwort</span><input class="in" name="password" type="password" autocomplete="current-password" autofocus></label>
     <div id="loginErr" class="bad small"></div><button class="btn wide" type="submit">Anmelden</button></form>
-    <div class="dim" style="text-align:center;margin-top:8px">${android ? "Zugangsdaten stehen in der PocketAP-App auf dem Handy." :
+    <div class="dim" style="text-align:center;margin-top:8px">${android ? "Admin-Passwort steht in der PocketAP-App auf dem Handy (Einstellungen)." :
       `Passwort vergessen? Auf dem Gerät: <span class="mono" style="white-space:nowrap">sudo pocketapd --info</span>`}</div></div>`;
 }
 
@@ -435,7 +500,13 @@ async function refresh(full) {
       if (full || !S.settings) jobs.push(api("GET", "/api/settings").then(x => S.settings = x));
       if (S.tab === "devices" || S.tab === "overview" && !S.ifaces) jobs.push(api("GET", "/api/interfaces").then(x => S.ifaces = x), api("GET", "/api/scan").then(x => S.scan = x));
       if (S.tab === "log" || S.tab === "devices") jobs.push(api("GET", "/api/logs").then(x => S.logs = x));
-      if (feat("mesh")) jobs.push(api("GET", "/api/mesh/conversations").then(x => S.conv = x.conversations).catch(() => { }));
+      if (S.tab === "security") jobs.push(api("GET", "/api/users").then(x => S.users = x.users));
+      await Promise.all(jobs);
+    }
+    if ((isAdmin() || S.me.role === "user") && feat("mesh")) {
+      const jobs = [];
+      if (S.me.role === "user") jobs.push(api("GET", "/api/mesh/status").then(x => S.meshSt = x).catch(e => S.meshSt = { running: false, error: e.message }));
+      jobs.push(api("GET", "/api/mesh/conversations").then(x => S.conv = x.conversations).catch(() => { }));
       if (S.tab === "mesh") {
         jobs.push(api("GET", "/api/mesh/peers").then(x => S.peers = x.peers).catch(() => { }));
         if (S.chatPeer) jobs.push(api("GET", `/api/mesh/messages?peer=${S.chatPeer}`).then(x => S.chat = x).catch(() => { }));
@@ -484,11 +555,19 @@ document.addEventListener("click", async ev => {
   if (d.tab) { S.tab = d.tab; S.chatPeer = null; window.scrollTo(0, 0); render(); refresh(true); return; }
   if (d.copy !== undefined) return copy(d.copy);
   if (d.path !== undefined) { await loadFiles(d.path); render(); return; }
-  if (d.del) { confirmDialog(`„${d.del.split("/").pop()}“ löschen?`, "Löschen"); S.pendingDel = d.del; render(); return; }
+  if (d.del) {
+    const p = d.del;
+    confirmDialog(`„${p.split("/").pop()}“ löschen?`, "Löschen", async () => {
+      try { await api("DELETE", `/api/file?path=${encodeURIComponent(p)}`); } catch (e) { toast(e.message); }
+      await loadFiles(S.path);
+    });
+    render(); return;
+  }
   if (d.confirm !== undefined) {
     S.dialog = null;
-    try { await api("DELETE", `/api/file?path=${encodeURIComponent(S.pendingDel)}`); } catch (e) { toast(e.message); }
-    await loadFiles(S.path); render(); return;
+    const run = S.onConfirm; S.onConfirm = null;
+    if (run) await run();
+    render(); return;
   }
   if (d.style) return setTheme(d.style, null);
   if (d.mode) return setTheme(null, d.mode);
@@ -509,6 +588,39 @@ document.addEventListener("click", async ev => {
       const v = document.getElementById("newAdminPw").value;
       if (v.length < 8) { toast("Mindestens 8 Zeichen"); break; }
       await setSetting("adminPassword", v); S.dialog = null; toast("Passwort geändert"); render(); break;
+    }
+    case "changeOwnPw": {
+      const o = document.getElementById("oldPw").value, n = document.getElementById("newPw").value;
+      if (n.length < 8) { toast("Mindestens 8 Zeichen"); break; }
+      try { await api("POST", "/api/me/password", { old: o, password: n }); S.dialog = null; S.me.role = null; toast("Passwort geändert – bitte neu anmelden"); }
+      catch (e) { toast(e.message); }
+      render(); break;
+    }
+    case "userDel": {
+      const n = d.name;
+      confirmDialog(`Benutzer „${n}“ löschen?${feat("mesh") ? " Seine LXMF-Adresse und Chats werden gelöscht." : ""}`, "Löschen", async () => {
+        try { S.users = (await api("DELETE", `/api/users?name=${encodeURIComponent(n)}`)).users; } catch (e) { toast(e.message); }
+      });
+      render(); break;
+    }
+    case "userPw": {
+      const pw = prompt(`Neues Passwort für ${d.name} (min. 8 Zeichen)`);
+      if (pw) { try { S.users = (await api("POST", "/api/users", { name: d.name, password: pw })).users; toast("Passwort geändert"); } catch (e) { toast(e.message); } render(); }
+      break;
+    }
+    case "saveRoles": {
+      const roles = {};
+      for (const p of S.ifaces?.ports || []) {
+        const dr = S.roleDraft[p.name] || {}, role = dr.role ?? p.role, ip = dr.ip ?? p.roleIp;
+        if (role !== "auto") roles[p.name] = role === "lan" ? { role, ip: ip.trim() } : { role };
+      }
+      try {
+        const r = await api("POST", "/api/settings", { ifaceRoles: roles });
+        if (!r.changed.includes("ifaceRoles")) toast("Ungültig: nur ein Access Point, LAN-Netz privat (z. B. 10.7.0.1/24) und ohne Überschneidung");
+        else { S.roleDraft = {}; toast("Übernommen"); S.ifaces = await api("GET", "/api/interfaces"); }
+        S.settings = r.settings;
+      } catch (e) { toast(e.message); }
+      render(); break;
     }
     case "saveBlocklist": await setSetting("customBlocklist", document.getElementById("customBlocklist").value); toast("Sperrliste übernommen"); break;
     case "mkdir": {
@@ -537,6 +649,13 @@ document.addEventListener("click", async ev => {
 document.addEventListener("change", ev => {
   const t = ev.target;
   if (t.dataset.upload !== undefined) return upload([...t.files]);
+  if (t.dataset.role || t.dataset.roleip) {
+    const n = t.dataset.role || t.dataset.roleip;
+    S.roleDraft[n] = { ...S.roleDraft[n], [t.dataset.role ? "role" : "ip"]: t.value };
+    if (t.dataset.role && t.value === "lan" && !(S.roleDraft[n].ip ?? S.ifaces.ports.find(p => p.name === n)?.roleIp))
+      S.roleDraft[n].ip = `10.${7 + S.ifaces.ports.findIndex(p => p.name === n)}.0.1/24`;
+    t.blur(); render(); return;
+  }
   const key = t.dataset.set;
   if (!key) return;
   const v = t.type === "checkbox" ? t.checked : t.type === "number" ? Number(t.value) : t.value;
@@ -551,12 +670,22 @@ document.addEventListener("keydown", ev => {
 });
 
 document.addEventListener("submit", async ev => {
+  if (ev.target.id === "addUser") {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    try {
+      S.users = (await api("POST", "/api/users", { name: f.get("name").trim().toLowerCase(), display: f.get("display").trim(), password: f.get("password") })).users;
+      ev.target.reset(); document.activeElement?.blur(); toast("Benutzer angelegt");
+    } catch (e) { toast(e.message); }
+    render(); return;
+  }
   if (ev.target.id !== "login") return;
   ev.preventDefault();
   const f = new FormData(ev.target);
   try {
     const r = await api("POST", "/api/login", { user: f.get("user"), password: f.get("password") });
-    S.me.role = r.role; S.tab = r.role === "admin" ? "overview" : "files";
+    S.me.role = r.role; S.me.user = r.user || (r.role === "admin" ? "admin" : ""); S.tab = r.role === "admin" ? "overview" : r.role === "user" && feat("mesh") ? "mesh" : "files";
+    S.conv = S.peers = S.chat = S.meshSt = S.users = null; S.chatPeer = null;
     document.activeElement?.blur();
     await refresh(true);
   } catch (e) { document.getElementById("loginErr").textContent = e.message; }
@@ -574,6 +703,7 @@ document.addEventListener("drop", ev => { if (S.tab === "files" && !S.files?.rea
   } catch (e) { $app().innerHTML = `<div class="boot">PocketAP nicht erreichbar</div>`; return; }
   if (!localStorage.getItem("pa.style") && S.me.theme) { theme.style = S.me.theme; theme.mode = S.me.themeMode; applyTheme(); }
   if (S.me.role === "files") S.tab = "files";
+  if (S.me.role === "user") S.tab = feat("mesh") ? "mesh" : "files";
   render();
   await refresh(true);
   setInterval(() => { if (!document.hidden && !S.dialog) refresh(); }, 2500);

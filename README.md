@@ -36,7 +36,8 @@
 | 🔗 **VPN-Kette** | Optional ein Upstream-SOCKS5-Server, z. B. Tor oder ein eigener Server |
 | 🎨 **5 Designs** | Standard, Kontrast, Feuilleton, Magazin, Terminal, jeweils hell und dunkel, gleich wie in allen Pocket-Apps |
 | 🕸️ **Reticulum & LXMF** | Das Handy wird zum Reticulum-Knoten: verschlüsseltes Mesh-Netz auch ohne Internet, Chat mit Sideband, NomadNet und MeshChat, findet andere Knoten im PocketAP-WLAN automatisch (RNS und LXMF laufen unverändert in eingebettetem Python) |
-| 🖥️ **Web-GUI** | Dieselbe Oberfläche im Browser (Port 8080): Dateimanager mit Upload, Ordnern und Download, alle Designs |
+| 🖥️ **Web-GUI** | Dieselbe Oberfläche wie die Linux-Version im Browser (Port 8080): Admin (`admin`, Passwort in der App) verwaltet alles, dazu Dateimanager mit Upload, Ordnern und Download, alle Designs |
+| 👥 **Benutzer** | Admin legt Benutzer an: jeder sieht die gemeinsame Freigabe und hat eine eigene LXMF-Adresse mit eigenen Chats |
 | ⬆️ **Update in der App** | Die App sucht beim Start nach neuen Versionen, *Einstellungen → Nach Updates suchen* lädt sie direkt herunter |
 
 ## So verbindest du dich
@@ -82,6 +83,8 @@ so aussieht wie die App. Als Systemdienst gibt es dort keine Grenzen wie auf dem
 | 🕸️ **Reticulum-Knoten** | Transport-Knoten für das [Reticulum](https://reticulum.network)-Netz: findet Geräte im PocketAP-Netz automatisch, TCP-Server für andere Knoten, optional Testnetz |
 | 📡 **LoRa per RNode** | RNode-Funkmodul per USB anstecken: Frequenz, Bandbreite, Spreading-Faktor und Sendeleistung im Web-GUI |
 | 💬 **LXMF-Chat** | Eigene LXMF-Adresse, Nachrichten an Sideband, NomadNet und MeshChat direkt im Browser; Propagation-Node speichert Nachrichten für Teilnehmer, die gerade offline sind |
+| 🔀 **Netzwerk-Anschlüsse** | Pro Schnittstelle wählen: z. B. `wlan0` als Access Point, `wlan1` als Internet-Uplink (WAN), `eth1` als eigenes Netz mit DHCP und NAT, oder nur Dienste |
+| 👥 **Benutzer** | Admin und beliebig viele Benutzer mit gemeinsamer Freigabe (Web und SMB) und eigener LXMF-Adresse mit eigenen Chats |
 | 🔒 **Sicher** | Web-GUI mit Admin-Passwort, Freigabe-Benutzer sieht nur die Dateien. rtl_tcp und Reticulum-TCP sind nur aus den PocketAP-Netzen erreichbar. Beim Stoppen wird alles zurückgesetzt |
 | ⬆️ **Update im Web-GUI** | *Einstellungen → Nach Updates suchen* installiert die neue Version (SHA-256 geprüft) |
 

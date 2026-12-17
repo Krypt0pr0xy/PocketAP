@@ -73,13 +73,17 @@ class MeshTest(unittest.TestCase):
         a, addr_a = self.node("Alpha", port_a)
         b, addr_b = self.node("Beta", free_port(), connect=f"127.0.0.1:{port_a}")
         # B announces itself; A learns name and path
-        deadline = time.time() + 30
+        deadline = time.time() + 60
         while time.time() < deadline:
-            b.call("POST", "/api/mesh/announce", {})
-            peers = a.call("GET", "/api/mesh/peers")[1]["peers"]
-            if any(p["hash"] == addr_b for p in peers):
-                break
-            time.sleep(1)
+            b.call("POST", "/api/mesh/announce", {})  # not too often: RNS ingress control holds announce bursts
+            for _ in range(10):
+                peers = a.call("GET", "/api/mesh/peers")[1]["peers"]
+                if any(p["hash"] == addr_b for p in peers):
+                    break
+                time.sleep(0.5)
+            else:
+                continue
+            break
         else:
             self.fail("Announce von Beta nicht empfangen")
         self.assertEqual([p["name"] for p in peers if p["hash"] == addr_b], ["Beta"])
@@ -101,6 +105,37 @@ class MeshTest(unittest.TestCase):
         convs = b.call("GET", "/api/mesh/conversations")[1]["conversations"]
         self.assertEqual(convs[0]["peer"], addr_a)
         self.assertEqual(a.call("POST", "/api/mesh/send", {"to": "zz", "content": "x"})[0], 400)
+        # a user on B gets an own LXMF address and own chats
+        code, j = b.call("POST", "/api/users", {"name": "anna", "password": "anna-pass1"})
+        self.assertEqual(code, 200, j)
+        u = Client(b.base)
+        self.assertEqual(u.call("POST", "/api/login", {"user": "anna", "password": "anna-pass1"})[0], 200)
+        for _ in range(50):
+            st = u.call("GET", "/api/mesh/status")
+            if st[0] == 200:
+                break
+            time.sleep(0.2)
+        addr_u = st[1]["address"]
+        self.assertNotIn(addr_u, (addr_a, addr_b))
+        self.assertEqual(u.call("GET", "/api/mesh/conversations")[1]["conversations"], [])
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if any(p["hash"] == addr_u for p in a.call("GET", "/api/mesh/peers")[1]["peers"]):
+                break
+            time.sleep(0.5)
+            if int(deadline - time.time()) % 10 == 0:
+                u.call("POST", "/api/mesh/announce", {})
+        self.assertEqual(a.call("POST", "/api/mesh/send", {"to": addr_u, "content": "Hallo Anna"})[0], 200)
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            msgs = u.call("GET", f"/api/mesh/messages?peer={addr_a}")[1]["messages"]
+            if msgs:
+                break
+            time.sleep(0.5)
+        self.assertEqual([m["content"] for m in msgs], ["Hallo Anna"])
+        # not in the admin's (node) chat of B
+        self.assertEqual([m["content"] for m in b.call("GET", f"/api/mesh/messages?peer={addr_a}")[1]["messages"]],
+                         ["Grüezi vom Alpha"])
 
 
 if __name__ == "__main__":

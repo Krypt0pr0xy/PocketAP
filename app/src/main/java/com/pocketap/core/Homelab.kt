@@ -50,6 +50,9 @@ data class Settings(
     val rnsConnect: String = "",
     val rnsDisplayName: String = "PocketAP",
     val rnsPropagation: Boolean = false,
+    // web GUI: "admin" with this password; further accounts in users (see core/Users.kt)
+    val adminPassword: String = "",
+    val users: List<WebUser> = emptyList(),
 )
 
 data class ApInfo(
@@ -141,7 +144,10 @@ object Homelab {
             rnsConnect = p.getString("rnsConnect", "")!!,
             rnsDisplayName = p.getString("rnsDisplayName", "PocketAP")!!,
             rnsPropagation = p.getBoolean("rnsPropagation", false),
+            adminPassword = p.getString("adminPassword", "")!!,
+            users = Users.fromJson(p.getString("webUsers", "[]")),
         )
+        if (s.adminPassword.length < 8) s = s.copy(adminPassword = randomSecret(10))
         if (s.passphrase.length < 8) s = s.copy(passphrase = randomSecret(10))
         if (s.smbPassword.isEmpty()) s = s.copy(smbPassword = randomSecret(8))
         updateSettings(s)
@@ -164,6 +170,7 @@ object Homelab {
             putBoolean("rnsAutoInterface", s.rnsAutoInterface); putInt("rnsTcpPort", s.rnsTcpPort)
             putBoolean("rnsTestnet", s.rnsTestnet); putString("rnsConnect", s.rnsConnect)
             putString("rnsDisplayName", s.rnsDisplayName); putBoolean("rnsPropagation", s.rnsPropagation)
+            putString("adminPassword", s.adminPassword); putString("webUsers", Users.toJson(s.users))
             apply()
         }
     }

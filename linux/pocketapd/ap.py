@@ -12,10 +12,28 @@ from . import blocklist, netinfo
 VIRTUAL_AP = "uap0"
 
 
-def ula_prefix(seed):
-    """Stable unique local IPv6 /64 for the AP (RFC 4193), derived from the machine id."""
+def ula_prefix(seed, subnet="49"):
+    """Stable unique local IPv6 /64 (RFC 4193), derived from the machine id; one subnet per PocketAP network."""
     h = hashlib.sha256(seed.encode()).digest()
-    return f"fd{h[0]:02x}:{h[1]:02x}{h[2]:02x}:{h[3]:02x}{h[4]:02x}:49"
+    return f"fd{h[0]:02x}:{h[1]:02x}{h[2]:02x}:{h[3]:02x}{h[4]:02x}:{subnet}"
+
+
+class Net:
+    """A network PocketAP runs itself: Wi-Fi AP or LAN port, with DHCP, DNS (filter) and NAT."""
+
+    def __init__(self, iface, network, gw, ula=None, kind="lan"):
+        self.iface, self.network, self.gw, self.ula, self.kind = iface, ipaddress.ip_network(network, strict=False), gw, ula, kind
+
+    def __repr__(self):
+        return f"Net({self.iface}, {self.network})"
+
+
+def roles_of(s):
+    """(ap iface or None, [(lan iface, ip_interface)], [wan ifaces], [services ifaces], [off ifaces])"""
+    r = s.get("ifaceRoles") or {}
+    by = lambda role: [n for n, x in sorted(r.items()) if x.get("role") == role]
+    lans = [(n, ipaddress.ip_interface(r[n]["ip"])) for n in by("lan")]
+    return (by("ap") or [None])[0], lans, by("wan"), by("services"), by("off")
 
 
 def hostapd_conf(iface, s, channel=None, ctrl_dir="/run/pocketap/hostapd"):
@@ -35,45 +53,54 @@ def hostapd_conf(iface, s, channel=None, ctrl_dir="/run/pocketap/hostapd"):
     return "\n".join(lines) + "\n"
 
 
-def dnsmasq_conf(iface, s, rundir, ula=None, block_file=None):
-    net = ipaddress.ip_network(f"{s['apIp']}/{s['apPrefix']}", strict=False)
-    hosts = list(net.hosts())
-    first, last = hosts[min(9, len(hosts) - 1)], hosts[max(-55, -len(hosts))]
-    lines = [
-        f"interface={iface}", "bind-dynamic", "domain-needed", "bogus-priv",
-        f"dhcp-range={first},{last},{net.netmask},12h",
-        f"dhcp-option=option:router,{s['apIp']}",
-        f"dhcp-option=option:dns-server,{s['apIp']}",
-        f"dhcp-leasefile={rundir}/dnsmasq.leases",
-        "dhcp-authoritative", "log-queries", f"log-facility={rundir}/dnsmasq.log",
-        f"pid-file={rundir}/dnsmasq.pid", "cache-size=1000",
-        "address=/pocketap.lan/" + s["apIp"],
-    ]
-    if ula:
-        lines += ["enable-ra", f"dhcp-range=::,constructor:{iface},ra-stateless,64,12h",
-                  f"address=/pocketap.lan/{ula}::1"]
+def dnsmasq_conf(nets, rundir, block_file=None):
+    """DHCP + DNS for every PocketAP network. Router and DNS server sent to the clients are dnsmasq's own
+    address on the network the request came in on (dnsmasq default)."""
+    lines = [f"interface={n.iface}" for n in nets]
+    lines += ["bind-dynamic", "domain-needed", "bogus-priv"]
+    for n in nets:
+        hosts = list(n.network.hosts())
+        first, last = hosts[min(9, len(hosts) - 1)], hosts[max(-55, -len(hosts))]
+        lines.append(f"dhcp-range={first},{last},{n.network.netmask},12h")
+    lines += [f"dhcp-leasefile={rundir}/dnsmasq.leases", "dhcp-authoritative", "log-queries",
+              f"log-facility={rundir}/dnsmasq.log", f"pid-file={rundir}/dnsmasq.pid", "cache-size=1000"]
+    if nets:
+        lines.append(f"address=/pocketap.lan/{nets[0].gw}")
+    v6 = [n for n in nets if n.ula]
+    if v6:
+        lines.append("enable-ra")
+        lines += [f"dhcp-range=::,constructor:{n.iface},ra-stateless,64,12h" for n in v6]
+        lines.append(f"address=/pocketap.lan/{v6[0].ula}::1")
     if block_file:
         lines.append(f"conf-file={block_file}")
     return "\n".join(lines) + "\n"
 
 
-def nft_ruleset(iface, s, ula=None, protect=None):
-    """NAT (masquerade) of the AP subnet to every other interface; [protect] = (ports, allowed ifaces):
-    those TCP ports are only reachable from the PocketAP interfaces, never from the uplink."""
-    net = ipaddress.ip_network(f"{s['apIp']}/{s['apPrefix']}", strict=False)
+def nft_ruleset(nets, s, wan=None, protect=None):
+    """NAT of the PocketAP networks to the uplink: the WAN interfaces if set, otherwise every other
+    interface. [protect] = (ports, allowed ifaces): those TCP ports are only reachable from the
+    PocketAP interfaces, never from the uplink."""
+    pocket = sorted({n.iface for n in nets})
+    q = lambda names: "{ " + ", ".join(f'"{i}"' for i in sorted(names)) + " }"
+    out = f"oifname {q(wan)}" if wan else f"oifname != {q(pocket)}" if pocket else ""
     rules = ["table inet pocketap {",
              "  chain postrouting {", "    type nat hook postrouting priority srcnat; policy accept;"]
-    if s["nat"] and iface:
-        rules.append(f'    ip saddr {net} oifname != "{iface}" masquerade')
-        if ula:
-            rules.append(f'    ip6 saddr {ula}::/64 oifname != "{iface}" masquerade')
+    if s["nat"] and pocket:
+        for n in nets:
+            rules.append(f"    ip saddr {n.network} {out} masquerade")
+            if n.ula:
+                rules.append(f"    ip6 saddr {n.ula}::/64 {out} masquerade")
     rules += ["  }", "  chain forward {", "    type filter hook forward priority filter; policy accept;"]
-    if not iface:
-        pass
-    elif s["nat"]:
-        rules += [f'    iifname "{iface}" accept', f'    oifname "{iface}" ct state established,related accept']
-    else:
-        rules += [f'    iifname "{iface}" drop', f'    oifname "{iface}" drop']
+    if pocket:
+        if len(pocket) > 1:
+            rules.append(f"    iifname {q(pocket)} oifname {q(pocket)} accept")
+        if s["nat"]:
+            rules.append(f"    iifname {q(pocket)} {out} accept")
+            rules.append(f"    iifname {q(pocket)} drop")
+            rules.append(f"    oifname {q(pocket)} ct state established,related accept")
+            rules.append(f"    oifname {q(pocket)} drop")
+        else:
+            rules += [f"    iifname {q(pocket)} drop", f"    oifname {q(pocket)} drop"]
     rules += ["  }"]
     if protect and protect[0]:
         ports = ", ".join(str(p) for p in sorted(protect[0]))
@@ -119,6 +146,13 @@ def parse_dns_log(lines, now=None):
     return out
 
 
+def _in(ip, net):
+    try:
+        return ipaddress.ip_address(ip) in net
+    except ValueError:
+        return False
+
+
 class AccessPoint:
     def __init__(self, runner, rundir, log):
         self.r = runner
@@ -127,7 +161,9 @@ class AccessPoint:
         self.procs = {}
         self.iface = None
         self.virtual = False
-        self.nm_unmanaged = None
+        self.nm_unmanaged = []
+        self.lans = []
+        self.nets = []
         self.sysctl_old = {}
         self.ula = None
         self.error = None
@@ -161,58 +197,79 @@ class AccessPoint:
         return code == 0 and "running" in out
 
     # -------------------------------------------------------------- start / stop
-    def start(self, s, protect=None, seed="pocketap"):
-        self.error = None
-        phys = self._pick_iface(s)
-        if not phys:
-            self.error = "Keine WLAN-Schnittstelle gefunden"
-            return False
-        chan = self._station_channel(phys)
-        if chan:
-            # Wi-Fi is the uplink: second (virtual) interface for the AP on the same channel
-            code, out = self.r.run(["iw", "dev", phys, "interface", "add", VIRTUAL_AP, "type", "__ap"])
-            if code != 0:
-                self.error = f"WLAN ist Uplink und der Chip kann keinen zweiten AP: {out.strip()[:120]}"
-                return False
-            self.iface, self.virtual = VIRTUAL_AP, True
-            self.log(f"WLAN {phys} ist Uplink (Kanal {chan}): AP läuft parallel auf {VIRTUAL_AP}")
-        else:
-            self.iface, self.virtual = phys, False
-        iface = self.iface
+    def _unmanage(self, iface):
         if self._nm():
             self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
-            self.nm_unmanaged = iface
-        self.r.run(["rfkill", "unblock", "wlan"])
-        self.r.run(["ip", "addr", "flush", "dev", iface])
-        self.r.run(["ip", "addr", "add", f"{s['apIp']}/{s['apPrefix']}", "dev", iface])
-        self.ula = ula_prefix(seed) if s["ipv6"] else None
-        if self.ula:
-            self.r.run(["ip", "-6", "addr", "add", f"{self.ula}::1/64", "dev", iface])
-        self.r.run(["ip", "link", "set", iface, "up"])
+            self.nm_unmanaged.append(iface)
+
+    def start(self, s, protect=None, seed="pocketap"):
+        """Wi-Fi AP (if apEnabled) and LAN ports (role "lan"): addresses, DHCP/DNS, NAT, firewall."""
+        self.error = None
+        self.nm_unmanaged = []
+        ap_role, lan_defs, wan, _svc, _off = roles_of(s)
+        nets = []
+        chan = None
+        if s["apEnabled"]:
+            phys = ap_role or self._pick_iface(s)
+            if not phys:
+                self.error = "Keine WLAN-Schnittstelle gefunden"
+                return False
+            chan = self._station_channel(phys)
+            if chan:
+                # Wi-Fi is the uplink: second (virtual) interface for the AP on the same channel
+                code, out = self.r.run(["iw", "dev", phys, "interface", "add", VIRTUAL_AP, "type", "__ap"])
+                if code != 0:
+                    self.error = f"WLAN ist Uplink und der Chip kann keinen zweiten AP: {out.strip()[:120]}"
+                    return False
+                self.iface, self.virtual = VIRTUAL_AP, True
+                self.log(f"WLAN {phys} ist Uplink (Kanal {chan}): AP läuft parallel auf {VIRTUAL_AP}")
+            else:
+                self.iface, self.virtual = phys, False
+            self._unmanage(self.iface)
+            self.r.run(["rfkill", "unblock", "wlan"])
+            self.ula = ula_prefix(seed) if s["ipv6"] else None
+            self._address(self.iface, f"{s['apIp']}/{s['apPrefix']}", self.ula)
+            nets.append(Net(self.iface, f"{s['apIp']}/{s['apPrefix']}", s["apIp"], self.ula, "ap"))
+        self.lans = []
+        for i, (name, ifa) in enumerate(lan_defs):
+            if name == self.iface:
+                continue
+            self._unmanage(name)
+            ula = ula_prefix(seed, f"{0x50 + i:x}") if s["ipv6"] else None
+            self._address(name, str(ifa), ula)
+            self.lans.append(name)
+            nets.append(Net(name, ifa.network, str(ifa.ip), ula, "lan"))
+            self.log(f"LAN {name}: {ifa} mit DHCP" + (" und NAT" if s["nat"] else ""))
+        self.nets = nets
+        if not nets:
+            return True
 
         os.makedirs(self.rundir, exist_ok=True) if not self.r.simulate else None
-        hp = f"{self.rundir}/hostapd.conf"
-        self.r.write(hp, hostapd_conf(iface, s, chan, f"{self.rundir}/hostapd"), 0o600)
         bf = f"{self.rundir}/blocklist.conf"
         self.r.write(bf, blocklist.dnsmasq_conf(blocklist.domains(s)) if s["blocking"] else "")
         dp = f"{self.rundir}/dnsmasq.conf"
-        self.r.write(dp, dnsmasq_conf(iface, s, self.rundir, self.ula, bf))
+        self.r.write(dp, dnsmasq_conf(nets, self.rundir, bf))
         self.r.write(f"{self.rundir}/dnsmasq.log", "")
         self._dns_pos = 0
 
         self._sysctl("net.ipv4.ip_forward", 1 if s["nat"] else 0)
-        if self.ula and s["nat"]:
-            uplink = netinfo.default_uplink(self.r)
-            if uplink:  # forwarding on would stop router advertisements on the uplink otherwise
-                self._sysctl(f"net.ipv6.conf.{uplink}.accept_ra", 2)
+        if s["ipv6"] and s["nat"]:
+            # forwarding on would stop router advertisements on the uplink otherwise
+            for up in wan or [netinfo.default_uplink(self.r)]:
+                if up:
+                    self._sysctl(f"net.ipv6.conf.{up}.accept_ra", 2)
             self._sysctl("net.ipv6.conf.all.forwarding", 1)
         self.r.run(["nft", "delete", "table", "inet", "pocketap"])
-        self.r.write(f"{self.rundir}/nat.nft", nft_ruleset(iface, s, self.ula, (protect[0], list(protect[1]) + [iface]) if protect else None))
+        pocket = [n.iface for n in nets]
+        self.r.write(f"{self.rundir}/nat.nft", nft_ruleset(nets, s, wan, (protect[0], list(protect[1]) + pocket) if protect else None))
         code, out = self.r.run(["nft", "-f", f"{self.rundir}/nat.nft"])
         if code != 0:
             self.log(f"nftables: {out.strip()[:200]}")
 
-        self.procs["hostapd"] = self.r.spawn(["hostapd", hp], f"{self.rundir}/hostapd.log")
+        if self.iface:
+            hp = f"{self.rundir}/hostapd.conf"
+            self.r.write(hp, hostapd_conf(self.iface, s, chan, f"{self.rundir}/hostapd"), 0o600)
+            self.procs["hostapd"] = self.r.spawn(["hostapd", hp], f"{self.rundir}/hostapd.log")
         self.procs["dnsmasq"] = self.r.spawn(["dnsmasq", "--keep-in-foreground", f"--conf-file={dp}"],
                                              f"{self.rundir}/dnsmasq.out")
         if not self.r.simulate:
@@ -223,10 +280,21 @@ class AccessPoint:
                     self.error = f"{name} beendet: {tail.strip().splitlines()[-1] if tail.strip() else 'unbekannter Fehler'}"
                     self.stop()
                     return False
-        self.info = {"ssid": s["ssid"], "passphrase": s["passphrase"], "ip": s["apIp"], "iface": iface,
-                     "ipv6": f"{self.ula}::1" if self.ula else ""}
-        self.log(f"Access Point „{s['ssid']}“ aktiv auf {iface} ({s['apIp']})")
+        if self.iface:
+            self.info = {"ssid": s["ssid"], "passphrase": s["passphrase"], "ip": s["apIp"], "iface": self.iface,
+                         "ipv6": f"{self.ula}::1" if self.ula else ""}
+            self.log(f"Access Point „{s['ssid']}“ aktiv auf {self.iface} ({s['apIp']})")
+        self.info["lans"] = [{"iface": n.iface, "ip": n.gw, "network": str(n.network), "ipv6": f"{n.ula}::1" if n.ula else ""}
+                             for n in nets if n.kind == "lan"]
+        self.info["wan"] = wan
         return True
+
+    def _address(self, iface, cidr, ula):
+        self.r.run(["ip", "addr", "flush", "dev", iface])
+        self.r.run(["ip", "addr", "add", cidr, "dev", iface])
+        if ula:
+            self.r.run(["ip", "-6", "addr", "add", f"{ula}::1/64", "dev", iface])
+        self.r.run(["ip", "link", "set", iface, "up"])
 
     def update_blocklist(self, s):
         """New blocklist: rewrite the file, dnsmasq reloads on SIGHUP is not enough for conf-file -> restart."""
@@ -254,15 +322,17 @@ class AccessPoint:
         for k, v in self.sysctl_old.items():
             self.r.run(["sysctl", "-q", "-w", f"{k}={v}"])
         self.sysctl_old.clear()
+        for lan in self.lans:
+            self.r.run(["ip", "addr", "flush", "dev", lan])
         if self.iface:
             self.r.run(["ip", "addr", "flush", "dev", self.iface])
             if self.virtual:
                 self.r.run(["iw", "dev", self.iface, "del"])
-        if self.nm_unmanaged:
-            self.r.run(["nmcli", "device", "set", self.nm_unmanaged, "managed", "yes"])
-            self.nm_unmanaged = None
-        if self.iface:
-            self.log("Access Point beendet, Netzwerk-Einstellungen zurückgesetzt")
+        for i in self.nm_unmanaged:
+            self.r.run(["nmcli", "device", "set", i, "managed", "yes"])
+        if self.iface or self.lans:
+            self.log("Netzwerk beendet, Einstellungen zurückgesetzt")
+        self.nm_unmanaged, self.lans, self.nets = [], [], []
         self.iface, self.virtual, self.info = None, False, {}
 
     @property
@@ -270,16 +340,26 @@ class AccessPoint:
         return bool(self.procs) and all(p.poll() is None for p in self.procs.values())
 
     def clients(self):
-        if not self.iface:
+        """Devices in the PocketAP networks: Wi-Fi stations of the AP (with their lease) and LAN leases."""
+        if not self.nets:
             return []
         leases = parse_leases(self.r.read(f"{self.rundir}/dnsmasq.leases"))
-        code, out = self.r.run(["iw", "dev", self.iface, "station", "dump"])
-        macs = set(parse_stations(out)) if code == 0 else None
-        res = [l for l in leases if macs is None or l["mac"].lower() in macs]
+        macs = None
+        if self.iface:
+            code, out = self.r.run(["iw", "dev", self.iface, "station", "dump"])
+            macs = set(parse_stations(out)) if code == 0 else None
+        res = []
+        for l in leases:
+            net = next((n for n in self.nets if _in(l["ip"], n.network)), None)
+            if net is None:
+                continue
+            if net.kind == "ap" and macs is not None and l["mac"].lower() not in macs:
+                continue  # lease of a device that left the Wi-Fi
+            res.append(dict(l, iface=net.iface))
         known = {l["mac"].lower() for l in leases}
         for m in sorted(macs or []):
             if m not in known:
-                res.append({"mac": m, "ip": "", "name": ""})
+                res.append({"mac": m, "ip": "", "name": "", "iface": self.iface})
         return res
 
     def dns_events(self):

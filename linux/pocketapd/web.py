@@ -1,7 +1,8 @@
 """Web GUI and JSON API. The same API is offered by the Android app, so one web GUI serves both.
 
-Roles: "admin" (user admin + admin password) sees everything; "files" (share user, or everyone
-when web login is off) only the file manager. Mutating requests need the header X-PocketAP: 1
+Roles: "admin" (user admin + admin password) sees everything; "user" (accounts made by the admin)
+the shared folder and an own LXMF address with own chats; "files" (share user, or everyone when
+web login is off) only the file manager. Mutating requests need the header X-PocketAP: 1
 (no cross-site forms) and the session cookie is SameSite=Strict.
 """
 import hmac
@@ -90,23 +91,35 @@ class Handler(BaseHTTPRequestHandler):
     def _query(self):
         return {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
 
-    def _role(self):
+    def _session(self):
+        """(role, user) of the request; user is "" for admin and the share user."""
         c = self.headers.get("Cookie", "")
         for part in c.split(";"):
             k, _, v = part.strip().partition("=")
             if k == "pa":
                 sess = self.server.sessions.get(v)
                 if sess and sess[1] > time.time():
-                    return sess[0]
+                    if sess[0] == "user" and not any(u["name"] == sess[2] for u in self.d.s.users()):
+                        self.server.sessions.pop(v, None)  # user was deleted
+                        continue
+                    return sess[0], sess[2]
         if not self.d.s["webAuth"]:
-            return "files"
-        return None
+            return "files", ""
+        return None, ""
+
+    def _role(self):
+        return self._session()[0]
 
     def _need(self, role):
+        """role "admin": only admin; "user": admin or user; "files": everyone logged in."""
         r = self._role()
-        if r == "admin" or (role == "files" and r == "files"):
+        if r == "admin" or (role == "user" and r == "user") or (role == "files" and r in ("files", "user")):
             return r
         raise ApiError(401, "Anmeldung nötig")
+
+    def _drop_sessions(self, user):
+        for k in [k for k, v in self.server.sessions.items() if v[0] == "user" and v[2] == user]:
+            self.server.sessions.pop(k, None)
 
     def _mutating(self):
         if self.headers.get("X-PocketAP") != "1":
@@ -177,15 +190,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_get_me(self):
         s = self.d.s.get()
-        return {"role": self._role(), "webAuth": s["webAuth"], "theme": s["theme"], "themeMode": s["themeMode"]}
+        role, user = self._session()
+        return {"role": role, "user": user or ("admin" if role == "admin" else ""),
+                "webAuth": s["webAuth"], "theme": s["theme"], "themeMode": s["themeMode"]}
 
     def api_post_login(self):
         j = self._json()
         s = self.d.s.get()
         user, pw = str(j.get("user", "")), str(j.get("password", ""))
-        role = None
+        role, name = None, ""
         if user == "admin" and hmac.compare_digest(pw, s["adminPassword"]):
             role = "admin"
+        elif self.d.s.check_user(user, pw):
+            role, name = "user", user
         elif user == s["smbUser"] and hmac.compare_digest(pw, s["smbPassword"]):
             role = "files"
         if not role:
@@ -196,8 +213,8 @@ class Handler(BaseHTTPRequestHandler):
         now = time.time()
         for k in [k for k, v in self.server.sessions.items() if v[1] < now]:
             del self.server.sessions[k]
-        self.server.sessions[tok] = (role, now + SESSION_TTL)
-        self._send(200, {"role": role}, headers={
+        self.server.sessions[tok] = (role, now + SESSION_TTL, name)
+        self._send(200, {"role": role, "user": name}, headers={
             "Set-Cookie": f"pa={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"})
 
     def api_post_logout(self):
@@ -218,7 +235,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post_settings(self):
         self._need("admin")
-        changed = self.d.apply_settings(self._json())
+        j = self._json()
+        j.pop("users", None)  # only via /api/users (hashing, Samba and LXMF accounts)
+        changed = self.d.apply_settings(j)
         return {"changed": sorted(changed), "settings": self.d.s.public()}
 
     def api_post_start(self):
@@ -238,10 +257,13 @@ class Handler(BaseHTTPRequestHandler):
     def api_get_interfaces(self):
         self._need("admin")
         served = {e["name"] for e in self.d.endpoints()}
+        roles = self.d.s["ifaceRoles"]
         ifs = [dict(n, label=netinfo.KIND_LABEL[n["kind"]], served=n["name"] in served)
                for n in netinfo.list_interfaces(self.d.r, self.d.ap.iface)]
+        ports = [dict(p, label=netinfo.KIND_LABEL[p["kind"]], role=roles.get(p["name"], {}).get("role", "auto"),
+                      roleIp=roles.get(p["name"], {}).get("ip", "")) for p in netinfo.list_ports(self.d.r)]
         usb = [{"ids": f"{v}:{p}", "name": n} for v, p, n in netinfo.usb_devices()]
-        return {"interfaces": ifs, "usb": usb, "wifi": netinfo.wifi_ifaces()}
+        return {"interfaces": ifs, "ports": ports, "roles": True, "usb": usb, "wifi": netinfo.wifi_ifaces()}
 
     def api_get_scan(self):
         self._need("admin")
@@ -265,33 +287,90 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=self.d.install_update, daemon=True).start()
         return {"state": "loading"}
 
+    # ------------------------------------------------------------ users (admin)
+    def api_get_users(self):
+        self._need("admin")
+        addr = {}
+        if self.d.mesh.running:
+            addr = {n: a.address for n, a in self.d.mesh.accounts.items() if n}
+        return {"users": [dict(u, address=addr.get(u["name"], "")) for u in self.d.s.public()["users"]]}
+
+    def api_post_users(self):
+        """Create a user or change display name / password: {"name", "password"?, "display"?}."""
+        self._need("admin")
+        j = self._json()
+        name, pw = str(j.get("name", "")).strip(), j.get("password")
+        pw = str(pw) if pw else None
+        new = self.d.s.set_user(name, pw, j.get("display"))
+        if pw:
+            self._drop_sessions(name)
+        self.d.sync_users({name: pw} if pw else {})
+        self.d.log(f"Benutzer {name} {'angelegt' if new else 'geändert'}")
+        return self.api_get_users()
+
+    def api_delete_users(self):
+        self._need("admin")
+        name = self._query().get("name", "")
+        self.d.s.delete_user(name)
+        self._drop_sessions(name)
+        self.d.sync_users()
+        self.d.log(f"Benutzer {name} gelöscht")
+        return self.api_get_users()
+
+    def api_post_me_password(self):
+        """A user changes the own password (old one needed)."""
+        role, user = self._session()
+        if role != "user":
+            raise ApiError(403, "nur für Benutzerkonten")
+        j = self._json()
+        if not self.d.s.check_user(user, str(j.get("old", ""))):
+            time.sleep(1)
+            raise ApiError(403, "altes Passwort falsch")
+        pw = str(j.get("password", ""))
+        self.d.s.set_user(user, pw)
+        self._drop_sessions(user)
+        self.d.sync_users({user: pw})
+        return {"ok": True}
+
     # ------------------------------------------------------------ mesh (Reticulum / LXMF)
     def _mesh(self):
-        self._need("admin")
+        """Mesh and the LXMF account of the session: admin = node address, user = own address."""
+        role = self._need("user")
         if not self.d.mesh.running:
             raise ApiError(409, self.d.mesh.error or "Reticulum ist aus")
-        return self.d.mesh
+        acc = self._session()[1] if role == "user" else ""
+        if acc not in self.d.mesh.accounts:
+            raise ApiError(409, "LXMF-Adresse wird noch erstellt")
+        return self.d.mesh, acc
+
+    def api_get_mesh_status(self):
+        m, acc = self._mesh()
+        return m.status(acc)
 
     def api_get_mesh_conversations(self):
-        return {"conversations": self._mesh().conversations(), "address": self.d.mesh.address}
+        m, acc = self._mesh()
+        return {"conversations": m.conversations(acc), "address": m.account(acc).address}
 
     def api_get_mesh_messages(self):
+        m, acc = self._mesh()
         peer = self._query().get("peer", "")
-        return {"messages": self._mesh().messages(peer), "name": self.d.mesh.names.get(peer, "")}
+        return {"messages": m.messages(peer, acc), "name": m.names.get(peer, "")}
 
     def api_get_mesh_peers(self):
-        return {"peers": self._mesh().peers()}
+        m, _ = self._mesh()
+        return {"peers": m.peers()}
 
     def api_post_mesh_send(self):
-        m = self._mesh()
+        m, acc = self._mesh()
         j = self._json()
         content = str(j.get("content", "")).strip()
         if not content:
             raise ValueError("Nachricht ist leer")
-        return m.send(str(j.get("to", "")), content, str(j.get("title", "")))
+        return m.send(str(j.get("to", "")), content, str(j.get("title", "")), acc)
 
     def api_post_mesh_announce(self):
-        self._mesh().announce()
+        m, acc = self._mesh()
+        m.announce(acc)
         return {"ok": True}
 
     # ------------------------------------------------------------ files

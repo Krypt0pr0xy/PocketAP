@@ -237,7 +237,10 @@ private fun EndpointSection(group: List<NetIf>, s: Settings, sessions: Int) {
     val main = group.firstOrNull { !it.v6 } ?: group.firstOrNull { !it.linkLocal } ?: group.first()
     val ip = main.urlHost
     Section("Zugriff über ${main.kind.label} · ${main.ip.substringBefore('%')}") {
-        if (s.webEnabled) CopyRow("Browser (alle Geräte, auch iPhone)", "http://$ip:${s.webPort}")
+        if (s.webEnabled) {
+            CopyRow("Browser (alle Geräte, auch iPhone)", "http://$ip:${s.webPort}")
+            CopyRow("Web-GUI Admin: Benutzer / Passwort", "admin / ${s.adminPassword}")
+        }
         if (s.smbEnabled) {
             CopyRow("SMB (macOS/Linux/Android-Dateimanager)", "smb://$ip:${s.smbPort}/${s.shareName}")
             CopyRow("SMB Benutzer / Passwort", "${s.smbUser} / ${s.smbPassword}")
@@ -328,6 +331,11 @@ private fun SettingsSection() {
         OutlinedTextField(pw, { pw = it; if (it.isNotEmpty()) Homelab.update { c -> c.copy(smbPassword = it) } }, label = { Text("Passwort (SMB + Web)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         SwitchRow("Gastzugang SMB (ohne Passwort)", s.smbGuest) { v -> Homelab.update { it.copy(smbGuest = v) } }
         SwitchRow("Web-Login verlangen", s.webAuth) { v -> Homelab.update { it.copy(webAuth = v) } }
+        CopyRow("Web-GUI Admin (alle Einstellungen, Benutzer, Mesh)", "admin / ${s.adminPassword}")
+        Text("${s.users.size} Benutzer · Benutzer verwaltest du im Web-GUI unter „Sicherheit“ (jeder mit eigenem Mesh-Chat).", fontSize = 12.sp, color = TextDim)
+        TextButton(onClick = { Homelab.update { it.copy(adminPassword = Homelab.randomSecret(10)) }; com.pocketap.files.HttpFileServer.logoutAll() }) {
+            Text("Neues Admin-Passwort erzeugen")
+        }
         PortField("SMB-Port", s.smbPort, setOf(s.webPort, s.proxyPort, s.rtlPort)) { p -> Homelab.update { it.copy(smbPort = p) } }
         PortField("Web-Port", s.webPort, setOf(s.smbPort, s.proxyPort, s.rtlPort)) { p -> Homelab.update { it.copy(webPort = p) } }
         PortField("Proxy-Port", s.proxyPort, setOf(s.smbPort, s.webPort, s.rtlPort)) { p -> Homelab.update { it.copy(proxyPort = p) } }

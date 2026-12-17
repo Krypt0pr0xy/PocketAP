@@ -98,6 +98,31 @@ class WebTest(unittest.TestCase):
             thief.op.open(req, timeout=5)
         self.assertEqual(e.exception.code, 401)
 
+    def test_users(self):
+        a = self.admin()
+        self.assertEqual(a.call("POST", "/api/users", {"name": "anna", "password": "kurz"})[0], 400)
+        self.assertEqual(a.call("POST", "/api/users", {"name": "admin", "password": "langgenug1"})[0], 400)
+        code, j = a.call("POST", "/api/users", {"name": "anna", "password": "anna-pass1", "display": "Anna"})
+        self.assertEqual(code, 200, j)
+        self.assertEqual([(u["name"], u["display"]) for u in j["users"]], [("anna", "Anna")])
+        self.assertNotIn("anna-pass1", json.dumps(a.call("GET", "/api/settings")[1]))
+        u = Client(self.base)
+        self.assertEqual(u.call("POST", "/api/login", {"user": "anna", "password": "anna-pass1"})[1]["role"], "user")
+        self.assertEqual(u.call("GET", "/api/me")[1]["user"], "anna")
+        self.assertEqual(u.call("GET", "/api/files")[0], 200)
+        self.assertEqual(u.call("GET", "/api/status")[0], 401)
+        self.assertEqual(u.call("GET", "/api/users")[0], 401)
+        self.assertEqual(u.call("GET", "/api/mesh/conversations")[0], 409)  # Reticulum off
+        # own password; old sessions end
+        self.assertEqual(u.call("POST", "/api/me/password", {"old": "falsch", "password": "neues-pass2"})[0], 403)
+        self.assertEqual(u.call("POST", "/api/me/password", {"old": "anna-pass1", "password": "neues-pass2"})[0], 200)
+        self.assertEqual(u.call("GET", "/api/files")[0], 401)
+        self.assertEqual(u.call("POST", "/api/login", {"user": "anna", "password": "neues-pass2"})[0], 200)
+        # deleted user is logged out at once
+        self.assertEqual(a.call("DELETE", "/api/users?name=anna")[1]["users"], [])
+        self.assertEqual(u.call("GET", "/api/files")[0], 401)
+        self.assertEqual(u.call("POST", "/api/login", {"user": "anna", "password": "neues-pass2"})[0], 401)
+
     def test_mutations_need_header(self):
         a = self.admin()
         self.assertEqual(a.call("POST", "/api/stop", {}, header=False)[0], 403)

@@ -60,28 +60,38 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def handle(method, path, q, body):
+    """Same paths as /api/mesh/* of the Linux web API; account = user name ("" = the node itself)."""
     m = _mesh
+    acc = q.get("account", "")
     if path == "/logs":
         since = float(q.get("since", 0))
         return {"logs": [l for l in LOG if l["time"] > since]}
+    if path == "/accounts" and method == "POST":  # web GUI users: {"accounts": {name: display name}}
+        if m:
+            m.set_accounts(dict(body.get("accounts") or {}))
+        return {"ok": True}
+    if path == "/accounts":
+        return {"accounts": {n: a.address for n, a in (m.accounts.items() if m else []) if n}}
     if path == "/status":
-        return m.status() if m else {"running": False, "error": "startet …"}
+        return m.status(acc) if m else {"running": False, "error": "startet …"}
     if not m or not m.running:
         raise LookupError((m and m.error) or "Reticulum läuft nicht")
+    if acc not in m.accounts:
+        raise LookupError("LXMF-Konto wird noch erstellt")
     if path == "/conversations":
-        return {"conversations": m.conversations(), "address": m.address}
+        return {"conversations": m.conversations(acc), "address": m.account(acc).address}
     if path == "/messages":
         peer = q.get("peer", "")
-        return {"messages": m.messages(peer), "name": m.names.get(peer, "")}
+        return {"messages": m.messages(peer, acc), "name": m.names.get(peer, "")}
     if path == "/peers":
         return {"peers": m.peers()}
     if path == "/send" and method == "POST":
         content = str(body.get("content", "")).strip()
         if not content:
             raise ValueError("Nachricht ist leer")
-        return m.send(str(body.get("to", "")), content, str(body.get("title", "")))
+        return m.send(str(body.get("to", "")), content, str(body.get("title", "")), acc)
     if path == "/announce" and method == "POST":
-        m.announce()
+        m.announce(acc)
         return {"ok": True}
     raise LookupError("unbekannt")
 
@@ -104,6 +114,7 @@ def start(statedir, settings_json, ifaces_json, port=0, token=""):
         signal.signal = lambda *a, **k: None
         try:
             m = pocketap_mesh.Mesh(statedir, log)
+            m.wanted = dict(s.get("accounts") or {})
             _mesh = m
             m.start(s, ifaces)
         finally:

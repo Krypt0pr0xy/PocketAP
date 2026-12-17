@@ -8,6 +8,9 @@ Reticulum must be started from the main thread (it installs signal handlers).
 import glob
 import json
 import os
+import re
+import shutil
+import signal
 import threading
 import time
 
@@ -123,20 +126,55 @@ class MessageStore:
             return [dict(m) for m in out]
 
 
+class Account:
+    """One LXMF address: the node itself ("" = admin) or a web GUI user with own identity and chats."""
+
+    def __init__(self, name, identity, router, dest, store, directory):
+        self.name, self.identity, self.router, self.dest, self.store, self.dir = name, identity, router, dest, store, directory
+
+    @property
+    def address(self):
+        return self.dest.hash.hex() if self.dest else ""
+
+
+ACCOUNT_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+
+
 class Mesh:
     def __init__(self, statedir, log):
         self.dir = f"{statedir}/rns"
         self.log = log
         self.rns = None
-        self.router = None
-        self.identity = None
-        self.dest = None
         self.error = None
         self.names = {}      # destination hash hex -> display name (from announces)
         self.heard = {}      # destination hash hex -> last announce time
-        self.store = MessageStore(f"{self.dir}/messages.jsonl")
+        self.accounts = {}   # "" = node, otherwise user name
+        self.wanted = {}     # user accounts to have: name -> display name (also before start)
+        self.lock = threading.RLock()
         self.started = 0
         self.rnode_port = None
+        self.propagation = False
+
+    # compatibility: the node account
+    @property
+    def router(self):
+        a = self.accounts.get("")
+        return a.router if a else None
+
+    @property
+    def dest(self):
+        a = self.accounts.get("")
+        return a.dest if a else None
+
+    @property
+    def identity(self):
+        a = self.accounts.get("")
+        return a.identity if a else None
+
+    @property
+    def store(self):
+        a = self.accounts.get("")
+        return a.store if a else MessageStore(f"{self.dir}/messages.jsonl")
 
     # ------------------------------------------------------------ lifecycle (main thread)
     def start(self, s, ap_ifaces):
@@ -158,39 +196,102 @@ class Mesh:
             self.error = f"Reticulum: {e}"
             self.log(self.error)
             return False
-        idp = f"{self.dir}/identity"
-        self.identity = RNS.Identity.from_file(idp) if os.path.exists(idp) else None
-        if not self.identity:
-            self.identity = RNS.Identity()
-            self.identity.to_file(idp)
-        self.router = LXMF.LXMRouter(identity=self.identity, storagepath=f"{self.dir}/lxmf", name="PocketAP")
-        self.dest = self.router.register_delivery_identity(self.identity, display_name=s["rnsDisplayName"])
-        self.router.register_delivery_callback(self._delivered)
+        node = self._open("", self.dir, s["rnsDisplayName"])
         if s["rnsPropagation"]:
             try:
-                self.router.enable_propagation()
+                node.router.enable_propagation()
+                self.propagation = True
             except Exception as e:
                 self.log(f"LXMF-Propagation: {e}")
         RNS.Transport.register_announce_handler(_AnnounceHandler(self))
         self.started = time.time()
+        for name, display in list(self.wanted.items()):
+            self._add(name, display)
         threading.Thread(target=self._announcer, daemon=True).start()
         self.log(f"Reticulum aktiv, LXMF-Adresse {self.address}" + (f", RNode an {self.rnode_port}" if self.rnode_port else ""))
         if s.get("rnodeEnabled") and not self.rnode_port:
             self.log("RNode: kein serielles USB-Gerät gefunden")
         return True
 
+    def _open(self, name, directory, display_name):
+        RNS, LXMF = self.RNS, self.LXMF
+        os.makedirs(directory, exist_ok=True)
+        idp = f"{directory}/identity"
+        ident = RNS.Identity.from_file(idp) if os.path.exists(idp) else None
+        if not ident:
+            ident = RNS.Identity()
+            ident.to_file(idp)
+        # LXMF allows one delivery identity per router: one router per account.
+        # LXMRouter installs signal handlers; for accounts added later (web thread) skip that.
+        main = threading.current_thread() is threading.main_thread()
+        orig = signal.signal
+        if not main:
+            signal.signal = lambda *a: None
+        try:
+            router = LXMF.LXMRouter(identity=ident, storagepath=f"{directory}/lxmf", name="PocketAP")
+        finally:
+            signal.signal = orig
+        dest = router.register_delivery_identity(ident, display_name=display_name)
+        router.register_delivery_callback(lambda m, n=name: self._delivered(m, n))
+        acc = Account(name, ident, router, dest, MessageStore(f"{directory}/messages.jsonl"), directory)
+        with self.lock:
+            self.accounts[name] = acc
+        return acc
+
+    def _add(self, name, display):
+        acc = self._open(name, f"{self.dir}/users/{name}", display or name)
+        node = self.accounts.get("")
+        if self.propagation and node and node.router.propagation_destination:
+            try:  # messages for offline peers go through our own propagation node
+                acc.router.set_outbound_propagation_node(node.router.propagation_destination.hash)
+            except Exception:
+                pass
+        threading.Thread(target=lambda: (time.sleep(2), self.announce(name)), daemon=True).start()
+        self.log(f"LXMF-Konto „{name}“: {acc.address}")
+
+    def set_accounts(self, wanted):
+        """User accounts to exist ({name: display name}); new ones get an identity, removed ones are deleted."""
+        wanted = {n: d for n, d in wanted.items() if ACCOUNT_RE.fullmatch(n)}
+        with self.lock:
+            gone = [n for n in self.wanted if n not in wanted]
+            self.wanted = dict(wanted)
+            if not self.running:
+                return
+            for n in gone:
+                acc = self.accounts.pop(n, None)
+                if acc:
+                    try:
+                        self.RNS.Transport.deregister_destination(acc.dest)
+                    except Exception:
+                        pass
+                    shutil.rmtree(acc.dir, ignore_errors=True)
+                    self.log(f"LXMF-Konto „{n}“ gelöscht")
+            for n, d in wanted.items():
+                if n not in self.accounts:
+                    self._add(n, d)
+
+    def account(self, name=""):
+        acc = self.accounts.get(name or "")
+        if not acc:
+            raise LookupError("Kein LXMF-Konto für diesen Benutzer")
+        return acc
+
     def _announcer(self):
         time.sleep(3)
-        while self.router:
+        while self.rns:
             self.announce()
             time.sleep(30 * 60)
 
-    def announce(self):
-        if self.router and self.dest:
-            self.router.announce(self.dest.hash)
+    def announce(self, name=None):
+        """Announce one account (name) or all (None); the node also announces its propagation node."""
+        for acc in [self.accounts.get(name or "")] if name is not None else list(self.accounts.values()):
+            if acc and acc.dest:
+                acc.router.announce(acc.dest.hash)
+        node = self.accounts.get("")
+        if name in (None, "") and node:
             try:
-                if self.router.propagation_node:
-                    self.router.announce_propagation_node()
+                if node.router.propagation_node:
+                    node.router.announce_propagation_node()
             except Exception:
                 pass
 
@@ -203,19 +304,23 @@ class Mesh:
         return self.rns is not None
 
     # ------------------------------------------------------------ messages
-    def _delivered(self, msg):
+    def _delivered(self, msg, account=""):
         peer = msg.source_hash.hex()
         try:
             content = msg.content_as_string()
             title = msg.title_as_string()
         except Exception:
             content, title = "", ""
-        self.store.add({"id": msg.hash.hex(), "peer": peer, "dir": "in", "time": msg.timestamp or time.time(),
-                        "content": content, "title": title, "state": "delivered", "read": False})
-        self.log(f"LXMF-Nachricht von {self.names.get(peer) or peer[:12]}")
+        acc = self.accounts.get(account)
+        if not acc:
+            return
+        acc.store.add({"id": msg.hash.hex(), "peer": peer, "dir": "in", "time": msg.timestamp or time.time(),
+                       "content": content, "title": title, "state": "delivered", "read": False})
+        self.log(f"LXMF-Nachricht von {self.names.get(peer) or peer[:12]}" + (f" an {account}" if account else ""))
 
-    def send(self, to_hex, content, title=""):
+    def send(self, to_hex, content, title="", account=""):
         RNS, LXMF = self.RNS, self.LXMF
+        acc = self.account(account)
         to_hex = to_hex.strip().lower().strip("<>")
         if len(to_hex) != RNS.Reticulum.TRUNCATED_HASHLENGTH // 4 or any(c not in "0123456789abcdef" for c in to_hex):
             raise ValueError("Adresse muss 32 Hex-Zeichen lang sein")
@@ -232,21 +337,22 @@ class Mesh:
         if ident is None:
             raise LookupError("Empfänger unbekannt: noch kein Announce empfangen. Später erneut versuchen.")
         dest = RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
-        m = LXMF.LXMessage(dest, self.dest, content, title, desired_method=LXMF.LXMessage.DIRECT)
+        m = LXMF.LXMessage(dest, acc.dest, content, title, desired_method=LXMF.LXMessage.DIRECT)
         m.try_propagation_on_fail = True
         rec = {"id": "", "peer": to_hex, "dir": "out", "time": time.time(), "content": content, "title": title,
                "state": "sending", "read": True}
-        m.register_delivery_callback(lambda x: self.store.update(rec["id"], state="delivered"))
-        m.register_failed_callback(lambda x: self.store.update(rec["id"], state="failed"))
+        store = acc.store
+        m.register_delivery_callback(lambda x: store.update(rec["id"], state="delivered"))
+        m.register_failed_callback(lambda x: store.update(rec["id"], state="failed"))
         # own id, stored before handle_outbound: a fast delivery callback must find the record.
         # (Packing early ourselves would skip the stamp and ticket the router adds.)
         rec["id"] = os.urandom(16).hex()
-        self.store.add(rec)
-        self.router.handle_outbound(m)
+        store.add(rec)
+        acc.router.handle_outbound(m)
         return rec
 
     # ------------------------------------------------------------ status
-    def status(self):
+    def status(self, account=""):
         if not self.rns:
             return {"running": False, "error": self.error}
         ifs = []
@@ -265,20 +371,24 @@ class Mesh:
             prop = bool(self.router.propagation_node)
         except Exception:
             pass
-        return {"running": True, "address": self.address, "identity": self.identity.hash.hex(),
+        acc = self.accounts.get(account or "")
+        return {"running": True, "address": acc.address if acc else "", "account": account or "",
+                "identity": acc.identity.hash.hex() if acc else "", "nodeAddress": self.address,
                 "transport": bool(self.RNS.Reticulum.transport_enabled()), "propagation": prop,
                 "interfaces": ifs, "peers": len(self.heard), "rnodePort": self.rnode_port,
+                "accounts": len(self.accounts),
                 "paths": len(getattr(self.RNS.Transport, "path_table", {}) or {})}
 
     def peers(self):
-        return sorted(({"hash": h, "name": self.names.get(h, ""), "heard": t} for h, t in self.heard.items()),
-                      key=lambda p: -p["heard"])
+        own = {a.address for a in self.accounts.values()}
+        return sorted(({"hash": h, "name": self.names.get(h, ""), "heard": t, "local": h in own}
+                       for h, t in self.heard.items()), key=lambda p: -p["heard"])
 
-    def conversations(self):
-        return self.store.conversations(self.names)
+    def conversations(self, account=""):
+        return self.account(account).store.conversations(self.names)
 
-    def messages(self, peer):
-        return self.store.with_peer(peer)
+    def messages(self, peer, account=""):
+        return self.account(account).store.with_peer(peer)
 
 
 class _AnnounceHandler:

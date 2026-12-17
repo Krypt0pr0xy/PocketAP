@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 import shutil
@@ -7,7 +8,7 @@ import unittest
 
 from pocketapd import ap, blocklist, mesh, netinfo, rtl, smb
 from pocketapd.runner import SimRunner
-from pocketapd.settings import DEFAULTS, Settings
+from pocketapd.settings import DEFAULTS, Settings, valid_roles
 
 
 def settings(**kw):
@@ -69,20 +70,25 @@ class ApTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             bf = f"{d}/block.conf"
             open(bf, "w").write(blocklist.dnsmasq_conf(blocklist.domains(s)))
-            conf = ap.dnsmasq_conf("wlan0", s, d, ap.ula_prefix("x"), bf)
+            nets = [ap.Net("wlan0", "192.168.49.0/24", "192.168.49.1", ap.ula_prefix("x"), "ap"),
+                    ap.Net("eth1", "10.7.0.0/24", "10.7.0.1", ap.ula_prefix("x", "50"))]
+            conf = ap.dnsmasq_conf(nets, d, bf)
             open(f"{d}/dnsmasq.conf", "w").write(conf)
             if shutil.which("dnsmasq"):
                 r = subprocess.run(["dnsmasq", "--test", f"--conf-file={d}/dnsmasq.conf"], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("dhcp-range=192.168.49.10,192.168.49.200,255.255.255.0,12h", conf)
             self.assertIn("enable-ra", conf)
-            nft = ap.nft_ruleset("wlan0", s, ap.ula_prefix("x"), ({1234, 4242}, ["wlan0", "usb0"]))
+            self.assertIn("dhcp-range=10.7.0.10,10.7.0.200,255.255.255.0,12h", conf)
+            nft = ap.nft_ruleset(nets, s, None, ({1234, 4242}, ["wlan0", "usb0"]))
+            nft_wan = ap.nft_ruleset(nets, s, ["wlan1"])
             open(f"{d}/r.nft", "w").write(nft)
             if shutil.which("nft") and os.geteuid() == 0:
                 r = subprocess.run(["nft", "-c", "-f", f"{d}/r.nft"], capture_output=True, text=True)
                 if "Operation not permitted" not in r.stderr:
                     self.assertEqual(r.returncode, 0, r.stderr + nft)
-        self.assertIn('ip saddr 192.168.49.0/24 oifname != "wlan0" masquerade', nft)
+        self.assertIn('ip saddr 192.168.49.0/24 oifname != { "eth1", "wlan0" } masquerade', nft)
+        self.assertIn('ip saddr 10.7.0.0/24 oifname { "wlan1" } masquerade', nft_wan)
         self.assertIn('tcp dport { 1234, 4242 } iifname != { "lo", "usb0", "wlan0" } drop', nft)
         h = ap.hostapd_conf("wlan0", s)
         self.assertIn("wpa_passphrase=urlaub2026", h)
@@ -110,6 +116,26 @@ class ApTest(unittest.TestCase):
         self.assertIn(["sysctl", "-q", "-w", "net.ipv6.conf.eth0.accept_ra=1"], r.calls)
         self.assertIn(["ip", "addr", "flush", "dev", "wlan0"], r.calls)
         self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "yes"], r.calls)
+
+    def test_interface_roles(self):
+        r = SimRunner({"ip -j route show default": (0, json.dumps([{"dev": "wlan1"}]))})
+        a = ap.AccessPoint(r, "/run/pa", lambda m: None)
+        roles = {"wlan0": {"role": "ap"}, "wlan1": {"role": "wan"}, "eth1": {"role": "lan", "ip": "10.7.0.1/24"}}
+        self.assertTrue(a.start(settings(wifiIface="", ifaceRoles=roles), seed="m"))
+        self.assertIn(["ip", "addr", "add", "10.7.0.1/24", "dev", "eth1"], r.calls)
+        self.assertIn("interface=wlan0", r.files["/run/pa/hostapd.conf"])
+        self.assertIn("dhcp-range=10.7.0.10,10.7.0.200,255.255.255.0,12h", r.files["/run/pa/dnsmasq.conf"])
+        nft = [v for k, v in r.files.items() if k.endswith(".nft")][0]
+        self.assertIn('ip saddr 10.7.0.0/24 oifname { "wlan1" } masquerade', nft)
+        a.stop()
+        self.assertIn(["ip", "addr", "flush", "dev", "eth1"], r.calls)
+
+    def test_role_validation(self):
+        apnet = ipaddress.ip_network("192.168.49.0/24")
+        self.assertTrue(valid_roles({"wlan0": {"role": "ap"}, "eth1": {"role": "lan", "ip": "10.7.0.1/24"}}, apnet))
+        for bad in ({"a": {"role": "ap"}, "b": {"role": "ap"}}, {"eth1": {"role": "lan", "ip": "8.8.8.1/24"}},
+                    {"eth1": {"role": "lan", "ip": "192.168.49.5/24"}}, {"eth1": {"role": "nat"}}):
+            self.assertFalse(valid_roles(bad, apnet), bad)
 
     def test_wifi_uplink_gets_virtual_ap(self):
         r = SimRunner({"iw dev wlan0 link": (0, "Connected to 11:22:33:44:55:66 (on wlan0)\n"),

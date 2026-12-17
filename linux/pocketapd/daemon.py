@@ -18,7 +18,7 @@ from .settings import RNS_KEYS, Settings
 
 UPDATE_URL = "https://raw.githubusercontent.com/Krypt0pr0xy/PocketAP/apk/linux-version.json"
 AP_KEYS = {"apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "apIp", "apPrefix", "ipv6", "nat",
-           "serveUsb", "serveEthernet"}
+           "serveUsb", "serveEthernet", "ifaceRoles"}
 SMB_KEYS = {"smbEnabled", "smbUser", "smbPassword", "smbGuest", "shareName", "readOnly", "shareDir"}
 RTL_KEYS = {"rtlEnabled", "rtlPort"}
 BLOCK_KEYS = {"blocking", "useDefaultBlocklist", "customBlocklist"}
@@ -53,14 +53,20 @@ class Daemon:
 
     # ------------------------------------------------------------ services
     def service_ifaces(self, s=None):
+        """Interfaces with the PocketAP services (web, SMB, rtl_tcp, Reticulum): AP, LAN ports, role
+        "services", and without a role USB/Ethernet as set by serveUsb/serveEthernet. Never WAN or off."""
         s = s or self.s.get()
-        out = []
+        ap_role, lans, wan, svc, off = ap.roles_of(s)
+        roles = s.get("ifaceRoles") or {}
+        out = set(n for n, _ in lans) | set(svc)
         if self.ap.iface:
-            out.append(self.ap.iface)
+            out.add(self.ap.iface)
         for n in netinfo.list_interfaces(self.r, self.ap.iface):
+            if n["name"] in roles:
+                continue
             if n["kind"] == "USB" and s["serveUsb"] or n["kind"] == "ETHERNET" and s["serveEthernet"]:
-                out.append(n["name"])
-        return sorted(set(out))
+                out.add(n["name"])
+        return sorted(out - set(wan) - set(off))
 
     def start(self):
         with self.lock:
@@ -69,11 +75,10 @@ class Daemon:
             self.state, self.error = "STARTING", None
             s = self.s.get()
             self.log("Starte PocketAP …")
-            protect = ({p for p, on in ((s["rtlPort"], s["rtlEnabled"]), (s["rnsTcpPort"], s["rnsEnabled"])) if on}, [])
-            if s["apEnabled"]:
-                ifs_extra = [n["name"] for n in netinfo.list_interfaces(self.r)
-                             if n["kind"] == "USB" and s["serveUsb"] or n["kind"] == "ETHERNET" and s["serveEthernet"]]
-                ok = self.ap.start(s, protect=(protect[0], ifs_extra), seed=self._seed())
+            protect = ({p for p, on in ((s["rtlPort"], s["rtlEnabled"]), (s["rnsTcpPort"], s["rnsEnabled"] and s["rnsTcpPort"])) if on}, [])
+            _ap, lans, _wan, _svc, _off = ap.roles_of(s)
+            if s["apEnabled"] or lans:
+                ok = self.ap.start(s, protect=(protect[0], self.service_ifaces(s)), seed=self._seed())
                 if not ok:
                     self.state, self.error = "ERROR", self.ap.error
                     self.log(f"Fehler: {self.ap.error}")
@@ -81,13 +86,27 @@ class Daemon:
             ifaces = self.service_ifaces(s)
             if s["smbEnabled"]:
                 try:
-                    self.smb.start(s, ifaces)
+                    self.smb.start(s, ifaces, self.s.users())
                 except Exception as e:
                     self.log(f"SMB: {e}")
             if s["rtlEnabled"]:
                 self.rtl.start(s)
             self.state = "RUNNING"
             self.log("PocketAP aktiv")
+
+    # ------------------------------------------------------------ users
+    def sync_users(self, changed_pw=None):
+        """After a user change: LXMF accounts and (if running) Samba accounts."""
+        users = self.s.users()
+        try:
+            self.mesh.set_accounts({u["name"]: u.get("display") or u["name"] for u in users})
+        except Exception as e:
+            self.log(f"LXMF-Konten: {e}")
+        if self.smb.running:
+            try:
+                self.smb.sync_users(self.s.get(), users, changed_pw or {})
+            except Exception as e:
+                self.log(f"SMB-Benutzer: {e}")
 
     def stop(self):
         with self.lock:
@@ -149,6 +168,9 @@ class Daemon:
         return st
 
     def upstream(self):
+        wan = ap.roles_of(self.s.get())[2]
+        if wan:
+            return ", ".join(f"{netinfo.KIND_LABEL.get(netinfo.classify(w), w)} ({w})" for w in wan)
         dev = netinfo.default_uplink(self.r)
         if not dev:
             return "offline"
@@ -274,9 +296,11 @@ def main(argv=None):
     d.log(f"PocketAP {VERSION} für Linux" + (" (Demo)" if a.demo else ""))
     s = settings.get()
     # Reticulum first, from the main thread (it installs signal handlers)
+    d.mesh.wanted = {u["name"]: u.get("display") or u["name"] for u in settings.users()}
     if s["rnsEnabled"]:
+        ap_role = ap.roles_of(s)[0]
         d.mesh.start(s, d.service_ifaces(s) + ([ap.VIRTUAL_AP] if s["apEnabled"] else []) +
-                     ([s["wifiIface"]] if s["wifiIface"] != "auto" else netinfo.wifi_ifaces()[:1]))
+                     ([ap_role] if ap_role else [s["wifiIface"]] if s["wifiIface"] != "auto" else netinfo.wifi_ifaces()[:1]))
 
     def shutdown(*_):
         d._stop.set()
@@ -305,6 +329,8 @@ def demo_answers():
             {"family": "inet6", "local": "fe80::1", "prefixlen": 64}]},
         {"ifname": "usb0", "flags": ["UP"], "operstate": "UP", "addr_info": [
             {"family": "inet", "local": "192.168.7.2", "prefixlen": 30}]},
+        {"ifname": "wlan1", "flags": ["BROADCAST"], "operstate": "DOWN", "addr_info": []},
+        {"ifname": "eth1", "flags": ["BROADCAST"], "operstate": "DOWN", "addr_info": []},
     ]
     return {
         "ip -j addr": (0, json.dumps(addr)),

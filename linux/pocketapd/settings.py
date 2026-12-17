@@ -1,4 +1,7 @@
 """Settings of the Linux edition, stored as JSON (default /etc/pocketap/settings.json)."""
+import copy
+import hashlib
+import hmac
 import ipaddress
 import json
 import re
@@ -62,6 +65,12 @@ DEFAULTS = {
     "rnodeSpreadingFactor": 8,
     "rnodeCodingRate": 5,
     "rnodeTxPower": 14,
+    # network roles per interface: {"eth1": {"role": "lan", "ip": "192.168.50.1/24"}, "wlan1": {"role": "wan"}}
+    # roles: ap, wan (internet uplink), lan (own network with DHCP, DNS filter, NAT), services (only the
+    # PocketAP services on the existing address), off. Not listed = automatic (as before).
+    "ifaceRoles": {},
+    # web GUI users besides admin: [{"name", "pw" (pbkdf2), "display"}] – files + own LXMF address
+    "users": [],
     # daemon
     "autostart": True,
     "theme": "STANDARD",
@@ -102,6 +111,52 @@ def valid(k, v):
     return checks.get(k, lambda: True)()
 
 
+ROLES = ("ap", "wan", "lan", "services", "off")
+USER_RE = re.compile(r"[a-z_][a-z0-9_-]{0,23}")
+
+
+def valid_roles(v, ap_net=None):
+    """{iface: {"role", "ip"?}}: known roles, one AP, LAN networks private, distinct and not the AP network."""
+    if not isinstance(v, dict) or len(v) > 32:
+        return False
+    nets = [ap_net] if ap_net else []
+    aps = 0
+    for name, r in v.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[\w.-]{1,15}", name) or not isinstance(r, dict):
+            return False
+        role = r.get("role")
+        if role not in ROLES or set(r) - {"role", "ip"}:
+            return False
+        aps += role == "ap"
+        if role == "lan":
+            try:
+                ifa = ipaddress.ip_interface(str(r.get("ip", "")))
+            except ValueError:
+                return False
+            if ifa.version != 4 or not ifa.ip.is_private or not 16 <= ifa.network.prefixlen <= 30 \
+                    or ifa.ip in (ifa.network.network_address, ifa.network.broadcast_address):
+                return False
+            if any(ifa.network.overlaps(n) for n in nets):
+                return False
+            nets.append(ifa.network)
+        elif "ip" in r:
+            return False
+    return aps <= 1
+
+
+def hash_pw(pw, salt=None, rounds=200_000):
+    salt = salt or secrets.token_hex(8)
+    return f"pbkdf2${rounds}${salt}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), rounds).hex()}"
+
+
+def check_pw(pw, stored):
+    try:
+        _, rounds, salt, _h = stored.split("$")
+        return hmac.compare_digest(hash_pw(pw, salt, int(rounds)), stored)
+    except (ValueError, AttributeError):
+        return False
+
+
 def _private_v4(v):
     try:
         a = ipaddress.ip_address(v)
@@ -114,7 +169,7 @@ class Settings:
     def __init__(self, path):
         self.path = path
         self._lock = threading.Lock()
-        self.data = dict(DEFAULTS)
+        self.data = copy.deepcopy(DEFAULTS)
         if os.path.exists(path):
             try:
                 with open(path) as f:
@@ -144,6 +199,17 @@ class Settings:
                 if k not in DEFAULTS:
                     continue
                 d = DEFAULTS[k]
+                if isinstance(d, list):
+                    continue  # users: only through set_user / delete_user
+                if isinstance(d, dict):
+                    net = ipaddress.ip_network(f"{self.data['apIp']}/{self.data['apPrefix']}", strict=False)
+                    if not valid_roles(v, net):
+                        continue
+                    v = {n: dict(r) for n, r in v.items()}
+                    if self.data.get(k) != v:
+                        self.data[k] = v
+                        changed.add(k)
+                    continue
                 try:
                     if isinstance(d, bool):
                         v = bool(v)
@@ -170,5 +236,54 @@ class Settings:
         os.replace(tmp, self.path)
 
     def public(self):
-        """Settings for the GUI (admin only)."""
-        return self.get()
+        """Settings for the GUI (admin only): users without password hashes."""
+        d = self.get()
+        d["users"] = [{"name": u["name"], "display": u.get("display", "")} for u in d.get("users", [])]
+        return d
+
+    # ------------------------------------------------------------ users
+    def users(self):
+        with self._lock:
+            return [dict(u) for u in self.data.get("users", [])]
+
+    def set_user(self, name, password=None, display=None):
+        """Creates or changes a user; returns True if it is new."""
+        name = str(name).strip().lower()
+        if not USER_RE.fullmatch(name) or name in ("admin", "root", self.data["smbUser"]):
+            raise ValueError("Ungültiger Benutzername (a–z, 0–9, _ und -, nicht admin oder der Freigabe-Benutzer)")
+        if display is not None and (len(display) > 40 or any(ord(c) < 32 for c in display)):
+            raise ValueError("Anzeigename zu lang")
+        with self._lock:
+            users = self.data.setdefault("users", [])
+            u = next((x for x in users if x["name"] == name), None)
+            if u is None:
+                if not password or len(password) < 8:
+                    raise ValueError("Passwort: mindestens 8 Zeichen")
+                if len(users) >= 50:
+                    raise ValueError("Höchstens 50 Benutzer")
+                u = {"name": name, "pw": "", "display": ""}
+                users.append(u)
+                new = True
+            else:
+                new = False
+            if password is not None:
+                if len(password) < 8:
+                    raise ValueError("Passwort: mindestens 8 Zeichen")
+                u["pw"] = hash_pw(password)
+            if display is not None:
+                u["display"] = display.strip()
+            self.save()
+            return new
+
+    def delete_user(self, name):
+        with self._lock:
+            users = self.data.get("users", [])
+            n = len(users)
+            self.data["users"] = [u for u in users if u["name"] != name]
+            if len(self.data["users"]) == n:
+                raise LookupError("Benutzer nicht gefunden")
+            self.save()
+
+    def check_user(self, name, password):
+        u = next((x for x in self.users() if x["name"] == name), None)
+        return bool(u) and check_pw(password, u["pw"])

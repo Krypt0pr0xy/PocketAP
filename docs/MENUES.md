@@ -56,19 +56,21 @@ Design (5 Stile × System/Hell/Dunkel), Version, „Nach Updates suchen“, Upda
 
 ## Web-GUI (Linux und Android)
 
-Gleiche Oberfläche in beiden Versionen (`webui/`). Linux: Admin sieht alle Tabs, der Freigabe-Benutzer nur
-Dateien. Android: nur Dateien (Anmeldung mit Freigabe-Benutzer).
+Gleiche Oberfläche in beiden Versionen (`webui/`), auch auf Android mit allen Admin-Tabs. Admin sieht alle Tabs,
+Benutzerkonten sehen Dateien und Mesh (eigene Adresse, eigene Chats), der Freigabe-Benutzer nur Dateien.
+Zeilen für Einstellungen, die eine Plattform nicht hat, fehlen (z. B. NAT auf Android, Proxy auf Linux).
 
 ```
 Web-GUI
-├── Anmelden     Benutzer + Passwort (Linux: „admin“ oder Freigabe-Benutzer)
+├── Anmelden     Benutzer + Passwort („admin“, Benutzerkonto oder Freigabe-Benutzer)
 ├── Übersicht    Status, Start/Stopp, WLAN beitreten (QR), Zugriff, RTL-SDR, AP-Einstellungen, Dienste   (Admin)
 ├── Dateien      Hochladen (auch Drag & Drop), Neuer Ordner, Navigation, Download, Löschen
-├── Sicherheit   Blocking, eigene Sperrliste                                                          (Admin)
-├── Geräte       Schnittstellen & USB, verbundene Geräte, Netzwerkscan, DNS-Anfragen pro Gerät       (Admin)
-├── Mesh         Reticulum-Knoten, Chat, RNode-LoRa, Einstellungen                                    (Admin, Linux)
+├── Sicherheit   Blocking, eigene Sperrliste, Benutzer (anlegen, Passwort, löschen)                   (Admin)
+├── Geräte       Netzwerk-Anschlüsse (Rollen, Linux), Schnittstellen & USB, verbundene Geräte,
+│                Netzwerkscan, DNS-Anfragen pro Gerät                                                 (Admin)
+├── Mesh         Reticulum-Knoten bzw. eigene Adresse, Chat, RNode-LoRa (Linux), Einstellungen         (Admin, Benutzer)
 ├── Log          DNS-Anfragen, Ereignisse                                                              (Admin)
-└── Zahnrad      Design, Version, Updates (Linux), Admin-Passwort ändern, Abmelden
+└── Zahnrad      Design, Version, Updates (Linux), Admin- bzw. eigenes Passwort ändern, Abmelden
 ```
 
 | Anmelden | Übersicht | Dateien | Mesh |
@@ -78,5 +80,9 @@ Web-GUI
 | Chat | Sicherheit | Log | Einstellungen |
 |---|---|---|---|
 | ![](menus/web_chat.png) | ![](menus/web_security.png) | ![](menus/web_log.png) | ![](menus/web_settings.png) |
+
+| Benutzer | Netzwerk-Anschlüsse | Benutzer-Ansicht (Mesh) |
+|---|---|---|
+| ![](menus/web_users.png) | ![](menus/web_roles.png) | ![](menus/web_user_mesh.png) |
 
 Tastatur: `Esc` schliesst Dialoge, `Ctrl+Enter` sendet im Chat, Eingabefelder übernehmen Werte mit `Enter`.

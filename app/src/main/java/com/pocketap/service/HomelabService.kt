@@ -47,6 +47,8 @@ class HomelabService : Service() {
     private var started = false
     private var lastNotification = ""
 
+    private val webAdmin by lazy { WebAdmin(this) { stopSelf() } }
+
     private val endpoints = EndpointManager { nif ->
         ServerSet(nif, ServerDeps(
             blocklist = Homelab.blocklist, monitor = Homelab.monitor, log = Homelab::log,
@@ -57,6 +59,7 @@ class HomelabService : Service() {
                 val p = getSharedPreferences("pocketap", MODE_PRIVATE)
                 (p.getString("themeStyle", null) ?: "STANDARD") to (p.getString("themeMode", null) ?: "DARK")
             },
+            webBackend = webAdmin,
         )).start()
     }
 
@@ -74,7 +77,7 @@ class HomelabService : Service() {
         val ifaces = eps.filter { !it.v6 && it.name != "ap" }.map { it.name }.distinct()
         val want = Mesh.config(s, ifaces, apIp)
         val cur = meshCfg
-        if (cur != null && want == cur) { pollMeshLog(); return }
+        if (cur != null && want == cur) { pollMeshLog(); syncAccounts(s); return }
         if (want != meshPending) { meshPending = want; return }  // wait until it is stable for one round
         if (cur != null) { stopMesh(); return }                  // the old process ends; start next round
         if (want.enabled) startMesh(want)
@@ -89,10 +92,10 @@ class HomelabService : Service() {
         }
         val i = Intent(this, MeshService::class.java)
             .putExtra(MeshService.EXTRA_PORT, port).putExtra(MeshService.EXTRA_TOKEN, token)
-            .putExtra(MeshService.EXTRA_SETTINGS, cfg.json)
+            .putExtra(MeshService.EXTRA_SETTINGS, org.json.JSONObject(cfg.json).put("accounts", accountsJson(Homelab.settings.value)).toString())
             .putExtra(MeshService.EXTRA_IFACES, org.json.JSONArray(if (Homelab.settings.value.rnsAutoInterface) cfg.ifaces else emptyList()).toString())
         if (!bindService(i, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) { Homelab.log("Reticulum konnte nicht starten"); return }
-        meshConn = conn; meshCfg = cfg; meshLogSince = 0.0
+        meshConn = conn; meshCfg = cfg; meshLogSince = 0.0; meshAccounts = Homelab.settings.value.users
         Mesh.token = token; Mesh.port = port
         multicast = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
             .createMulticastLock("pocketap-rns").apply { setReferenceCounted(false); acquire() }
@@ -105,6 +108,19 @@ class HomelabService : Service() {
         meshConn = null; meshCfg = null
         Mesh.port = 0
         multicast?.let { runCatching { it.release() } }; multicast = null
+    }
+
+    private var meshAccounts: List<com.pocketap.core.WebUser>? = null
+
+    private fun accountsJson(s: com.pocketap.core.Settings) =
+        org.json.JSONObject().apply { s.users.forEach { put(it.name, it.display.ifBlank { it.name }) } }
+
+    /** Web GUI users get their own LXMF address in the node (added and removed while it runs). */
+    private fun syncAccounts(s: com.pocketap.core.Settings) {
+        val names = s.users.map { it.name to it.display }
+        if (meshAccounts?.map { it.name to it.display } == names) return
+        runCatching { Mesh.post("/accounts", org.json.JSONObject().put("accounts", accountsJson(s))) }
+            .onSuccess { meshAccounts = s.users }
     }
 
     private fun pollMeshLog() {

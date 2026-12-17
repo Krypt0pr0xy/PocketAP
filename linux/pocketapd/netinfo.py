@@ -54,6 +54,30 @@ def parse_ip_addr(text, ap_iface=None):
     return out
 
 
+VIRTUAL = ("lo", "docker", "br-", "veth", "virbr", "vnet", "tailscale", "zt")
+
+
+def parse_ports(text):
+    """Network ports that can get a role (all with or without address): [{name, kind, up, mac}]."""
+    out = []
+    for i in json.loads(text or "[]"):
+        name = i.get("ifname", "")
+        if not name or name.startswith(VIRTUAL) or "LOOPBACK" in i.get("flags", []) or name == "uap0":
+            continue
+        out.append({"name": name, "kind": classify(name), "up": "UP" in i.get("flags", []) and i.get("operstate") != "DOWN",
+                    "mac": i.get("address", ""), "ips": [a.get("local") for a in i.get("addr_info", [])
+                                                        if a.get("family") == "inet"]})
+    return sorted(out, key=lambda p: p["name"])
+
+
+def list_ports(runner):
+    code, text = runner.run(["ip", "-j", "addr"])
+    try:
+        return parse_ports(text) if code == 0 else []
+    except ValueError:
+        return []
+
+
 def list_interfaces(runner, ap_iface=None):
     code, text = runner.run(["ip", "-j", "addr"])
     if code != 0:
