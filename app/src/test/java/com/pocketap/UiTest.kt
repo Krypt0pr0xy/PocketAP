@@ -8,6 +8,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
@@ -112,12 +115,19 @@ class UiTest {
         rule.onNodeWithText("Wi-Fi Direct (empfohlen)").performClick()
         assertEquals(ApMode.WIFI_DIRECT, Homelab.settings.value.apMode)
 
-        // too short password is not persisted
-        rule.onNodeWithText("urlaub2026").performScrollTo().performTextClearance()
-        rule.onNodeWithText("WLAN-Passwort (min. 8 Zeichen)").performTextInput("kurz")
+        // own name and password, saved only with "Übernehmen" and only if valid
+        rule.onNodeWithTag("ssid").performScrollTo().performTextClearance()
+        rule.onNodeWithTag("ssid").performTextInput("Ferienhaus")
+        rule.onNodeWithText("DIRECT-PA-Ferienhaus", substring = true).assertExists()
+        rule.onNodeWithTag("pass").performScrollTo().performTextClearance()
+        rule.onNodeWithTag("pass").performTextInput("kurz")
+        rule.onNodeWithText("Übernehmen").performScrollTo().assertIsNotEnabled()
         assertEquals("urlaub2026", Homelab.settings.value.passphrase)
-        rule.onNodeWithText("kurz").performTextInput("genug")
+        rule.onNodeWithTag("pass").performTextInput("genug")
+        rule.onNodeWithText("Übernehmen").performScrollTo().assertIsEnabled().performClick()
         assertEquals("kurzgenug", Homelab.settings.value.passphrase)
+        assertEquals("Ferienhaus", Homelab.settings.value.networkName)
+        assertEquals("DIRECT-Ab-Garten", com.pocketap.net.HotspotController.p2pName("DIRECT-Ab-Garten"))
 
         // invalid port ignored, valid accepted
         rule.onNodeWithText("4445").performScrollTo().performTextClearance()
@@ -140,13 +150,15 @@ class UiTest {
         running()
         rule.onNodeWithText("Aktiv").assertIsDisplayed()
         rule.onNodeWithText("DIRECT-PA-PocketAP").assertIsDisplayed()
-        rule.onNodeWithText("urlaub2026").assertIsDisplayed()
+        rule.onAllNodesWithText("urlaub2026")[0].assertIsDisplayed()
         rule.onNodeWithTag("qr_wifi").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("http://192.168.49.1:8080").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Im Browser öffnen").performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithText("http://192.168.49.1:8080")[0].performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("smb://192.168.49.1:4445/share").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("192.168.49.1:8282").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("http://192.168.49.1:8080/proxy.pac").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Access-Point-Einstellungen").assertDoesNotExist()
+        rule.onNodeWithText("Access-Point-Einstellungen").assertExists()  // name/password changeable while running
+        rule.onNodeWithText("Dienste").assertDoesNotExist()
         shot("03_overview_running")
         rule.onNodeWithText("Stoppen").performScrollTo().performClick()
         assertEquals(1, stopped)
@@ -156,7 +168,7 @@ class UiTest {
         rule.onNodeWithText("Ohne AP").performScrollTo().performClick()
         assertEquals(ApMode.NONE, Homelab.settings.value.apMode)
         rule.onNodeWithText("Kein WLAN-AP", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("Name (wird zu DIRECT-PA-…)").assertDoesNotExist()
+        rule.onNodeWithTag("ssid").assertDoesNotExist()
         toggleFor("Über USB-Tethering anbieten").performScrollTo().assertIsOn()
         toggleFor("Über Ethernet / USB-Netzwerkkarte anbieten").performScrollTo().assertIsOff().performClick()
         assertTrue(Homelab.settings.value.serveEthernet)
@@ -173,7 +185,7 @@ class UiTest {
         rule.onNodeWithText("smb://192.168.42.129:4445/share").assertIsDisplayed()
         rule.onNodeWithText("Internet hat der PC über USB-Tethering bereits", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Zugriff über Ethernet / USB-Netzwerkkarte · 192.168.1.50").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("http://192.168.1.50:8080").performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithText("http://192.168.1.50:8080")[0].performScrollTo().assertIsDisplayed()
         shot("04b_overview_usb_ethernet")
     }
 

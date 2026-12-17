@@ -211,6 +211,7 @@ private fun OverviewScreen(onStart: () -> Unit, onStop: () -> Unit) {
                 }
             }
         }
+        WebSection(st, s, running)
         if (st.ap.ssid.isNotEmpty()) {
             Section("WLAN beitreten") {
                 CopyRow("Netzwerkname (SSID)", st.ap.ssid)
@@ -227,7 +228,40 @@ private fun OverviewScreen(onStart: () -> Unit, onStop: () -> Unit) {
         }
         st.endpoints.groupBy { it.name }.values.forEach { g -> EndpointSection(g, s, st.smbSessions) }
         RtlSection(st, s, running)
-        if (!running) SettingsSection()
+        SettingsSection(running)
+    }
+}
+
+/** Where and how the web server runs, with a button that opens it in the phone's browser. */
+@Composable
+private fun WebSection(st: com.pocketap.core.Status, s: Settings, running: Boolean) {
+    val ctx = LocalContext.current
+    Section("Web-GUI (Browser)") {
+        if (!s.webEnabled) {
+            Text("Der Web-Server ist ausgeschaltet.", color = Warn)
+            SwitchRow("Web-Server einschalten", s.webEnabled, "Port ${s.webPort}") { v -> Homelab.update { it.copy(webEnabled = v) } }
+            return@Section
+        }
+        val ep = st.endpoints.filter { !it.v6 }.sortedBy { if (it.kind == IfKind.AP) 0 else 1 }
+        if (!running || ep.isEmpty()) {
+            Text(if (running) "Startet, sobald ein PocketAP-Netz bereit ist …" else "Startet zusammen mit PocketAP.", color = TextDim)
+            Text("Der Web-Server läuft im Handy auf Port ${s.webPort} – auf dem eigenen WLAN und (falls eingeschaltet) über USB/Ethernet, nie im Hotel-WLAN oder Mobilfunk.",
+                fontSize = 12.sp, color = TextDim)
+            return@Section
+        }
+        val url = "http://${ep.first().urlHost}:${s.webPort}"
+        Text("Läuft auf Port ${s.webPort} · ${ep.joinToString { "${it.kind.label.substringBefore(' ')} ${it.ip}" }}", color = Ok, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+            Button(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) { Text("Im Browser öffnen") }
+            OutlinedButton(onClick = {
+                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Link teilen"))
+            }) { Text("Link teilen") }
+        }
+        ep.forEach { e -> CopyRow("Adresse über ${e.kind.label}", "http://${e.urlHost}:${s.webPort}") }
+        CopyRow("Admin-Anmeldung (Benutzer / Passwort)", "admin / ${s.adminPassword}")
+        Text("So geht's: Gerät mit dem PocketAP-WLAN verbinden (QR-Code unten), dann die Adresse im Browser öffnen. " +
+            "Admin sieht alles; Benutzer (im Web-GUI unter „Sicherheit“ anlegen) sehen Dateien und ihren eigenen Mesh-Chat; " +
+            "der Freigabe-Benutzer ${s.smbUser} nur die Dateien.", fontSize = 12.sp, color = TextDim)
     }
 }
 
@@ -237,10 +271,7 @@ private fun EndpointSection(group: List<NetIf>, s: Settings, sessions: Int) {
     val main = group.firstOrNull { !it.v6 } ?: group.firstOrNull { !it.linkLocal } ?: group.first()
     val ip = main.urlHost
     Section("Zugriff über ${main.kind.label} · ${main.ip.substringBefore('%')}") {
-        if (s.webEnabled) {
-            CopyRow("Browser (alle Geräte, auch iPhone)", "http://$ip:${s.webPort}")
-            CopyRow("Web-GUI Admin: Benutzer / Passwort", "admin / ${s.adminPassword}")
-        }
+        if (s.webEnabled) CopyRow("Browser (alle Geräte, auch iPhone)", "http://$ip:${s.webPort}")
         if (s.smbEnabled) {
             CopyRow("SMB (macOS/Linux/Android-Dateimanager)", "smb://$ip:${s.smbPort}/${s.shareName}")
             CopyRow("SMB Benutzer / Passwort", "${s.smbUser} / ${s.smbPassword}")
@@ -291,8 +322,9 @@ private fun RtlSection(st: com.pocketap.core.Status, s: Settings, running: Boole
 }
 
 @Composable
-private fun SettingsSection() {
+private fun SettingsSection(running: Boolean) {
     val s by Homelab.settings.collectAsState()
+    val ctx = LocalContext.current
     Section("Access-Point-Einstellungen") {
         Text("Modus", fontSize = 12.sp, color = TextDim)
         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -312,12 +344,26 @@ private fun SettingsSection() {
         if (s.apMode == ApMode.WIFI_DIRECT) {
             var name by remember(s.networkName) { mutableStateOf(s.networkName) }
             var pass by remember(s.passphrase) { mutableStateOf(s.passphrase) }
-            OutlinedTextField(name, { name = it; Homelab.update { c -> c.copy(networkName = it) } }, label = { Text("Name (wird zu DIRECT-PA-…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(pass, { pass = it; if (it.length >= 8) Homelab.update { c -> c.copy(passphrase = it) } },
-                label = { Text("WLAN-Passwort (min. 8 Zeichen)") }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = pass.length < 8)
-            SwitchRow("5 GHz verwenden", s.band5GHz, "Schneller, aber nicht jedes Gerät/Land unterstützt es") { v -> Homelab.update { it.copy(band5GHz = v) } }
+            var band by remember(s.band5GHz) { mutableStateOf(s.band5GHz) }
+            val ssid = com.pocketap.net.HotspotController.p2pName(name)
+            OutlinedTextField(name, { name = it.take(32) }, label = { Text("WLAN-Name (SSID)") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("ssid"),
+                supportingText = { Text("Sichtbar als „$ssid“ – Android verlangt bei Wi-Fi Direct den Anfang DIRECT-xy. Eigener Anfang möglich, z. B. DIRECT-Ab-Ferien.") })
+            OutlinedTextField(pass, { pass = it.take(63) }, label = { Text("WLAN-Passwort (8–63 Zeichen)") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("pass"), isError = pass.length < 8,
+                supportingText = if (pass.length < 8) ({ Text("Mindestens 8 Zeichen") }) else null)
+            TextButton(onClick = { pass = Homelab.randomSecret(10) }) { Text("Zufälliges Passwort") }
+            SwitchRow("5 GHz verwenden", band, "Schneller, aber nicht jedes Gerät/Land unterstützt es") { band = it }
+            val dirty = name != s.networkName || pass != s.passphrase || band != s.band5GHz
+            Button(enabled = dirty && pass.length >= 8 && name.isNotBlank(), modifier = Modifier.fillMaxWidth(), onClick = {
+                Homelab.update { it.copy(networkName = name.trim(), passphrase = pass, band5GHz = band) }
+                if (running) com.pocketap.service.HomelabService.restartAp(ctx)
+            }) { Text(if (running) "Übernehmen und WLAN neu starten" else "Übernehmen") }
+            if (running && dirty) Text("Verbundene Geräte müssen sich danach neu verbinden.", fontSize = 12.sp, color = TextDim)
         }
+        if (running) Text("Modus-Wechsel gilt beim nächsten Start von PocketAP.", fontSize = 12.sp, color = TextDim)
     }
+    if (running) return
     Section("Dienste") {
         SwitchRow("SMB-Server", s.smbEnabled, "Port ${s.smbPort}") { v -> Homelab.update { it.copy(smbEnabled = v) } }
         SwitchRow("Web-Dateiserver", s.webEnabled, "Port ${s.webPort}") { v -> Homelab.update { it.copy(webEnabled = v) } }

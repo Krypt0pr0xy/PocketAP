@@ -189,11 +189,11 @@ function apSettings(s) {
   const wifi = S.ifaces?.wifi || [];
   let b = "";
   if ("apMode" in s) {  // Android: Wi-Fi Direct group, system hotspot or none
-    b += `<label class="field"><span>Access Point (gilt nach Neustart von PocketAP)</span><select class="in" data-set="apMode">
+    b += `<label class="field"><span>Access Point (Modus gilt beim nächsten Start)</span><select class="in" data-set="apMode">
       ${[["WIFI_DIRECT", "Wi-Fi Direct (eigener Name, parallel zum WLAN)"], ["LOCAL_ONLY", "Lokaler Hotspot (vom System)"], ["NONE", "Kein eigenes WLAN"]]
         .map(([v, l]) => `<option value="${v}" ${v === s.apMode ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
     if (s.apMode === "WIFI_DIRECT") {
-      b += field("ssid", "Netzwerkname (wird zu DIRECT-xy-…)", s.ssid, "text", 'maxlength="32"');
+      b += field("ssid", "WLAN-Name (Android: beginnt immer mit DIRECT-xy-)", s.ssid, "text", 'maxlength="32"');
       b += field("passphrase", "WLAN-Passwort (min. 8 Zeichen)", s.passphrase, "text", 'minlength="8" maxlength="63"');
       b += sw("band5GHz", "5 GHz verwenden", "Schneller, aber nicht jedes Gerät unterstützt es", s.band5GHz);
     }

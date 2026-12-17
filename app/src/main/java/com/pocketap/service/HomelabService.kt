@@ -47,7 +47,7 @@ class HomelabService : Service() {
     private var started = false
     private var lastNotification = ""
 
-    private val webAdmin by lazy { WebAdmin(this) { stopSelf() } }
+    private val webAdmin by lazy { WebAdmin(this, onStop = { stopSelf() }, onApChanged = { scope.launch(Dispatchers.Main) { restartHotspot() } }) }
 
     private val endpoints = EndpointManager { nif ->
         ServerSet(nif, ServerDeps(
@@ -136,6 +136,10 @@ class HomelabService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_RESTART_AP && started) {
+            Homelab.log("WLAN-Einstellungen geändert – Access Point startet neu")
+            restartHotspot(); return START_NOT_STICKY
+        }
         Homelab.init(this)
         startForegroundCompat("Startet …")
         when {
@@ -281,6 +285,13 @@ class HomelabService : Service() {
     companion object {
         private const val CHANNEL = "pocketap"
         const val ACTION_STOP = "com.pocketap.STOP"
+        const val ACTION_RESTART_AP = "com.pocketap.RESTART_AP"
+
+        /** New name/password/band/mode: restart only the access point (if PocketAP runs). */
+        fun restartAp(ctx: Context) {
+            if (Homelab.status.value.state != RunState.STOPPED)
+                ctx.startForegroundService(Intent(ctx, HomelabService::class.java).setAction(ACTION_RESTART_AP))
+        }
 
         fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, HomelabService::class.java))
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, HomelabService::class.java)) }

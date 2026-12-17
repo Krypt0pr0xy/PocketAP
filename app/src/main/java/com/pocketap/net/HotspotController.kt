@@ -83,7 +83,7 @@ class HotspotController(private val ctx: Context, private val log: (String) -> U
 
     private fun create(mgr: WifiP2pManager, ch: WifiP2pManager.Channel, s: Settings) {
         if (stopped) return
-        val name = "DIRECT-PA-" + s.networkName.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(20).ifEmpty { "PocketAP" }
+        val name = p2pName(s.networkName)
         val cfg = WifiP2pConfig.Builder()
             .setNetworkName(name)
             .setPassphrase(s.passphrase)
@@ -185,6 +185,16 @@ class HotspotController(private val ctx: Context, private val log: (String) -> U
     }
 
     companion object {
+        /**
+         * SSID of the Wi-Fi Direct group. Android requires the form "DIRECT-xy…": a name that already has it
+         * is used as is, otherwise "DIRECT-PA-" is put in front (max. 32 bytes).
+         */
+        fun p2pName(name: String): String {
+            val clean = name.trim().filter { it.isLetterOrDigit() || it in " -_.+" }
+            if (Regex("DIRECT-[A-Za-z0-9]{2}.*").matches(clean)) return clean.take(32)
+            return "DIRECT-PA-" + clean.ifEmpty { "PocketAP" }.take(22)
+        }
+
         fun ipOf(iface: String): String? = runCatching {
             NetworkInterface.getByName(iface)?.inetAddresses?.toList()?.firstOrNull { it is Inet4Address }?.hostAddress
         }.getOrNull()

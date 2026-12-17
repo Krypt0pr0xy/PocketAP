@@ -24,7 +24,7 @@ import org.json.JSONObject
  * where the meaning is the same (ssid, passphrase …) and Android keys (apMode, proxy …) otherwise;
  * the GUI shows only what the settings contain.
  */
-class WebAdmin(private val ctx: Context?, private val onStop: () -> Unit = {}) : WebBackend {
+class WebAdmin(private val ctx: Context?, private val onStop: () -> Unit = {}, private val onApChanged: () -> Unit = {}) : WebBackend {
 
     override fun login(user: String, password: String): String? {
         val s = Homelab.settings.value
@@ -200,8 +200,11 @@ class WebAdmin(private val ctx: Context?, private val onStop: () -> Unit = {}) :
         if (s != old) {
             Homelab.updateSettings(s)
             if (s.adminPassword != old.adminPassword) HttpFileServer.logoutAll()
-            if (s.networkName != old.networkName || s.passphrase != old.passphrase || s.band5GHz != old.band5GHz || s.apMode != old.apMode ||
-                s.webPort != old.webPort || s.smbPort != old.smbPort || s.proxyPort != old.proxyPort || s.smbEnabled != old.smbEnabled ||
+            if (s.networkName != old.networkName || s.passphrase != old.passphrase || s.band5GHz != old.band5GHz || s.apMode != old.apMode) {
+                Homelab.log("WLAN-Einstellungen geändert – Access Point startet neu")
+                onApChanged()
+            }
+            if (s.webPort != old.webPort || s.smbPort != old.smbPort || s.proxyPort != old.proxyPort || s.smbEnabled != old.smbEnabled ||
                 s.proxyEnabled != old.proxyEnabled || s.serveUsb != old.serveUsb || s.serveEthernet != old.serveEthernet)
                 Homelab.log("Einstellungen geändert – gilt nach dem nächsten Start von PocketAP")
         }
