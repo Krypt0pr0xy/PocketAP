@@ -92,9 +92,16 @@ so aussieht wie die App. Als Systemdienst gibt es dort keine Grenzen wie auf dem
 
 ```bash
 wget https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.deb
-sudo apt install ./PocketAP.deb     # installiert hostapd, dnsmasq, samba, nftables … und startet den Dienst
+sudo apt install --no-install-recommends ./PocketAP.deb   # hostapd, dnsmasq, samba, nftables …, startet den Dienst
 sudo pocketapd --info               # WLAN-Passwort und Zugang zum Web-GUI
 ```
+
+`--no-install-recommends` spart auf kleinen Boards Platz und Zeit (sonst kommt mit Samba ein ganzer AD-Server mit).
+Ohne Echtzeituhr (BeagleBone) muss die Uhrzeit stimmen, sonst schlägt der Download per HTTPS fehl: `sudo date -s "…"`
+oder NTP. WLAN-Sticks dürfen später angesteckt werden: der Access Point startet, sobald der Stick da ist.
+Realtek-Sticks mit dem Treiber `rtw88` (z. B. TP-Link Archer T3U) trennen sich an USB-2-Anschlüssen ständig; dann
+hilft `printf "options rtw_usb switch_usb_mode=n\noptions rtw88_usb switch_usb_mode=n\n" | sudo tee /etc/modprobe.d/rtw88.conf`
+und ein Neustart (der Modulname ist je nach Kernel `rtw_usb` oder `rtw88_usb`).
 
 Danach im Browser `http://<IP des Pi>:8080` öffnen (Benutzer `admin`). Der Dienst heisst `pocketapd`
 (`systemctl status pocketapd`); die Einstellungen liegen in `/etc/pocketap/settings.json`.

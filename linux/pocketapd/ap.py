@@ -161,6 +161,7 @@ class AccessPoint:
         self.procs = {}
         self.iface = None
         self.virtual = False
+        self.waiting_wifi = False  # AP wanted, but no Wi-Fi interface (USB stick missing or re-connecting)
         self.nm_unmanaged = []
         self.lans = []
         self.nets = []
@@ -176,6 +177,11 @@ class AccessPoint:
             return s["wifiIface"]
         wl = [i for i in netinfo.wifi_ifaces() if i != VIRTUAL_AP]
         return wl[0] if wl else ("wlan0" if self.r.simulate else None)
+
+    def wifi_present(self, s):
+        """The Wi-Fi interface for the AP exists (USB sticks can appear late or vanish)."""
+        phys = roles_of(s)[0] or self._pick_iface(s)
+        return bool(phys) and (self.r.simulate or os.path.isdir(f"/sys/class/net/{phys}"))
 
     def _station_channel(self, iface):
         """Channel if [iface] is connected to a Wi-Fi network as client (uplink), else None."""
@@ -206,14 +212,18 @@ class AccessPoint:
         """Wi-Fi AP (if apEnabled) and LAN ports (role "lan"): addresses, DHCP/DNS, NAT, firewall."""
         self.error = None
         self.nm_unmanaged = []
+        self.waiting_wifi = False
         ap_role, lan_defs, wan, _svc, _off = roles_of(s)
         nets = []
         chan = None
-        if s["apEnabled"]:
-            phys = ap_role or self._pick_iface(s)
-            if not phys:
-                self.error = "Keine WLAN-Schnittstelle gefunden"
-                return False
+        phys = (ap_role or self._pick_iface(s)) if s["apEnabled"] else None
+        if phys and not self.r.simulate and not os.path.isdir(f"/sys/class/net/{phys}"):
+            phys = None
+        if s["apEnabled"] and not phys:
+            # no stick yet: everything else starts; the daemon starts the AP as soon as one appears
+            self.waiting_wifi = True
+            self.log("Keine WLAN-Schnittstelle gefunden – Access Point startet, sobald ein WLAN-Stick da ist")
+        if phys:
             chan = self._station_channel(phys)
             if chan:
                 # Wi-Fi is the uplink: second (virtual) interface for the AP on the same channel

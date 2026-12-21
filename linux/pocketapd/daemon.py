@@ -92,6 +92,7 @@ class Daemon:
             if s["rtlEnabled"]:
                 self.rtl.start(s)
             self.state = "RUNNING"
+            self.error = "Warte auf WLAN-Schnittstelle (USB-Stick)" if self.ap.waiting_wifi else None
             self.log("PocketAP aktiv")
 
     # ------------------------------------------------------------ users
@@ -189,8 +190,28 @@ class Daemon:
         while not self._stop.wait(2):
             try:
                 self.poll()
+                self.watch_wifi()
             except Exception as e:
                 self.log(f"poll: {e}")
+
+    _wifi_check = 0
+
+    def watch_wifi(self):
+        """USB Wi-Fi sticks come and go (late driver, re-connects): start the AP when the stick appears,
+        restart it when hostapd ends because the stick vanished. At most every 15 s."""
+        s = self.s.get()
+        if self.state != "RUNNING" or not s["apEnabled"] or time.time() - self._wifi_check < 15:
+            return
+        hp = self.ap.procs.get("hostapd")
+        died = hp is not None and hp.poll() is not None
+        if not (self.ap.waiting_wifi or died):
+            return
+        self._wifi_check = time.time()
+        if self.ap.waiting_wifi and not self.ap.wifi_present(s):
+            return
+        self.log("WLAN-Stick erkannt – Access Point startet" if self.ap.waiting_wifi
+                 else "Access Point ausgefallen (WLAN-Stick getrennt?) – Neustart")
+        threading.Thread(target=lambda: (self.stop(), self.start()), daemon=True).start()
 
     def traffic_list(self):
         return [{"ip": t["ip"], "requests": t["requests"], "blocked": t["blocked"],

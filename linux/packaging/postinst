@@ -4,7 +4,8 @@ if [ "$1" = "configure" ]; then
     mkdir -p /etc/pocketap /var/lib/pocketap /srv/pocketap
     chmod 700 /etc/pocketap /var/lib/pocketap
     # disable the distro's own instances; PocketAP starts its own with private configs
-    for u in hostapd.service dnsmasq.service smbd.service nmbd.service; do
+    # (samba-ad-dc and winbind come with the Recommends of samba and are not needed)
+    for u in hostapd.service dnsmasq.service smbd.service nmbd.service samba-ad-dc.service winbind.service; do
         if systemctl list-unit-files "$u" >/dev/null 2>&1; then
             systemctl disable --now "$u" >/dev/null 2>&1 || true
         fi

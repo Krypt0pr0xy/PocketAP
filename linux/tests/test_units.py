@@ -117,6 +117,18 @@ class ApTest(unittest.TestCase):
         self.assertIn(["ip", "addr", "flush", "dev", "wlan0"], r.calls)
         self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "yes"], r.calls)
 
+    def test_no_wifi_stick_yet(self):
+        # AP wanted but no Wi-Fi interface: the rest starts, the AP waits for the stick
+        r = SimRunner()
+        a = ap.AccessPoint(r, "/run/pa", lambda m: None)
+        roles = {"eth1": {"role": "lan", "ip": "10.7.0.1/24"}}
+        self.assertTrue(a.start(settings(wifiIface="", ifaceRoles=roles)))
+        self.assertTrue(a.waiting_wifi)
+        self.assertFalse(any(c[0] == "hostapd" for c in r.calls))
+        self.assertIn("interface=eth1", r.files["/run/pa/dnsmasq.conf"])
+        self.assertFalse(a.wifi_present(settings(wifiIface="")))
+        self.assertTrue(a.wifi_present(settings(wifiIface="auto")))
+
     def test_interface_roles(self):
         r = SimRunner({"ip -j route show default": (0, json.dumps([{"dev": "wlan1"}]))})
         a = ap.AccessPoint(r, "/run/pa", lambda m: None)
