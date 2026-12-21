@@ -263,7 +263,8 @@ class Handler(BaseHTTPRequestHandler):
                for n in netinfo.list_interfaces(self.d.r, self.d.ap.iface)]
         ports = self.d.ports()
         usb = [{"ids": f"{v}:{p}", "name": n} for v, p, n in netinfo.usb_devices()]
-        return {"interfaces": ifs, "ports": ports, "roles": True, "usb": usb, "wifi": netinfo.wifi_ifaces()}
+        warn = netinfo.usb_power_warning(self.d.r.run(["dmesg"])[1])
+        return {"interfaces": ifs, "ports": ports, "roles": True, "usb": usb, "wifi": netinfo.wifi_ifaces(), "usbWarning": warn}
 
     def api_get_scan(self):
         self._need("admin")

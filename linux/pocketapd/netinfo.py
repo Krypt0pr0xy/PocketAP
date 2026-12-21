@@ -210,3 +210,25 @@ def parse_wifi_scan(text):
         elif s.startswith(("RSN:", "WPA:")) or "Privacy" in s and s.startswith("capability"):
             cur["secure"] = True
     return sorted(nets.values(), key=lambda n: -n["signal"])
+
+
+# kernel messages of a USB port that switched off or of a device that does not get enough power
+_USB_OFF = re.compile(r"VBUS_ERROR|over-?current|overcurrent", re.I)
+_USB_WEAK = re.compile(r"mac power on failed|failed to power on|status: -71|error -71|device descriptor read.*error|unable to enumerate", re.I)
+_USB_NEW = re.compile(r"New USB device found|new (?:high|full|low|super)-speed USB device", re.I)
+
+
+def usb_power_warning(text):
+    """Plain-language warning from the kernel log (dmesg) when USB devices lack power, or "".
+    Only problems after the last successfully connected USB device count."""
+    lines = text.splitlines()[-400:]
+    last_new = max((i for i, l in enumerate(lines) if _USB_NEW.search(l)), default=-1)
+    recent = lines[last_new + 1:]
+    if any(_USB_OFF.search(l) for l in recent):
+        return ("Der USB-Anschluss hat sich wegen zu hohem Stromverbrauch abgeschaltet – angeschlossene Netzwerkkarten "
+                "und WLAN-Sticks sind dadurch unsichtbar. Einen USB-Hub mit eigenem Netzteil verwenden und den Hub neu einstecken "
+                "(oder das Gerät neu starten).")
+    if any(_USB_WEAK.search(l) for l in recent):
+        return ("Ein USB-Gerät bekommt zu wenig Strom (USB-Fehler im Kernel-Log). Einen USB-Hub mit eigenem Netzteil "
+                "verwenden oder weniger Geräte gleichzeitig anschließen.")
+    return ""

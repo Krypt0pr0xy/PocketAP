@@ -287,6 +287,8 @@ function ports() {
   const st = S.status, running = st?.state === "RUNNING";
   const empty = t => `<div class="pt empty"><span class="dim">${t}</span></div>`;
   let h = sitesCard() + setupBanner(true);
+  if (d.usbWarning) h += `<section class="card banner warnbox"><div class="row">${svg("bolt")}<div class="grow"><b>USB: zu wenig Strom</b>
+    <div class="dim">${esc(d.usbWarning)}</div></div></div></section>`;
   const D = S.dev, scanning = S.netBusy || D?.progress >= 0;
   const own = new Set(D?.self?.ips || []), found = (D?.hosts || []).filter(x => !own.has(x.ip)).length;
   h += `<section class="card flowcard"><div class="row searchrow">${svg("radar", `sm ${scanning ? "spin" : ""}`)}<span class="grow dim small">${scanning
@@ -298,7 +300,10 @@ function ports() {
     <div class="hubx ${running ? "on" : ""}"><img src="icon.svg" alt=""><b>PocketAP</b><span class="dim small">${running ? up.length ? "leitet weiter" : "offline" : esc(STATE[st?.state]?.[0] || "")}</span></div>
     <div class="col"><div class="colh">${svg("laptop", "sm")} Geräte hängen an</div>${dev.map(portTile).join("") || empty("Noch kein Netz für Geräte")}</div></div>
     ${rest.length ? `<div class="col restcol"><div class="colh">Nicht zugeordnet</div><div class="restgrid">${rest.map(portTile).join("")}</div></div>` : ""}
-    ${sel ? portSheet(sel) : `<div class="dim small sheethint">Anschluss antippen, um festzulegen, wofür er dient.</div>`}</section>`;
+    ${sel ? portSheet(sel) : `<div class="dim small sheethint">Anschluss antippen, um festzulegen, wofür er dient.</div>`}
+    <details class="tech usbs"><summary>Angeschlossene USB-Geräte (${(d.usb || []).length})</summary>
+      ${(d.usb || []).map(u => `<div class="row">${svg("usb", "sm")}<span class="grow">${esc(u.name || "Unbekannt")}</span><span class="dim mono">${esc(u.ids)}</span></div>`).join("") || `<div class="dim">Keine</div>`}
+      <div class="dim small">Ein Gerät steht hier, aber nicht oben? Dann fehlt der Treiber oder die Firmware. Fehlt es auch hier, bekommt es keinen Strom oder ist nicht eingesteckt.</div></details></section>`;
   const n = Object.keys(S.roleDraft).length;
   if (n) h += `<div class="savebar"><div class="grow"><b>${n} Änderung${n > 1 ? "en" : ""}</b><div class="dim">Übernehmen startet PocketAP neu</div></div>
     <button class="btn text" data-act="dropRoles">Verwerfen</button><button class="btn" data-act="saveRoles">${svg("check", "sm")} Übernehmen</button></div>`;

@@ -373,13 +373,9 @@ class AccessPoint:
     def wifi_hint(self):
         """Plain-language cause of a Wi-Fi failure from the kernel log (USB sticks without enough power)."""
         try:
-            log = self.r.run(["dmesg"])[1][-6000:]
+            return netinfo.usb_power_warning(self.r.run(["dmesg"])[1])
         except Exception:
             return ""
-        if re.search(r"mac power on failed|failed to power on|error -71|status: -71|firmware.*fail|failed to download firmware", log, re.I):
-            return ("Der WLAN-Stick bekommt zu wenig Strom (USB-Fehler im Kernel-Log). Stick an einen USB-Hub "
-                    "mit eigenem Netzteil oder an ein stärkeres Netzteil anschließen.")
-        return ""
 
     def stop(self):
         for name, p in list(self.procs.items()):

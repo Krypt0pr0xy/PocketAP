@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screens.png" alt="Übersicht mit WLAN-QR-Code, Zugriff und RTL-SDR-Server, Dateien, Sicherheit, Geräte">
+  <img src="docs/screens.png" alt="Start mit WLAN-QR-Code, Netzwerk, Netzkarte der Geräte, Standort-Assistent, Sicherheit">
 </p>
 
 ## Funktionen
@@ -67,7 +67,7 @@ Alle Adressen zeigt die App zum Kopieren an, auch die IPv6-Adressen.
 ## Linux-Version (Raspberry Pi, BeagleBone)
 
 <p align="center">
-  <img src="docs/webui.png" alt="Web-GUI der Linux-Version: Übersicht, Dateien, Reticulum, Sicherheit">
+  <img src="docs/webui.png" alt="Web-GUI: Netzwerk-Anschlüsse, Netzkarte der Geräte, Standort-Assistent, Dateien">
 </p>
 
 PocketAP läuft auch headless auf Raspberry Pi, BeagleBone und jedem anderen Debian-System
@@ -122,9 +122,10 @@ Ohne Root gibt es Grenzen:
 | Dokument | Inhalt |
 |---|---|
 | [Spezifikation](docs/SPEZIFIKATION.md) | Funktionen, Ports, Sicherheitsanforderungen, Grenzen |
-| [Menüs und Bildschirme](docs/MENUES.md) | Alle Tabs der App und des Web-GUI mit Bildern |
+| [Menüs und Bildschirme](docs/MENUES.md) | Alle Menüs des Web-GUI (App und Linux) mit Bildern, Handy und Desktop |
 | [Architektur](docs/ARCHITEKTUR.md) | Komponenten, Prozesse, Reticulum auf Android, Build und Veröffentlichung |
 | [Web-API](docs/WEB-API.md) | Alle Endpunkte und Einstellungen |
+| [Tests](docs/TESTS.md) | Testplan: Unit-Tests, Oberflächen-Test aller Menüs, Hardware-Checkliste |
 | [Code-Review](docs/CODE-REVIEW.md) | Befunde, Korrekturen, bewusste Entscheidungen |
 
 ## Für Entwickler
@@ -135,7 +136,8 @@ Ohne Root gibt es Grenzen:
 scripts/publish-apk.sh                # bauen und auf Branch apk veröffentlichen (version.json fürs Update)
 python3 scripts/make-docs.py          # Bilder dieser Seite aus den DocsTest-Screenshots
 scripts/build-deb.sh                  # Linux-Paket -> linux/build/pocketap_<version>_all.deb
-cd linux && python3 -m unittest discover -s tests -t .   # Linux-Tests (Mesh-Test braucht rns + lxmf)
+cd linux && python3 -m unittest discover -s tests -t .   # Linux-Tests inkl. Web-GUI im Chromium (Mesh-Test braucht rns + lxmf)
+cd linux && PA_SHOTS=../docs/menus python3 -m unittest tests.test_webui && python3 ../scripts/make-web-docs.py   # Doku-Bilder
 python3 scripts/make-web-themes.py    # webui/themes.js aus Theme.kt (gleiche Designs wie die App)
 ```
 
@@ -147,7 +149,7 @@ app/src/main/java/com/pocketap/
   files/     Web-Dateiserver
   security/  Sperrliste, DNS-Filter-VPN
   service/   Vordergrund-Dienst, Server pro Schnittstelle
-  ui/        Compose-Oberfläche, Designs, Update, Mesh-Chat
+  ui/        MainActivity (WebView mit dem Web-GUI, Brücke für VPN/Update/Beenden), Update-Dialog
   update/    Update vom Branch apk
 app/src/main/python/ Reticulum-Brücke (Chaquopy, Prozess :mesh); RNS/LXMF-Wheels holt der Build mit SHA-256-Prüfung
 app/src/main/cpp/   JNI-Brücke zu librtlsdr

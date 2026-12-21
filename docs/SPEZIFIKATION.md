@@ -1,6 +1,6 @@
 # PocketAP – Spezifikation
 
-Stand: Version 0.4.1 (Dezember 2026). Gilt für die Android-App und die Linux-Version (Raspberry Pi, BeagleBone, Debian).
+Stand: Version 0.6.4 (Dezember 2026). Gilt für die Android-App und die Linux-Version (Raspberry Pi, BeagleBone, Debian).
 
 ## 1. Zweck
 
@@ -10,8 +10,11 @@ im Netz nutzen und über das verschlüsselte Mesh-Netz Reticulum Nachrichten aus
 
 | Plattform | Rolle | Bedienung |
 |---|---|---|
-| Android 10+ (App) | Ohne Root, alles im App-Prozess; nichts an den Systemeinstellungen bleibt verändert | Compose-Oberfläche auf dem Handy; Web-GUI für Dateien |
+| Android 10+ (App) | Ohne Root, alles im App-Prozess; nichts an den Systemeinstellungen bleibt verändert | Dasselbe Web-GUI in einem WebView (lokaler Server nur auf 127.0.0.1, App-Sitzung als Admin); Browser im WLAN |
 | Linux (Paket `pocketap`) | Systemdienst `pocketapd` als root, voller Netzwerkzugriff | Web-GUI (Admin und Dateien) |
+
+Ein einziges Web-GUI (`webui/`, HTML/JS ohne Build) für App, Browser und Linux: gleiche Menüs, gleiches Aussehen
+(siehe [Menüs](MENUES.md)). Plattform-Unterschiede kommen über Feature-Flags der API (`/api/info`).
 
 ## 2. Funktionen
 
@@ -30,16 +33,26 @@ Muss-Anforderungen:
 - Dienste werden nur auf den PocketAP-Netzen angeboten (AP, USB, optional Ethernet), nie auf dem Uplink.
 
 ### 2.1a Netzwerk-Anschlüsse (Linux)
-Pro Schnittstelle wählbar (Web-GUI → Geräte → Netzwerk-Anschlüsse):
+Pro Schnittstelle wählbar (Web-GUI → Netzwerk → Anschluss antippen → „wofür?“):
 
-| Rolle | Wirkung |
-|---|---|
-| Automatisch | bisheriges Verhalten (AP auf `wifiIface`, Dienste je nach „Über USB/Ethernet anbieten“) |
-| WLAN-Access-Point | hostapd auf dieser Karte (z. B. `wlan0`) |
-| Internet (WAN/Uplink) | NAT nur über diese Schnittstellen (z. B. `wlan1` im Hotel-WLAN); nie Dienste darauf |
-| Eigenes Netz (DHCP + NAT) | feste Adresse (z. B. `eth1` = `10.7.0.1/24`), DHCP/DNS-Filter von dnsmasq, IPv6-ULA, NAT zum Uplink; Dienste darauf |
-| Nur Dienste | Web, SMB, Mesh, rtl_tcp darauf anbieten, kein DHCP |
-| Nicht verwenden | keine Dienste |
+| Rolle | Anzeige | Wirkung |
+|---|---|---|
+| `auto` | Automatisch | bisheriges Verhalten (AP auf `wifiIface`, Dienste je nach „Über USB/Ethernet anbieten“) |
+| `ap` | Eigenes WLAN | hostapd auf dieser Karte (z. B. `wlan0`); höchstens eine |
+| `wan` | Internet holen | NAT nur über diese Schnittstellen; nie Dienste darauf |
+| `sta` | Mit WLAN verbinden | WLAN-Client als Uplink (SSID 1–32 Bytes, Passwort leer oder 8–63): NetworkManager oder wpa_supplicant + DHCP-Client |
+| `lan` | Eigenes Netz / PC-Netz | feste private Adresse (z. B. `eth1` = `10.10.0.1/24`, `usb0` = `192.168.7.2/24`), DHCP/DNS-Filter, IPv6-ULA, NAT zum Uplink; Dienste darauf |
+| `services` | Nur Dienste | Web, SMB, Mesh, rtl_tcp darauf anbieten, kein DHCP |
+| `off` | Aus | keine Dienste |
+
+- systemd-networkd und NetworkManager lassen verwendete Anschlüsse in Ruhe (Laufzeit-Datei `/run/systemd/network/00-pocketap-<if>.network`), beim Stoppen wird das zurückgenommen.
+- Fällt nur der Access Point aus (Stick fehlt, zu wenig Strom), laufen Internet-Weitergabe, LAN und USB weiter; neuer Versuch alle 2 Minuten. Die Fehlermeldung nennt die Ursache in Klartext (USB-Strom aus dem Kernel-Log).
+
+### 2.1b Standorte und Assistent (Linux)
+- Ein Standort (max. 20) speichert Name und Rollen, optional die MAC des Routers am Uplink. Beim Start lädt PocketAP den Standort, dessen Router gerade erreichbar ist.
+- Erster Start ohne Einstellungen: PocketAP wendet den Vorschlag sofort an (`setupDone` bleibt falsch, das Web-GUI öffnet den Assistenten).
+- Vorschlag: erste AP-fähige WLAN-Karte = eigenes WLAN; Anschluss mit Standard-Route (sonst der erste kabelgebundene mit Adresse) = Internet; USB-Gadget (`usb0`, BeagleBone) = PC-Netz 192.168.7.2/24; weitere Netzwerkkarten = eigenes Subnetz `10.<x>.0.1/24` (erstes freies ab 10.10).
+- Wird eine Netzwerkkarte ohne Rolle eingesteckt, fragt das Web-GUI („Neuer Anschluss“) und speichert die Antwort im aktuellen Standort.
 
 Die PocketAP-Netze (AP und LAN-Anschlüsse) dürfen untereinander kommunizieren; die Firewall lässt Verkehr nur zum Uplink
 und zurück zu. Android: ohne Root entscheidet das System über das Routing, dort gibt es keine Rollen.
@@ -79,8 +92,15 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 - Änderungen an den Reticulum-Einstellungen starten den Knoten neu (Linux: der ganze Dienst).
 
 ### 2.6 Geräte und Log
-- Schnittstellen und USB-Geräte, verbundene WLAN-Geräte, Netzwerkscan (nur IPv4) mit offenen Ports, Traffic pro Gerät.
+- Linux, Geräte-Erkennung wie PocketNETScan: ARP-Scan (AF_PACKET), Namen über mDNS, NetBIOS, UPnP/SSDP und Reverse-DNS, Hersteller aus der MAC (OUI-Liste), zufällige MACs erkannt, offene TCP-Ports, WLAN-Signal aus `iw station dump`, DNS-Anfragen pro Gerät; Wake-on-LAN.
+- Gescannt werden die eigenen Netze; fremde Netze (Uplink) nur, wenn der Admin sie unter „Geräte“ wählt – diese Wahl wird gespeichert (`scan-nets.json`) und von der automatischen Suche beim Öffnen der Netzwerk-Seite wiederverwendet.
+- Netzkarte (Kraft-Layout): PocketAP, Netze, Geräte, Router, Internet; Beschriftungen nur, wo Platz ist.
+- Android: verbundene Geräte und Netzwerkscan (Ping/TCP) mit offenen Ports, Traffic pro Gerät.
 - Ereignislog (je 400 Einträge) und Verbindungs- bzw. DNS-Log.
+
+### 2.6a Hardware und USB-Strom (Linux)
+- Treiber kommen aus dem Kernel; das Paket empfiehlt die Firmware-Pakete `firmware-realtek`, `firmware-mediatek`, `firmware-atheros`, `firmware-misc-nonfree`.
+- Meldet der Kernel einen abgeschalteten USB-Anschluss (`VBUS_ERROR`, Überstrom) oder ein unterversorgtes Gerät (`mac power on failed`, Fehler `-71`) nach dem letzten erfolgreich erkannten Gerät, zeigt die Netzwerk-Seite „USB: zu wenig Strom“. Die Seite listet alle USB-Geräte (Gerät gelistet, aber kein Anschluss = Treiber/Firmware fehlt).
 
 ### 2.7 Designs und Updates
 - Fünf Designs (Standard, Kontrast, Feuilleton, Magazin, Terminal), je hell/dunkel/System – gleich in App und Web-GUI (`webui/themes.js` wird aus `Theme.kt` erzeugt).
@@ -101,7 +121,7 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 ## 4. Sicherheitsanforderungen
 
 - Web-GUI: Anmeldung mit Cookie-Sitzung (`HttpOnly`, `SameSite=Strict`); jede ändernde Anfrage braucht den Header `X-PocketAP: 1` (kein CSRF per Formular).
-- Rollen: `admin` (nur Linux; alles) und `files` (nur Dateimanager). Abmelden macht die Sitzung auf dem Server ungültig; ein Passwortwechsel meldet auf Android alle Browser ab.
+- Rollen: `admin` (alles), `user` (Dateien und eigene Mesh-Chats) und `files` (nur Dateimanager). In der Android-App bekommt nur das eigene WebView eine Admin-Sitzung, über einen Server, der ausschliesslich auf 127.0.0.1 lauscht und nur Verbindungen von dort annimmt; Starten mit Berechtigungen, VPN, Update und Beenden laufen über eine JavaScript-Brücke der App. Abmelden macht die Sitzung auf dem Server ungültig; ein Passwortwechsel meldet auf Android alle Browser ab.
 - Pfade werden kanonisch aufgelöst; Zugriffe ausserhalb der Freigabe ergeben 403.
 - Downloads immer als Anhang (`Content-Disposition: attachment`, Linux zusätzlich `CSP: sandbox`): hochgeladenes HTML läuft nie im Ursprung des GUI.
 - Content-Security-Policy `default-src 'self'` für das GUI; keine fremden Skripte.
@@ -110,7 +130,7 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 
 ## 5. Nicht-Ziele und Grenzen
 
-- Android ohne Root: kein NAT, SMB nicht auf Port 445, kein Admin-Zugang über das Web-GUI.
+- Android ohne Root: kein NAT, keine Rollen pro Anschluss, SMB nicht auf Port 445; Admin-Zugang nur in der App selbst, nicht aus dem WLAN.
 - Kein Netzwerkscan von IPv6-Netzen.
 - Reticulum auf Android ohne RNode.
 - Die Linux-Version braucht Root; sie ist für dedizierte Geräte gedacht, nicht für Desktop-Rechner im Alltag.
@@ -119,6 +139,8 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 
 | Bereich | Tests |
 |---|---|
-| Android | Unit-, Netz-, SMB- (mit smbclient), IPv6-, Web-GUI- und UI-Tests mit Screenshots (Robolectric/Roborazzi) |
-| Linux | Einheiten (Konfigurationen, Parser, Validierung), Web-API (Rollen, CSRF, Pfade, Nur lesen, Abmelden), Mesh-Integration mit zwei echten Reticulum-Knoten |
-| Web-GUI | Durchklicken im Chromium (Demo-Modus `pocketapd --demo`) |
+| Android | Unit-, Netz-, SMB- (mit smbclient), IPv6- und Web-Server-Tests; Beenden über die App-Brücke |
+| Linux | Einheiten (Konfigurationen, Parser, Validierung, Assistent, Standorte, Geräte-Erkennung, USB-Strom), Web-API (Rollen, CSRF, Pfade, Nur lesen, Abmelden), Mesh-Integration mit zwei echten Reticulum-Knoten |
+| Web-GUI | Automatischer Test im Chromium: jedes Menü und Untermenü am Handy und Desktop (JS-Fehler, Titel, nichts abgeschnitten, kein gequetschter Text, Screenshots), Netzwerk-Seite, Assistent, Einstellungen, Netzkarte, App-Modus |
+
+Details und Hardware-Checkliste: [Tests](TESTS.md).

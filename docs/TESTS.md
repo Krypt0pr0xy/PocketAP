@@ -1,0 +1,93 @@
+# PocketAP – Testplan
+
+Drei Ebenen: **Unit-Tests** (Logik ohne Hardware), **Oberflächen-Test** (jedes Menü im echten Browser,
+Handy und Desktop, mit Screenshots) und **Hardware-Checkliste** (BeagleBone/Raspberry Pi, Android-Handy).
+Vor jeder Veröffentlichung laufen die beiden automatischen Ebenen; die Checkliste bei Änderungen an
+Netzwerk, Treibern oder der App-Hülle.
+
+## 1. Automatisch
+
+```bash
+cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-API, Web-GUI (Chromium), Mesh
+./gradlew testDebugUnitTest                                # Android: Logik, SMB, IPv6, Web-Server, UI
+```
+
+### 1.1 Linux-Unit-Tests (`linux/tests/test_units.py`)
+
+| Bereich | Was geprüft wird |
+|---|---|
+| Einstellungen | Standardwerte, Typ- und Inhaltsprüfung, Rollen (`ap`, `wan`, `sta`, `lan`, `services`, `off`), Standorte (max. 20, eindeutige Namen, MAC-Format) |
+| Access Point | hostapd- und dnsmasq-Konfiguration, NAT-Regeln (nftables), IPv6-ULA, WLAN-Client (wpa_supplicant-Konfiguration) |
+| Assistent | Vorschlag: erstes WLAN = AP, Anschluss mit Internet = WAN, `usb0` = PC-Netz 192.168.7.2/24, weitere Karten = 10.x-Subnetze; ohne Standard-Route; erster Start wendet den Vorschlag an; Standort am Router erkannt |
+| Geräte-Erkennung | Parser für ARP, NetBIOS, mDNS, SSDP, `iw station dump`; Hersteller aus der OUI-Liste; die automatische Suche scannt den Uplink nur, wenn er einmal gewählt wurde |
+| USB-Strom | `VBUS_ERROR` → „Anschluss abgeschaltet“, `mac power on failed`/`-71` → „zu wenig Strom“, nach Neu-Einstecken keine Warnung mehr |
+| SMB, RTL, Mesh, Sperrliste | Konfigurationen und Parser |
+
+### 1.2 Web-API (`linux/tests/test_web.py`)
+Rollen (admin, user, files), CSRF-Header, Pfade ausserhalb der Freigabe, „Nur lesen“, Abmelden, Benutzerverwaltung.
+
+### 1.3 Oberflächen-Test (`linux/tests/test_webui.py`)
+
+Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft am **Desktop (1440×900)** und am **Handy (412×900)**.
+
+| Test | Ablauf und Erwartung |
+|---|---|
+| `test_all_menus` | Genau 4 Hauptmenüs. Start, Netzwerk, Geräte, Mehr, dann über „Mehr“ Dateien, Sicherheit, Log (mit Zurück-Pfeil). |
+| `test_network_page` | Fluss mit „Internet kommt von“, `usb0 · PC-Netz`, `wlan0 · Eigenes WLAN`; Kachel antippen → „wofür?“; Rolle ändern → Speicherleiste und Netz-Feld; Verwerfen. |
+| `test_assistant_keeps_theme` | Netzwerk → Assistent: 5 Schritte, Hintergrund und Design unverändert (Fehler aus 0.6.2). |
+| `test_settings_dialog` | Dialog öffnet; Design-Wechsel wird gespeichert; Schliessen. |
+| `test_map` | Netzkarte zeigt Knoten. |
+| `test_android_app_mode` | Mit der App-Brücke (`window.PocketAndroid`): DNS-Filter-Schalter ruft die App, kein „Abmelden“, „App beenden“ ruft die App. |
+
+Auf **jeder** Seite gilt:
+- kein JavaScript-Fehler,
+- richtiger Titel, Inhalt vorhanden, kein „Lade …“,
+- nichts seitlich abgeschnitten (keine horizontale Scrollleiste),
+- kein **gequetschter Text** (Text mit mehr als 25 Zeichen in einer Spalte unter 120 px über mehr als 3 Zeilen – z. B. neben Knöpfen),
+- Screenshot `web_<menü>_<desktop|phone>.png`.
+
+Screenshots in die Dokumentation übernehmen:
+
+```bash
+cd linux && PA_SHOTS=../docs/menus python3 -m unittest tests.test_webui
+python3 ../scripts/make-web-docs.py      # docs/screens.png, docs/webui.png
+```
+
+Die Bilder werden bei jeder Änderung am Web-GUI angesehen (Review), bevor sie eingecheckt werden.
+
+### 1.4 Android (`app/src/test`)
+Logik (Einstellungen, Benutzer, QR-Code, Beenden über die App-Brücke stoppt Dienst und VPN), SMB-Server mit `smbclient`,
+IPv6, Web-Server (Sitzungen, Rollen, Pfade), Proxy, rtl_tcp, Sperrliste.
+
+## 2. Hardware-Checkliste
+
+### 2.1 Linux (BeagleBone Black / Raspberry Pi)
+
+| # | Schritt | Erwartung |
+|---|---|---|
+| 1 | Paket installieren (`apt install ./PocketAP.deb`) | Dienst `pocketapd` aktiv, Web-GUI auf Port 8080 |
+| 2 | Erster Start ohne Einstellungen | Log „Erster Start: …“, nach Login öffnet der Assistent |
+| 3 | LAN-Kabel mit Internet an `eth0` | Assistent schlägt `eth0` als Internet vor („hat Internet“) |
+| 4 | PC per Micro-USB | PC bekommt 192.168.7.x und Internet; Netzwerk-Seite zeigt `usb0 · PC-Netz` mit Gerät |
+| 5 | WLAN-Stick (über Hub **mit Netzteil**) | `wlan0 · Eigenes WLAN`, Handy kann beitreten (QR), hat Internet |
+| 6 | Zweite USB-Netzwerkkarte | Hinweis „Neuer Anschluss“, „Eigenes Subnetz“ → 10.10.0.1/24, Laptop daran bekommt Adresse und Internet |
+| 7 | WLAN-Stick abziehen | Internet-Weitergabe, LAN und USB laufen weiter; Fehlermeldung in Klartext; neuer Versuch nach 2 min |
+| 8 | Zu viele Geräte am Hub ohne Netzteil | Warnung „USB: zu wenig Strom“ auf der Netzwerk-Seite |
+| 9 | Standort speichern, an anderem Router starten, zurück | Fremder Router: Vorschlag; eigener Router: Standort wird geladen |
+| 10 | Netzwerk-Seite öffnen | Suche startet, Geräteanzahl pro Anschluss, Netzkarte gefüllt |
+| 11 | Stoppen | NAT, Firewall, Adressen und networkd-Einstellungen zurückgesetzt |
+
+Bekannt: Der USB-Port des BeagleBone liefert wenig Strom. WLAN-Sticks (z. B. RTL8812BU) und mehrere Adapter
+brauchen einen USB-Hub mit eigenem Netzteil; sonst schaltet der Port ab (`VBUS_ERROR`) und die Geräte erscheinen nicht.
+
+### 2.2 Android
+
+| # | Schritt | Erwartung |
+|---|---|---|
+| 1 | App öffnen | Web-GUI wie im Browser, ohne Login; obere und untere Leiste nicht abgeschnitten (Gestenleiste, Notch) |
+| 2 | Starten | Berechtigungen werden abgefragt, Access Point läuft |
+| 3 | Sicherheit → DNS-Filter-VPN | VPN-Abfrage, danach aktiv |
+| 4 | Dateien hochladen / herunterladen | Dateiauswahl öffnet; Download landet in „Downloads“ |
+| 5 | Drehen, Hell/Dunkel | Seite bleibt, kein Neuladen |
+| 6 | Einstellungen → App beenden | AP, Server und VPN aus, App geschlossen |
+| 7 | Update | „Nach Updates suchen“ zeigt den Update-Dialog, wenn eine neuere Version da ist |

@@ -36,8 +36,9 @@ Bei „Nur lesen“ sind `PUT`, `DELETE` und `mkdir` für `files` und `user` ges
 
 ## Verwaltung (Rolle `admin`, Linux und Android)
 
-Android liefert dieselben Pfade (Einstellungen mit den Android-Schlüsseln, siehe unten); `start` und Updates
-gibt es dort nicht (`features.update = false`), `stop` beendet PocketAP in der App.
+Android liefert dieselben Pfade (Einstellungen mit den Android-Schlüsseln, siehe unten); Updates laufen dort
+über die App (`features.update = false`). `start` startet PocketAP nur aus dem WebView der App (Berechtigungen),
+`stop` beendet PocketAP.
 
 | Methode und Pfad | Beschreibung |
 |---|---|
@@ -46,7 +47,13 @@ gibt es dort nicht (`features.update = false`), `stop` beendet PocketAP in der A
 | `POST /api/settings` `{Schlüssel: Wert, …}` | `{"changed": [...], "settings"}`; ungültige Werte werden ignoriert (nicht in `changed`) |
 | `POST /api/start`, `POST /api/stop` | Dienste starten / stoppen und alles zurücksetzen |
 | `GET /api/logs` | `{"logs", "conns" (DNS-Anfragen), "traffic" (pro Gerät)}` |
-| `GET /api/interfaces` | `{"interfaces": [Adressen], "ports": [{"name","kind","label","up","ips","role","roleIp"}], "roles": true\|false, "usb", "wifi"}` – `ports`/`roles` nur Linux |
+| `GET /api/interfaces` | `{"interfaces": [Adressen], "ports": [{"name","kind","label","up","ips","role","roleIp","ssid","psk","wireless","driver","bus","speed","carrier","apCapable","link"}], "roles": true\|false, "usb", "wifi", "usbWarning"}` – `ports`/`roles`/`usbWarning` nur Linux |
+| `GET /api/setup` (Linux) | Assistent: `{"ports", "suggestion", "reasons", "gateway": {"ip","mac","iface"}, "knownSite", "setupDone", "site", "sites", "ssid", "passphrase", "nat", "apNet"}` |
+| `POST /api/setup` `{"name","roles","ssid","passphrase","nat","remember"}` (Linux) | Standort speichern und mit diesen Rollen starten; `remember` merkt die Router-MAC |
+| `POST /api/sites/activate` `{"name"}`, `DELETE /api/sites?name=…` (Linux) | Standort laden / löschen |
+| `GET /api/devices`, `POST /api/devices/scan` `{"ifaces"?}` (Linux) | Geräte-Erkennung: `{"nets","hosts","gateway","progress","scanned","scannedNets","self"}`; ohne `ifaces` die eigenen und die früher gewählten Netze |
+| `POST /api/devices/probe` `{"ip"}`, `POST /api/devices/wol` `{"mac","iface"}` (Linux) | Ports eines Geräts prüfen, Wake-on-LAN |
+| `GET /api/wifi/networks?iface=…` (Linux) | WLAN-Suche für den WLAN-Client: `{"networks": [{"ssid","signal","freq","secure"}]}` |
 | `GET /api/users` | `{"users": [{"name","display","address"}]}` (ohne Passwort-Hash; `address` = LXMF-Adresse) |
 | `POST /api/users` `{"name","password"?,"display"?}` | Benutzer anlegen oder ändern (Name `a–z0–9_-`, max. 24; Passwort ≥ 8; max. 50 Benutzer); Passwortwechsel meldet ihn ab |
 | `DELETE /api/users?name=…` | Benutzer löschen inkl. LXMF-Adresse, Chats und (Linux) Samba-Konto; seine Sitzungen enden sofort |
@@ -74,7 +81,8 @@ Ist Reticulum aus (oder das Konto noch nicht erstellt), antworten diese Pfade mi
 | Gruppe | Schlüssel (Standard) |
 |---|---|
 | Access Point | `apEnabled` (true), `wifiIface` ("auto"), `ssid` ("PocketAP", 1–32 Byte), `passphrase` (zufällig, 8–63), `band5GHz` (false), `country` ("CH"), `apIp` ("192.168.49.1", privat), `apPrefix` (24, 16–30), `ipv6` (true), `nat` (true), `serveUsb` (true), `serveEthernet` (false) |
-| Anschlüsse | `ifaceRoles` ({}): pro Schnittstelle `{"role": "ap"\|"wan"\|"lan"\|"services"\|"off", "ip": "10.7.0.1/24"}` (`ip` nur bei `lan`: privat, /16–/30, ohne Überschneidung); höchstens ein `ap`; fehlende Schnittstelle = automatisch |
+| Anschlüsse | `ifaceRoles` ({}): pro Schnittstelle `{"role": "ap"\|"wan"\|"sta"\|"lan"\|"services"\|"off", "ip": "10.10.0.1/24", "ssid", "psk"}` (`ip` nur bei `lan`: privat, /16–/30, ohne Überschneidung; `ssid`/`psk` nur bei `sta`); höchstens ein `ap`; fehlende Schnittstelle = automatisch |
+| Standorte | `sites` ([], max. 20: `{"name","roles","gatewayMac"}`), `site` (""), `setupDone` (false) |
 | Dateien | `shareDir` ("/srv/pocketap", kein Systemordner), `smbEnabled` (true), `smbUser` ("pocket"), `smbPassword` (zufällig, ≥ 4), `smbGuest` (false), `shareName` ("share"), `readOnly` (false), `webPort` (8080), `webAuth` (true), `adminPassword` (zufällig, ≥ 8) |
 | Sicherheit | `blocking` (true), `useDefaultBlocklist` (true), `customBlocklist` ("") |
 | Radio | `rtlEnabled` (false), `rtlPort` (1234) |

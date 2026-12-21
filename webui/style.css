@@ -134,6 +134,7 @@ main.wide { max-width: 1100px; }
 .tile b { display: block; font: 700 20px/1.1 var(--head); }
 .tile span { font-size: 12px; color: var(--dim); }
 .join { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.join > .grow { flex: 1 1 240px; }
 .qrbox { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0 auto; }
 .qr { background: #fff; padding: 10px; border-radius: var(--rM); line-height: 0; }
 .qr svg { width: 168px; height: 168px; }
@@ -353,3 +354,13 @@ main.wizard { max-width: 860px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 2px 0; font-size: 12px; color: var(--dim); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 9px; height: 9px; border-radius: 50%; background: var(--outline); display: inline-block; }
+.warnbox { border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.warnbox .ic { color: var(--warn); }
+details.usbs { margin-top: 14px; }
+/* narrow screens: text keeps its width, buttons move to the next line */
+.row.wrap > .grow { flex: 1 1 220px; }
+@media (max-width: 560px) {
+  .savebar { flex-wrap: wrap; }
+  .savebar > .grow { flex: 1 1 100%; }
+  .savebar > .btn { flex: 1 1 auto; justify-content: center; }
+}

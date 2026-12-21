@@ -1,101 +1,90 @@
 # PocketAP – Menüs und Bildschirme
 
-Alle Bilder entstehen automatisch: App-Bilder in den UI-Tests (`UiTest`, Roborazzi), Web-Bilder im Demo-Modus
-(`pocketapd --demo`). Gezeigte Adressen und Passwörter sind Testdaten.
+Die Android-App und die Linux-Version zeigen **dasselbe Web-GUI** (`webui/`): in der App in einem WebView
+(lokaler Server nur auf 127.0.0.1, kein Login nötig), sonst im Browser unter `http://<PocketAP>:8080`.
+Alle Bilder entstehen automatisch im Oberflächen-Test (`linux/tests/test_webui.py`, Demo-Daten) –
+gezeigte Adressen und Passwörter sind Testdaten.
 
-## Android-App
+## Aufbau
 
-Aufbau: obere Leiste mit **Einstellungen** (Zahnrad: Design, Version, Updates) und **Beenden** (rot),
-unten sechs Tabs.
+Admins sehen vier Hauptmenüs, am Handy unten, ab 960 px Breite als Seitenleiste links. Oben rechts:
+**Einstellungen** (Design, Version, Update, Passwort; in der App „App beenden“) und **Stoppen**.
 
 ```
 PocketAP
-├── Übersicht   Start/Stopp, WLAN beitreten (QR), Zugriff pro Schnittstelle, RTL-SDR, AP- und Dienst-Einstellungen
-├── Dateien     Freigabeordner: importieren, öffnen, teilen, exportieren, löschen
-├── Sicherheit  Werbe-/Tracker-Blocking, eigene Sperrliste, DNS-Filter-VPN fürs Handy, Upstream-SOCKS5
-├── Geräte      Schnittstellen & USB, verbundene Geräte, Netzwerkscan, Traffic pro Gerät
-├── Mesh        Reticulum-Knoten, Schnittstellen, Unterhaltungen, gehörte Teilnehmer, Chat, Einstellungen
-└── Log         Verbindungen (Proxy) und Ereignisse
+├── Start      Status, Starten/Stoppen, Hinweise (neuer Anschluss, Assistent), WLAN beitreten (QR), Zugriff, RTL-SDR, Einstellungen
+├── Netzwerk   Standort, Internet → PocketAP → Netze, „wofür?“ pro Anschluss, USB-Geräte, Strom-Warnung
+│   └── Einrichtung   Standort-Assistent (5 Schritte)
+├── Geräte     Netzkarte, Geräte-Erkennung, Gerätedetails, Liste aller Geräte
+└── Mehr
+    ├── Dateien     Freigabe: hochladen, Ordner, herunterladen, löschen
+    ├── Sicherheit  Werbe-/Tracker-Blocking, Benutzer; in der App: DNS-Filter-VPN fürs Handy
+    ├── Mesh        Reticulum-Knoten, Teilnehmer, LXMF-Chat (wenn eingeschaltet)
+    └── Log         DNS-Anfragen und Ereignisse
 ```
 
-### Übersicht
+Benutzerkonten sehen nur Dateien und Mesh, Freigabe-Benutzer nur Dateien – ohne „Mehr“.
 
-| Gestoppt | Laufend | Fehler | Einstellungen |
-|---|---|---|---|
-| ![](menus/app_01_overview_stopped.png) | ![](menus/app_03_overview_running.png) | ![](menus/app_04_overview_error.png) | ![](menus/app_02_overview_settings.png) |
+## Start
+
+| Handy | Desktop |
+|---|---|
+| ![](menus/web_overview_phone.png) | ![](menus/web_overview_desktop.png) |
 
 | Element | Funktion |
 |---|---|
-| Status, Start/Stopp | Startet den Vordergrund-Dienst mit AP und allen Servern; Uplink-Anzeige (WLAN, Mobilfunk, Ethernet) |
-| WLAN beitreten | Name, Passwort, IP und IPv6 zum Kopieren, QR-Code, Anzahl verbundener Geräte |
-| Zugriff über … | Pro Schnittstelle (AP, USB-Tethering, Ethernet): Browser-, SMB- und Proxy-Adressen, IPv6 |
-| RTL-SDR-Server | Freigabe ein/aus, Stick-Status, verbundener Client, Datenrate, Port |
-| Access-Point-Einstellungen | Modus (Wi-Fi Direct, Local-Only, Ohne AP), Name, Passwort, 5 GHz |
-| Dienste | SMB, Web, Proxy, USB/Ethernet anbieten, Nur lesen, Benutzer/Passwort, Gastzugang, Web-Login, Ports |
+| Status | Aktiv/Gestoppt/Fehler, Internet-Uplink, Starten/Stoppen, Fehlermeldung in Klartext (z. B. WLAN-Stick ohne Strom) |
+| Neuer Anschluss | erscheint, wenn eine Netzwerkkarte ohne Rolle steckt: „Eigenes Subnetz“, „Internet“ oder „Ignorieren“ |
+| Kacheln | Geräte im WLAN, aktive Anschlüsse, SMB-Sitzungen, Mesh – antippen öffnet das Menü |
+| WLAN beitreten | Name, Passwort, IP zum Kopieren und QR-Code |
 
-### Dateien, Sicherheit, Geräte, Mesh, Log
+## Netzwerk
 
-| Dateien | Sicherheit | Geräte |
+| Handy | Desktop | Anschluss gewählt |
 |---|---|---|
-| ![](menus/app_05_files.png) | ![](menus/app_06_security.png) | ![](menus/app_07_devices.png) |
+| ![](menus/web_ports_phone.png) | ![](menus/web_ports_desktop.png) | ![](menus/web_ports_sheet_desktop.png) |
 
-| Mesh | Log: Verbindungen | Log: Ereignisse |
-|---|---|---|
-| ![](menus/app_09_mesh.png) | ![](menus/app_08_log_connections.png) | ![](menus/app_09_log_events.png) |
+- **Standort**: gespeicherte Standorte; ein Standort mit „Automatisch wiedererkennen“ wird beim Start am Router (MAC) erkannt und lädt seine Rollen. „Assistent“ und „+ Neuer Standort“ öffnen die Einrichtung.
+- **Suche**: beim Öffnen und Neuladen sucht PocketAP nach neuen Anschlüssen und Geräten (eigene Netze und die einmal unter „Geräte“ gewählten). „Neu suchen“ startet die Suche erneut.
+- **Fluss**: links „Internet kommt von“ (WAN, WLAN-Client), Mitte PocketAP, rechts „Geräte hängen an“ (eigenes WLAN, eigene Netze, Nur Dienste), darunter „Nicht zugeordnet“. Jede Kachel: Zustand, Adresse, Anzahl Geräte.
+- **„wofür?“** (Kachel antippen): kabelgebunden *Internet holen / Eigenes Netz / Aus / Automatisch*, WLAN *Eigenes WLAN / Mit WLAN verbinden / Aus / Automatisch*. Beim eigenen Netz die Adresse, beim WLAN-Client WLAN-Name, Passwort und Suche. „Technische Details“: Treiber, Bus, MAC, Geschwindigkeit, „Nur Dienste“.
+- **Übernehmen** (Leiste unten) startet PocketAP mit den neuen Rollen neu; „Verwerfen“ nimmt alles zurück.
+- **USB**: Warnung „zu wenig Strom“, wenn der Kernel einen abgeschalteten USB-Anschluss oder ein unterversorgtes Gerät meldet; Liste der angeschlossenen USB-Geräte (steht ein Gerät dort, aber nicht oben, fehlt Treiber/Firmware).
+- Android: das System legt die Rollen fest; die Seite zeigt Schnittstellen und USB-Geräte.
 
-| Tab | Elemente |
+### Einrichtung (Standort-Assistent)
+
+| Handy | Desktop |
 |---|---|
-| Dateien | Importieren (Android-Dateiauswahl), Liste mit Grösse/Datum; pro Datei Öffnen, Teilen, In Downloads speichern, Löschen (mit Rückfrage) |
-| Sicherheit | Domain-Blocking, eingebaute Liste, eigene Sperrliste, DNS-Filter-VPN für das Handy, Upstream-SOCKS5 (z. B. Tor) |
-| Geräte | Schnittstellen mit Adressen, USB-Geräte (OTG), Link zu den USB-Tethering-Einstellungen, verbundene Geräte, Netzwerkscan mit Ports, Traffic pro Gerät |
-| Mesh | Reticulum aktiv, LXMF-Adresse, Neue Nachricht, Announce senden, Schnittstellen mit Datenmenge, Unterhaltungen (ungelesen), gehörte Teilnehmer, Chat mit Zustellstatus, Einstellungen (Transport, AutoInterface, Propagation, Testnetz, Anzeigename, andere Knoten, TCP-Port) |
-| Log | Umschalter Verbindungen/Ereignisse; Verbindungen mit Gerät, Ziel, Bytes, blockiert |
+| ![](menus/web_setup_phone.png) | ![](menus/web_setup_desktop.png) |
 
-### Einstellungen-Dialog (Zahnrad)
-Design (5 Stile × System/Hell/Dunkel), Version, „Nach Updates suchen“, Update installieren.
+1. **Standort** – Name, automatisch am Router wiedererkennen.
+2. **Eigenes WLAN** – welcher WLAN-Stick den Access Point macht, Name und Passwort.
+3. **Internet** – Anschluss mit Internet (vorgewählt: der mit Standard-Route), WLAN-Client mit Suche, Weitergabe (NAT).
+4. **Weitere Anschlüsse** – USB-Direkt zum PC (`usb0`, 192.168.7.2/24) als PC-Netz, weitere Netzwerkkarten als eigenes Subnetz (10.10.0.1/24, 10.11.0.1/24 …), Nur Dienste, Aus.
+5. **Zusammenfassung** – „Speichern und starten“.
 
-### Grosse Bildschirme (Tablet, ChromeOS/DeX/Desktop-Fenster)
-Ab 840 dp Breite steht die Navigation als Leiste links, die Übersicht hat zwei Spalten, die übrigen Tabs sind
-zentriert mit lesbarer Breite. Auf sehr schmalen Handys (< 360 dp) zeigt die untere Leiste nur beim gewählten Tab
-einen (kurzen) Text.
+Beim allerersten Start ohne Einstellungen wendet PocketAP den Vorschlag sofort an und öffnet nach dem Login den Assistenten.
 
-| Desktop-Fenster | Tablet |
+## Geräte
+
+| Handy | Desktop |
 |---|---|
-| ![](menus/app_desktop.png) | ![](menus/app_tablet.png) |
+| ![](menus/web_map_phone.png) | ![](menus/web_map_desktop.png) |
 
-## Web-GUI (Linux und Android)
+- **Netzkarte**: PocketAP in der Mitte, Netze als Knoten, Geräte daran, Router und Internet. Ziehen, zoomen, Zeigen hebt Nachbarn hervor; Namen erscheinen nur, wo Platz ist.
+- **Geräte-Erkennung** (Linux): ARP-Scan, Namen über mDNS, NetBIOS, UPnP und DNS, Hersteller aus der MAC, offene Ports. Netze wählbar; fremde Netze (Uplink) nur nach Wahl.
+- **Gerät antippen**: Details, Ports prüfen, Wake-on-LAN, Web-Oberfläche öffnen.
+- **Alle Geräte**: Liste mit Suche (Name, IP, MAC, Hersteller).
 
-Gleiche Oberfläche in beiden Versionen (`webui/`), auch auf Android mit allen Admin-Tabs. Admin sieht alle Tabs,
-Benutzerkonten sehen Dateien und Mesh (eigene Adresse, eigene Chats), der Freigabe-Benutzer nur Dateien.
-Zeilen für Einstellungen, die eine Plattform nicht hat, fehlen (z. B. NAT auf Android, Proxy auf Linux).
+## Mehr
 
-```
-Web-GUI
-├── Anmelden     Benutzer + Passwort („admin“, Benutzerkonto oder Freigabe-Benutzer)
-├── Übersicht    Status, Start/Stopp, WLAN beitreten (QR), Zugriff, RTL-SDR, AP-Einstellungen, Dienste   (Admin)
-├── Dateien      Hochladen (auch Drag & Drop), Neuer Ordner, Navigation, Download, Löschen
-├── Sicherheit   Blocking, eigene Sperrliste, Benutzer (anlegen, Passwort, löschen)                   (Admin)
-├── Geräte       Netzwerk-Anschlüsse (Rollen, Linux), Schnittstellen & USB, verbundene Geräte,
-│                Netzwerkscan, DNS-Anfragen pro Gerät                                                 (Admin)
-├── Mesh         Reticulum-Knoten bzw. eigene Adresse, Chat, RNode-LoRa (Linux), Einstellungen         (Admin, Benutzer)
-├── Log          DNS-Anfragen, Ereignisse                                                              (Admin)
-└── Zahnrad      Design, Version, Updates (Linux), Admin- bzw. eigenes Passwort ändern, Abmelden
-```
-
-| Anmelden | Übersicht | Dateien | Mesh |
-|---|---|---|---|
-| ![](menus/web_login.png) | ![](menus/web_overview.png) | ![](menus/web_files.png) | ![](menus/web_mesh.png) |
-
-| Chat | Sicherheit | Log | Einstellungen |
-|---|---|---|---|
-| ![](menus/web_chat.png) | ![](menus/web_security.png) | ![](menus/web_log.png) | ![](menus/web_settings.png) |
-
-| Benutzer | Netzwerk-Anschlüsse | Benutzer-Ansicht (Mesh) |
+| Mehr | Dateien | Log |
 |---|---|---|
-| ![](menus/web_users.png) | ![](menus/web_roles.png) | ![](menus/web_user_mesh.png) |
+| ![](menus/web_more_phone.png) | ![](menus/web_files_phone.png) | ![](menus/web_log_phone.png) |
 
-Ab 1100 px Breite: Navigation links, Karten in so vielen Spalten wie Platz ist (Dateien und Log einspaltig breit).
+| Sicherheit | Sicherheit in der App | Einstellungen |
+|---|---|---|
+| ![](menus/web_security_phone.png) | ![](menus/web_security_android_phone.png) | ![](menus/web_settings_phone.png) |
 
-![](menus/web_desktop.png)
-
-Tastatur: `Esc` schliesst Dialoge, `Ctrl+Enter` sendet im Chat, Eingabefelder übernehmen Werte mit `Enter`.
+Untermenüs haben oben links einen Zurück-Pfeil zu „Mehr“.

@@ -338,3 +338,56 @@ class DiscoveryParseTest(unittest.TestCase):
         q = dc.dns_query("5.0.0.10.in-addr.arpa", 12)
         ans = q[:2] + b"\x84\x00\x00\x01\x00\x01\x00\x00\x00\x00" + q[12:] + b"\xc0\x0c\x00\x0c\x00\x01\x00\x00\x00\x0a\x00\x0f\x07truenas\x05local\x00"
         self.assertEqual(dc.ptr_answer(ans), "truenas.local")
+
+
+class UsbPowerTest(unittest.TestCase):
+    """Kernel-log hints shown on the Netzwerk page and as access-point error."""
+
+    def test_port_switched_off(self):
+        log = "[1.0] usb 1-1: new high-speed USB device number 2 using musb-hdrc\n" \
+              "[9.0] musb-hdrc musb-hdrc.1: VBUS_ERROR in a_suspend (88, <AValid), retry #0, port1 00000507\n"
+        self.assertIn("abgeschaltet", netinfo.usb_power_warning(log))
+
+    def test_weak_device(self):
+        log = "[5.0] rtw_8822bu 1-1.4:1.0: mac power on failed\n"
+        self.assertIn("zu wenig Strom", netinfo.usb_power_warning(log))
+
+    def test_fixed_after_replug(self):
+        log = "[9.0] rtw_8822bu 1-1.4:1.0: mac power on failed\n[20.0] usb 1-1.4: new high-speed USB device number 9 using musb-hdrc\n"
+        self.assertEqual(netinfo.usb_power_warning(log), "")
+        self.assertEqual(netinfo.usb_power_warning(""), "")
+
+
+class DiscoveryMemoryTest(unittest.TestCase):
+    """The automatic search scans the own networks plus the foreign ones the admin chose once."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        s = Settings(f"{d}/settings.json")
+        self.d = daemon.Daemon(s, SimRunner(daemon.demo_answers()), f"{d}/run", f"{d}/state", "")
+        os.makedirs(f"{d}/state", exist_ok=True)
+        self.d.networks = lambda: [
+            {"iface": "wlan0", "kind": "ap", "up": True, "cidr": "192.168.49.0/24", "ip": "192.168.49.1", "prefix": 24},
+            {"iface": "eth0", "kind": "wan", "up": True, "cidr": "10.0.0.0/24", "ip": "10.0.0.23", "prefix": 24}]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def wait(self):
+        for _ in range(100):
+            if self.d.disc["progress"] < 0:
+                return
+            import time
+            time.sleep(0.02)
+
+    def test_remembers_foreign_network(self):
+        self.d.start_discovery()
+        self.assertEqual(self.d.disc["nets"], ["wlan0"])  # never the uplink network on its own
+        self.wait()
+        self.d.start_discovery(["eth0", "wlan0"])           # explicit choice in "Geräte"
+        self.wait()
+        self.assertEqual(self.d._scan_nets(), ["eth0"])
+        self.d.start_discovery()
+        self.assertEqual(sorted(self.d.disc["nets"]), ["eth0", "wlan0"])
+        self.wait()
