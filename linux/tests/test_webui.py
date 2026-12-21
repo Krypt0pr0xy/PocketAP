@@ -23,6 +23,7 @@ VIEWS = {"desktop": (1440, 900, False), "phone": (412, 900, True)}
 # tab id -> title; tabs behind "Mehr" are opened from there like a user would
 MAIN = {"overview": "Start", "ports": "Netzwerk", "map": "Geräte", "more": "Mehr"}
 MORE = {"files": "Dateien", "security": "Sicherheit", "log": "Log"}
+BASE_ROLES = {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"}}
 
 
 @unittest.skipUnless(chromium(), "Chromium fehlt")
@@ -35,7 +36,7 @@ class WebGuiTest(unittest.TestCase):
         with open(f"{d}/share/notiz.txt", "w") as f:
             f.write("hallo")
         s = Settings(f"{d}/settings.json")
-        roles = {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"}}
+        roles = dict(BASE_ROLES)
         # the location is recognised at the demo router and loads its roles at start
         s.update({"shareDir": f"{d}/share", "adminPassword": "admin12345", "rnsEnabled": False, "setupDone": True, "ifaceRoles": roles,
                   "sites": [{"name": "Zuhause", "roles": roles, "gatewayMac": "dc:39:6f:00:00:01"}], "site": "Zuhause"})
@@ -51,6 +52,7 @@ class WebGuiTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.b.close()
         cls.srv.shutdown()
+        cls.srv.server_close()
         cls.d.stop()
         cls.tmp.cleanup()
 
@@ -190,3 +192,175 @@ class WebGuiTest(unittest.TestCase):
         self.assertFalse(self.b.js("!!document.querySelector('[data-act=logout]')"), "Abmelden in der App")
         self.click("[data-act=andQuit]")
         self.assertEqual(self.b.js("window.__quit"), 1)
+
+    def test_role_problems_and_apply(self):
+        """A WLAN client without a name is shown as problem and cannot be applied; a valid change is
+        applied and stays (also after the restart, the location is recognised at the router)."""
+        self.view = "desktop"
+        self.open("desktop")
+        b = self.b
+        self.tab("ports")
+        b.wait("document.querySelectorAll('.pt[data-port]').length >= 3")
+        self.click(".pt[data-port='wlan1']")
+        self.click("[data-setrole='wlan1:sta']")
+        self.assertIn("WLAN-Name fehlt", b.js("document.querySelector('.savebar').textContent"))
+        self.assertTrue(b.js("document.querySelector('[data-act=saveRoles]').disabled"), "Übernehmen trotz Fehler möglich")
+        self.assertTrue(b.js("!!document.querySelector('.pt.bad[data-port=wlan1]')"))
+        self.click("[data-act=dropRoles]")
+        self.click(".pt[data-port='eth1']")
+        self.click("[data-setrole='eth1:off']")
+        self.click("[data-act=saveRoles]")
+        self.assertTrue(b.wait("!document.querySelector('.savebar')"), "Leiste bleibt nach Übernehmen")
+        time.sleep(1.5)  # restart of the services (location recognised again)
+        self.assertEqual(self.d.s["ifaceRoles"].get("eth1"), {"role": "off"})
+        self.assertEqual(self.d.s["sites"][0]["roles"].get("eth1"), {"role": "off"})
+        b.call("Page.reload")
+        self.assertTrue(b.wait("document.querySelector('.pt[data-port=eth1] b')?.textContent === 'eth1 · Aus'"), "Änderung zurückgesetzt")
+        self.assertEqual(b.errors, [])
+
+    # ---------------------------------------------------------------- roles in detail
+    def reset_roles(self, roles=None):
+        roles = dict(roles or BASE_ROLES)
+        self.d.apply_settings({"ifaceRoles": roles})
+        time.sleep(1.2)   # restart of the services
+        self.assertEqual(self.d.s["ifaceRoles"], roles)
+
+    def ports_page(self, view="desktop"):
+        self.view = view
+        self.open(view)
+        self.tab("ports")
+        self.assertTrue(self.b.wait("document.querySelectorAll('.pt[data-port]').length >= 3"), "Anschlüsse fehlen")
+
+    def set_field(self, port, field, value):
+        sel = f'[data-rolefield="{port}:{field}"]'
+        self.b.js(f"(() => {{ const i = document.querySelector({sel!r}); i.value = {value!r};"
+                  " i.dispatchEvent(new Event('change', {bubbles: true})); })()")
+        time.sleep(0.3)
+
+    def bar(self):
+        return self.b.js("document.querySelector('.savebar')?.textContent || ''")
+
+    def apply_disabled(self):
+        return self.b.js("document.querySelector('[data-act=saveRoles]')?.disabled")
+
+    def test_roles_lan_checks(self):
+        """Own network on a port: wrong format, public range and overlaps are explained, not sent."""
+        self.ports_page()
+        self.click(".pt[data-port='eth1']")
+        self.click("[data-setrole='eth1:lan']")
+        self.assertFalse(self.apply_disabled(), f"freies Netz vorgeschlagen, aber gesperrt: {self.bar()}")
+        for value, msg in [("abc", "Format"), ("10.0.0.1/8", "Format"), ("8.8.8.1/24", "private Netze"),
+                           ("192.168.49.5/24", "eigenen WLAN"), ("192.168.7.1/24", "überschneidet sich mit usb0")]:
+            with self.subTest(ip=value):
+                self.set_field("eth1", "ip", value)
+                self.assertIn(msg, self.bar())
+                self.assertTrue(self.apply_disabled(), f"{value}: Übernehmen möglich")
+                self.assertTrue(self.b.js("!!document.querySelector('.pt.bad[data-port=eth1]')"))
+        self.set_field("eth1", "ip", "10.20.0.1/24")
+        self.assertFalse(self.apply_disabled(), self.bar())
+        self.click("[data-act=saveRoles]")
+        self.assertTrue(self.b.wait("!document.querySelector('.savebar')"), "Leiste bleibt nach Übernehmen")
+        time.sleep(1.2)
+        self.assertEqual(self.d.s["ifaceRoles"].get("eth1"), {"role": "lan", "ip": "10.20.0.1/24"})
+        self.assertEqual(self.b.errors, [])
+        self.reset_roles()
+
+    def test_roles_wifi_client(self):
+        """WLAN client: password length is checked, a complete entry is applied."""
+        self.ports_page("phone")
+        self.click(".pt[data-port='wlan1']")
+        self.click("[data-setrole='wlan1:sta']")
+        self.set_field("wlan1", "ssid", "Nachbar")
+        self.set_field("wlan1", "psk", "123")
+        self.assertIn("8–63", self.bar())
+        self.assertTrue(self.apply_disabled())
+        self.assertEqual(self.squeezed(), [], "Leiste mit Fehler gequetscht (Handy)")
+        self.b.screenshot(os.path.join(self.out, "web_ports_problem_phone.png"))
+        self.set_field("wlan1", "psk", "geheim123")
+        self.assertFalse(self.apply_disabled(), self.bar())
+        self.click("[data-act=saveRoles]")
+        self.assertTrue(self.b.wait("!document.querySelector('.savebar')"), "Leiste bleibt nach Übernehmen")
+        time.sleep(1.2)
+        self.assertEqual(self.d.s["ifaceRoles"].get("wlan1"), {"role": "sta", "ssid": "Nachbar", "psk": "geheim123"})
+        self.assertEqual(self.b.errors, [])
+        self.reset_roles()
+
+    def test_roles_move_ap(self):
+        """Own WLAN on another stick: the old one is released automatically, no conflict."""
+        self.ports_page()
+        self.click(".pt[data-port='wlan1']")
+        self.click("[data-setrole='wlan1:ap']")
+        self.assertNotIn("Nur ein eigenes WLAN", self.bar())
+        self.assertFalse(self.apply_disabled(), self.bar())
+        self.click("[data-act=saveRoles]")
+        self.assertTrue(self.b.wait("!document.querySelector('.savebar')"))
+        time.sleep(1.2)
+        r = self.d.s["ifaceRoles"]
+        self.assertEqual(r.get("wlan1"), {"role": "ap"})
+        self.assertNotIn("wlan0", r)
+        self.reset_roles()
+
+    def test_roles_unplugged_port(self):
+        """A port with a saved role that is not plugged in is shown (not silently waited for) and can be removed."""
+        self.reset_roles({**BASE_ROLES, "wlan7": {"role": "sta", "ssid": "Alt", "psk": ""}})
+        self.ports_page()
+        self.assertTrue(self.b.wait("!!document.querySelector('.pt[data-port=wlan7]')"), "nicht eingesteckter Anschluss fehlt")
+        self.assertIn("nicht eingesteckt", self.b.js("document.querySelector('.pt[data-port=wlan7]').textContent"))
+        self.assertEqual(self.squeezed(), [])
+        self.b.screenshot(os.path.join(self.out, "web_ports_unplugged_desktop.png"))
+        self.click(".pt[data-port='wlan7']")
+        self.assertEqual(self.b.errors, [])
+        self.click("[data-setrole='wlan7:auto']")
+        self.click("[data-act=saveRoles]")
+        self.assertTrue(self.b.wait("!document.querySelector('.savebar')"))
+        time.sleep(1.2)
+        self.assertNotIn("wlan7", self.d.s["ifaceRoles"])
+        self.assertEqual(self.d.s["ifaceRoles"], BASE_ROLES)
+        self.assertEqual(self.b.errors, [])
+
+    def test_search_and_usb_warning(self):
+        """'Neu suchen' runs without errors; a USB power problem is shown on the Netzwerk page."""
+        from pocketapd import netinfo
+        orig = netinfo.usb_power_warning
+        netinfo.usb_power_warning = lambda text: "Ein USB-Anschluss wurde wegen zu hohem Strom abgeschaltet."
+        try:
+            self.ports_page("phone")
+            self.assertTrue(self.b.wait("!!document.querySelector('.warnbox')"), "USB-Warnung fehlt")
+            self.assertIn("zu wenig Strom", self.b.js("document.querySelector('.warnbox').textContent"))
+            self.click("[data-act=reloadPorts]")
+            self.assertTrue(self.b.wait("document.querySelectorAll('.pt[data-port]').length >= 3"))
+            self.assertEqual(self.squeezed(), [])
+            self.assertEqual(self.b.errors, [])
+        finally:
+            netinfo.usb_power_warning = orig
+
+    def test_more_back_button(self):
+        """Pages behind 'Mehr' have a back button to the list (phone)."""
+        self.view = "phone"
+        self.open("phone")
+        self.tab("log")
+        self.click("header.top .back")
+        self.assertTrue(self.b.wait("!!document.querySelector('.morelist')"), "Zurück führt nicht zu Mehr")
+        self.assertEqual(self.b.errors, [])
+
+    def test_wizard_save_once(self):
+        """First setup: the assistant opens by itself once, saving marks the setup done and it stays closed."""
+        self.d.apply_settings({"setupDone": False})
+        try:
+            self.view = "desktop"
+            self.b.size(*VIEWS["desktop"])
+            self.b.call("Page.navigate", url=self.base)
+            self.b.js("sessionStorage.clear()")
+            self.open("desktop")
+            self.assertTrue(self.b.wait("!!document.querySelector('[data-act=wizSave]')"), "Assistent öffnet nicht")
+            self.click("[data-act=wizSave]")
+            self.assertTrue(self.b.wait("document.querySelector('header.top h1')?.textContent === 'Start'"), "nach Speichern nicht auf Start")
+            time.sleep(1.5)
+            self.assertTrue(self.d.s["setupDone"])
+            self.b.call("Page.reload")
+            time.sleep(1.5)
+            self.assertFalse(self.b.js("!!document.querySelector('[data-act=wizSave]')"), "Assistent öffnet wieder")
+            self.assertEqual(self.b.errors, [])
+        finally:
+            self.d.apply_settings({"setupDone": True})
+            self.reset_roles()

@@ -79,6 +79,7 @@ class Daemon:
             self.state, self.error = "STARTING", None
             try:
                 self.pick_site()
+                self.adopt_renamed_wifi()
             except Exception as e:
                 self.log(f"Standort: {e}")
             s = self.s.get()
@@ -105,7 +106,7 @@ class Daemon:
                 self.rtl.start(s)
             self.state = "RUNNING"
             self._wifi_check = time.time()
-            self.error = "Warte auf WLAN-Schnittstelle (USB-Stick)" if self.ap.waiting_wifi else self.ap.error if self.ap.ap_failed else None
+            self.error = self.wifi_wait_text() if self.ap.waiting_wifi else self.ap.error if self.ap.ap_failed else None
             self.log("PocketAP aktiv")
 
     # ------------------------------------------------------------ users
@@ -140,6 +141,11 @@ class Daemon:
         changed = self.s.update(values)
         if not changed:
             return changed
+        if "ifaceRoles" in changed and "site" not in values and self.s["site"]:
+            # roles changed on the Netzwerk page: keep the active location up to date, otherwise
+            # the next start (location recognised at the router) would load its old roles again
+            sites = [dict(x, roles=self.s["ifaceRoles"]) if x["name"] == self.s["site"] else x for x in self.s["sites"]]
+            self.s.update({"sites": sites})
         running = self.state == "RUNNING"
         if running and changed & (AP_KEYS | SMB_KEYS | RTL_KEYS):
             self.log("Einstellungen geändert – Dienste werden neu gestartet")
@@ -222,7 +228,7 @@ class Daemon:
         if not (self.ap.waiting_wifi or died or self.ap.ap_failed):
             return
         self._wifi_check = time.time()
-        if self.ap.waiting_wifi and not self.ap.wifi_present(s):
+        if self.ap.waiting_wifi and not self.ap.wifi_present(s) and not self.adopt_renamed_wifi():
             return
         self.log("WLAN-Stick erkannt – Access Point startet" if self.ap.waiting_wifi
                  else "Access Point: neuer Versuch" if self.ap.ap_failed else "Access Point ausgefallen (WLAN-Stick getrennt?) – Neustart")
@@ -292,13 +298,44 @@ class Daemon:
         s = self.s.get()
         _ip, mac, _dev = self.gateway()
         hit = next((x for x in s["sites"] if mac and x.get("gatewayMac") == mac), None)
-        if hit and (hit["name"] != s["site"] or hit["roles"] != s["ifaceRoles"]):
+        if hit and hit["name"] != s["site"]:  # same location: the current roles are the newest
             self.s.update({"ifaceRoles": hit["roles"], "site": hit["name"]})
             self.log(f"Standort „{hit['name']}“ erkannt (Router {mac}) – Einstellungen geladen")
         elif not s["ifaceRoles"] and not s["sites"] and not s["setupDone"]:
             roles, why = self.suggestion()
             if roles and self.s.update({"ifaceRoles": roles}):
                 self.log("Erster Start: " + "; ".join(f"{n}: {w}" for n, w in why.items()))
+
+    def wifi_wait_text(self):
+        """Why the own WLAN does not run yet, in plain words (shown in the status)."""
+        want = ap.roles_of(self.s.get())[0]
+        t = f"Eigenes WLAN wartet auf den WLAN-Stick {want} – nicht eingesteckt" if want else \
+            "Eigenes WLAN wartet auf einen WLAN-Stick – keiner eingesteckt"
+        hint = self.ap.wifi_hint()
+        return f"{t}. {hint}" if hint else t
+
+    def adopt_renamed_wifi(self):
+        """USB Wi-Fi sticks get a new name after a re-connect (wlan0 -> wlan12). If the interface with the
+        role "Eigenes WLAN" is missing but another Wi-Fi interface without a role is there, the role moves
+        to it (also in the active location). Returns the new name or None."""
+        s = self.s.get()
+        roles = dict(s.get("ifaceRoles") or {})
+        old = ap.roles_of(s)[0]
+        present = [i for i in netinfo.wifi_ifaces() if i != ap.VIRTUAL_AP]
+        if not old or old in present:
+            return None
+        free = [i for i in present if roles.get(i, {}).get("role", "auto") == "auto"]
+        if not free:
+            return None
+        new = free[0]
+        roles[new] = roles.pop(old)
+        vals = {"ifaceRoles": roles}
+        if s["site"]:
+            vals["sites"] = [dict(x, roles=roles) if x["name"] == s["site"] else x for x in s["sites"]]
+        if not self.s.update(vals):
+            return None
+        self.log(f"WLAN-Stick heißt jetzt {new} (vorher {old}) – eigenes WLAN läuft auf {new}")
+        return new
 
     def save_site(self, name, roles, remember=True):
         s = self.s.get()

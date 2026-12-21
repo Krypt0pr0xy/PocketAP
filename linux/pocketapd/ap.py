@@ -192,7 +192,10 @@ class AccessPoint:
     def wifi_present(self, s):
         """The Wi-Fi interface for the AP exists (USB sticks can appear late or vanish)."""
         phys = roles_of(s)[0] or self._pick_iface(s)
-        return bool(phys) and (self.r.simulate or os.path.isdir(f"/sys/class/net/{phys}"))
+        return bool(phys) and self.iface_exists(phys)
+
+    def iface_exists(self, name):
+        return self.r.simulate or os.path.isdir(f"/sys/class/net/{name}")
 
     def _station_channel(self, iface):
         """Channel if [iface] is connected to a Wi-Fi network as client (uplink), else None."""
@@ -237,7 +240,7 @@ class AccessPoint:
         nets = []
         chan = None
         phys = (ap_role or self._pick_iface(s)) if s["apEnabled"] else None
-        if phys and not self.r.simulate and not os.path.isdir(f"/sys/class/net/{phys}"):
+        if phys and not self.iface_exists(phys):
             phys = None
         if s["apEnabled"] and not phys:
             # no stick yet: everything else starts; the daemon starts the AP as soon as one appears

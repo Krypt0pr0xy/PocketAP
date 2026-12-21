@@ -253,8 +253,51 @@ const plabel = p => isGadget(p) ? "USB-Direkt (Micro-USB zum PC)" : isWifi(p) ? 
 const roleName = (p, r) => r === "lan" && isGadget(p) ? "PC-Netz" : ROLES[r]?.t || r;
 const linked = p => p.up && (p.wireless ? !!(p.link || eff(p).role === "ap" && S.status?.ap?.iface === p.name) : p.carrier !== false);
 
+/** What is wrong with the pending roles, in plain words: [{port, msg}] (the server checks the same). */
+function roleProblems() {
+  const ports = allPorts(), out = [];
+  const ip4 = t => { const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec((t || "").trim()); if (!m) return null;
+    const b = m.slice(1, 5).map(Number); if (b.some(x => x > 255)) return null;
+    const pre = +m[5], n = ((b[0] << 24) >>> 0) + (b[1] << 16) + (b[2] << 8) + b[3], mask = pre ? (~0 << (32 - pre)) >>> 0 : 0;
+    return { net: (n & mask) >>> 0, mask, pre, b }; };
+  const priv = b => b[0] === 10 || b[0] === 172 && b[1] >= 16 && b[1] < 32 || b[0] === 192 && b[1] === 168;
+  const overlap = (a, b) => { const m = (a.mask & b.mask) >>> 0; return ((a.net & m) >>> 0) === ((b.net & m) >>> 0); };
+  const nets = [];
+  const apNet = ip4(`${S.settings?.apIp || "192.168.49.1"}/${S.settings?.apPrefix || 24}`);
+  if (apNet) nets.push(["dem eigenen WLAN", apNet]);
+  const aps = ports.filter(p => eff(p).role === "ap");
+  if (aps.length > 1) out.push({ port: aps[1].name, msg: `Nur ein eigenes WLAN möglich (${aps.map(p => p.name).join(", ")})` });
+  // ports being changed are checked last, so a clash is reported at the port the user just edited
+  for (const p of [...ports].sort((a, b) => !!S.roleDraft[a.name] - !!S.roleDraft[b.name])) {
+    const e = eff(p);
+    if (e.role === "sta") {
+      if (!e.ssid?.trim()) out.push({ port: p.name, msg: `${p.name}: WLAN-Name fehlt – mit welchem WLAN soll er sich verbinden?` });
+      else if (e.psk && (e.psk.length < 8 || e.psk.length > 63)) out.push({ port: p.name, msg: `${p.name}: WLAN-Passwort braucht 8–63 Zeichen (oder leer für offenes WLAN)` });
+    }
+    if (e.role === "lan") {
+      const n = ip4(e.ip);
+      if (!n || n.pre < 16 || n.pre > 30) { out.push({ port: p.name, msg: `${p.name}: Netz im Format 10.10.0.1/24 angeben (/16 bis /30)` }); continue; }
+      if (!priv(n.b)) { out.push({ port: p.name, msg: `${p.name}: nur private Netze (10.x, 172.16–31.x, 192.168.x)` }); continue; }
+      const clash = nets.find(([, o]) => overlap(n, o));
+      if (clash) out.push({ port: p.name, msg: `${p.name}: Netz überschneidet sich mit ${clash[0]}` });
+      nets.push([p.name, n]);
+    }
+  }
+  return out;
+}
+
+// all ports incl. those with a saved role that are not plugged in right now (USB stick, adapter)
+function allPorts() {
+  const ports = S.ifaces?.ports || [];
+  const gone = Object.entries(S.settings?.ifaceRoles || {}).filter(([n]) => !ports.some(p => p.name === n))
+    .map(([n, r]) => ({ name: n, missing: true, up: false, wireless: ["ap", "sta"].includes(r.role), kind: ["ap", "sta"].includes(r.role) ? "WIFI" : "ETHERNET",
+      label: "nicht eingesteckt", role: r.role, roleIp: r.ip || "", ssid: r.ssid || "", psk: r.psk || "" }));
+  return [...ports, ...gone];
+}
+
 function portState(p) {
   const e = eff(p), st = S.status;
+  if (p.missing) return [false, "nicht eingesteckt"];
   if (e.role === "ap") {
     if (st?.ap?.iface === p.name) { const n = st.ap?.clientList?.length ?? st.ap?.clients?.length ?? 0; return [true, `„${st.ap.ssid}“ · ${n} Gerät${n === 1 ? "" : "e"}`]; }
     return [false, p.up ? "WLAN startet nicht" : "WLAN-Stick nicht bereit"];
@@ -270,7 +313,8 @@ function portTile(p) {
   const e = eff(p), r = ROLES[e.role] || ROLES.auto, [on, txt] = portState(p);
   const ip = e.role === "lan" ? e.ip : (p.ips || [])[0] || "";
   const own = new Set(S.dev?.self?.ips || []), devs = (S.dev?.hosts || []).filter(h => h.iface === p.name && !own.has(h.ip)).length;
-  return `<button class="pt ${S.portSel === p.name ? "sel" : ""} ${S.roleDraft[p.name] ? "draft" : ""}" data-port="${esc(p.name)}" style="--c:${r.c}">
+  const bad = S.roleDraft[p.name] && roleProblems().some(x => x.port === p.name);
+  return `<button class="pt ${S.portSel === p.name ? "sel" : ""} ${S.roleDraft[p.name] ? "draft" : ""} ${bad ? "bad" : ""}" data-port="${esc(p.name)}" style="--c:${r.c}">
     <span class="pico">${svg(isGadget(p) ? "usb" : portIcon(p))}</span>
     <span class="grow"><b>${esc(p.name)} · ${esc(roleName(p, e.role))}</b><span class="d">${esc([plabel(p), p.bus === "usb" && !isWifi(p) && !isGadget(p) ? "USB" : ""].filter(Boolean).join(" · "))}</span>
       <span class="st ${on ? "on" : ""}"><i></i>${esc(txt)}${devs && e.role !== "ap" ? ` · ${devs} Gerät${devs === 1 ? "" : "e"}` : ""}</span></span>
@@ -281,9 +325,9 @@ function ports() {
   const d = S.ifaces;
   if (!d) return card("", `<div class="dim">Lade …</div>`);
   if (!d.roles || !d.ports) return androidPorts(d);
-  const list = d.ports, side = p => (ROLES[eff(p).role] || ROLES.auto).side;
+  const list = allPorts(), side = p => (ROLES[eff(p).role] || ROLES.auto).side;
   const up = list.filter(p => side(p) === "up"), dev = list.filter(p => side(p) === "dev"), rest = list.filter(p => side(p) === "off");
-  const sel = S.portSel && list.find(p => p.name === S.portSel);
+  const sel = S.portSel && list.find(p => p.name === S.portSel);  // also not plugged-in ports
   const st = S.status, running = st?.state === "RUNNING";
   const empty = t => `<div class="pt empty"><span class="dim">${t}</span></div>`;
   let h = sitesCard() + setupBanner(true);
@@ -305,8 +349,11 @@ function ports() {
       ${(d.usb || []).map(u => `<div class="row">${svg("usb", "sm")}<span class="grow">${esc(u.name || "Unbekannt")}</span><span class="dim mono">${esc(u.ids)}</span></div>`).join("") || `<div class="dim">Keine</div>`}
       <div class="dim small">Ein Gerät steht hier, aber nicht oben? Dann fehlt der Treiber oder die Firmware. Fehlt es auch hier, bekommt es keinen Strom oder ist nicht eingesteckt.</div></details></section>`;
   const n = Object.keys(S.roleDraft).length;
-  if (n) h += `<div class="savebar"><div class="grow"><b>${n} Änderung${n > 1 ? "en" : ""}</b><div class="dim">Übernehmen startet PocketAP neu</div></div>
-    <button class="btn text" data-act="dropRoles">Verwerfen</button><button class="btn" data-act="saveRoles">${svg("check", "sm")} Übernehmen</button></div>`;
+  const probs = n ? roleProblems() : [];
+  if (n) h += `<div class="savebar ${probs.length ? "bad" : ""}"><div class="grow"><b>${n} Änderung${n > 1 ? "en" : ""}</b>
+      <div class="${probs.length ? "badtxt" : "dim"}">${probs.length ? esc(probs[0].msg) : "Übernehmen startet PocketAP neu"}</div></div>
+    <button class="btn text" data-act="dropRoles">Verwerfen</button>
+    <button class="btn" data-act="saveRoles" ${probs.length || S.saving ? "disabled" : ""}>${svg("check", "sm")} ${S.saving ? "Wird übernommen …" : "Übernehmen"}</button></div>`;
   return h;
 }
 
@@ -331,6 +378,8 @@ function portSheet(p) {
       ${nets?.length ? `<div class="wlist">${nets.map(n => `<button class="witem ${n.ssid === e.ssid ? "on" : ""}" data-pickssid="${esc(n.ssid)}" data-name="${esc(p.name)}">
         ${bars(n.signal)}<span class="grow">${esc(n.ssid)}</span>${n.secure ? svg("lock", "sm") : ""}<span class="dim">${n.freq > 4000 ? "5 GHz" : "2,4 GHz"}</span></button>`).join("")}</div>` : ""}`;
   }
+  const pr = roleProblems().filter(x => x.port === p.name);
+  if (pr.length) b += `<div class="badtxt small">${pr.map(x => esc(x.msg)).join("<br>")}</div>`;
   b += `<details class="tech"><summary>Technische Details${roleOk(p, "services") && e.role !== "services" ? " · Nur Dienste" : ""}</summary><div class="kvs">
     ${kv("Treiber", esc(p.driver || "–"))}${kv("Anschluss", esc({ usb: "USB", pci: "PCI/PCIe", sdio: "SDIO", platform: "Eingebaut", virtual: "Virtuell" }[p.bus] || p.bus || ""))}
     ${kv("MAC", `<span class="mono">${esc(p.mac || "–")}</span>`)}${p.speed ? kv("Geschwindigkeit", `${p.speed} Mbit/s`) : ""}
@@ -353,15 +402,15 @@ function androidPorts(d) {
 }
 
 function assignRole(name, role) {
-  const p = S.ifaces.ports.find(x => x.name === name);
+  const p = allPorts().find(x => x.name === name);
   if (!p) return;
   if (!roleOk(p, role)) { toast("Für diesen Anschluss nicht möglich"); return; }
   const next = { ...eff(p), role };
   if (role === "lan" && !next.ip) {
-    const roles = Object.fromEntries(S.ifaces.ports.map(x => [x.name, eff(x)]));
+    const roles = Object.fromEntries(allPorts().map(x => [x.name, eff(x)]));
     next.ip = isGadget(p) ? "192.168.7.2/24" : freeSubnet(roles, name);
   }
-  if (role === "ap") for (const o of S.ifaces.ports) if (o.name !== name && eff(o).role === "ap") S.roleDraft[o.name] = { ...eff(o), role: "auto" };
+  if (role === "ap") for (const o of allPorts()) if (o.name !== name && eff(o).role === "ap") S.roleDraft[o.name] = { ...eff(o), role: "auto" };
   S.roleDraft[name] = next;
   const orig = { role: p.role, ip: p.roleIp || "", ssid: p.ssid || "", psk: p.psk || "" };
   if (JSON.stringify(orig) === JSON.stringify({ ...orig, ...next })) delete S.roleDraft[name];
@@ -991,10 +1040,18 @@ async function upload(list) {
 }
 
 async function saveRoles() {
+  const probs = roleProblems();
+  if (probs.length) { toast(probs[0].msg); S.portSel = probs[0].port; render(); return; }
+  if (S.saving) return;
+  S.saving = true; render();
   const roles = {};
   const known = new Set((S.ifaces?.ports || []).map(p => p.name));
   // roles of ports that are not plugged in right now (USB sticks) are kept
-  for (const [n, r] of Object.entries(S.settings?.ifaceRoles || {})) if (!known.has(n)) roles[n] = r;
+  for (const [n, r] of Object.entries(S.settings?.ifaceRoles || {})) {
+    if (known.has(n)) continue;
+    const dr = S.roleDraft[n];  // "Automatisch" for a port that is not plugged in = forget it
+    if (!dr) roles[n] = r; else if (dr.role !== "auto") roles[n] = dr.role === "lan" ? { role: "lan", ip: dr.ip } : dr.role === "sta" ? { role: "sta", ssid: dr.ssid, psk: dr.psk } : { role: dr.role };
+  }
   for (const p of S.ifaces?.ports || []) {
     const e = eff(p);
     if (e.role === "auto") continue;
@@ -1002,14 +1059,16 @@ async function saveRoles() {
   }
   try {
     const r = await api("POST", "/api/settings", { ifaceRoles: roles });
-    if (!r.changed.includes("ifaceRoles")) {
-      toast("Ungültig: nur ein eigenes WLAN, Netze privat ohne Überschneidung, WLAN-Client mit Name");
+    const same = JSON.stringify(r.settings?.ifaceRoles) === JSON.stringify(roles);
+    if (!r.changed.includes("ifaceRoles") && !same) {
+      toast("Vom Gerät abgelehnt – bitte Netze und WLAN-Angaben prüfen");
     } else {
       S.roleDraft = {}; S.portSel = null; toast("Übernommen – PocketAP startet neu");
       S.ifaces = await api("GET", "/api/interfaces");
     }
     S.settings = r.settings;
   } catch (e) { toast(e.message); }
+  S.saving = false;
   render();
 }
 
@@ -1040,7 +1099,7 @@ document.addEventListener("click", async ev => {
   if (d.setrole) { const [n, r] = d.setrole.split(":"); assignRole(n, r); return; }
   if (d.dev) { S.sel = S.sel === d.dev ? null : d.dev; S.graph?.select(S.sel); render(); return; }
   if (d.scannet) { S.scanNets.has(d.scannet) ? S.scanNets.delete(d.scannet) : S.scanNets.add(d.scannet); render(); return; }
-  if (d.pickssid !== undefined) { S.roleDraft[d.name] = { ...eff(S.ifaces.ports.find(p => p.name === d.name)), ssid: d.pickssid }; render(); return; }
+  if (d.pickssid !== undefined) { S.roleDraft[d.name] = { ...eff(allPorts().find(p => p.name === d.name)), ssid: d.pickssid }; render(); return; }
   if (d.del) {
     const p = d.del;
     confirmDialog(`„${p.split("/").pop()}“ löschen?`, "Löschen", async () => {
@@ -1167,7 +1226,7 @@ document.addEventListener("change", ev => {
   if (t.dataset.rolefield) {
     const [n, f] = t.dataset.rolefield.split(":");
     if (f === "role") { t.blur(); assignRole(n, t.value); return; }
-    const p = S.ifaces.ports.find(x => x.name === n);
+    const p = allPorts().find(x => x.name === n);
     S.roleDraft[n] = { ...eff(p), [f]: t.value };
     t.blur(); render(); return;
   }

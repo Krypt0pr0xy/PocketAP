@@ -365,3 +365,6 @@ details.usbs { margin-top: 14px; }
   .savebar > .btn { flex: 1 1 auto; justify-content: center; }
 }
 .savebar.static { position: static; animation: none; box-shadow: none; }
+.badtxt { color: var(--bad); }
+.savebar.bad { border-color: color-mix(in srgb, var(--bad) 60%, transparent); }
+.pt.bad { outline: 2px solid var(--bad); outline-offset: 1px; }

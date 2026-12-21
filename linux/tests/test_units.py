@@ -391,3 +391,109 @@ class DiscoveryMemoryTest(unittest.TestCase):
         self.d.start_discovery()
         self.assertEqual(sorted(self.d.disc["nets"]), ["eth0", "wlan0"])
         self.wait()
+
+
+class SiteKeepsChangesTest(unittest.TestCase):
+    """Roles changed on the Netzwerk page must survive the restart (the location is recognised at the router)."""
+
+    def test_change_survives_restart(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Settings(f"{d}/settings.json")
+            old = {"eth0": {"role": "wan"}}
+            s.update({"ifaceRoles": old, "sites": [{"name": "Zuhause", "roles": old, "gatewayMac": "dc:39:6f:00:00:01"}],
+                      "site": "Zuhause", "setupDone": True})
+            dm = daemon.Daemon(s, SimRunner(daemon.demo_answers()), f"{d}/run", f"{d}/state", "")
+            new = {"eth0": {"role": "wan"}, "eth1": {"role": "lan", "ip": "10.10.0.1/24"}}
+            dm.apply_settings({"ifaceRoles": new})
+            self.assertEqual(s["sites"][0]["roles"], new)
+            dm.pick_site()                      # what every start does
+            self.assertEqual(s["ifaceRoles"], new)
+
+
+class RenamedStickTest(unittest.TestCase):
+    """A USB Wi-Fi stick that re-enumerates under a new name (wlan0 -> wlan12) keeps its own-WLAN role."""
+
+    def make(self, d, roles, site=True):
+        s = Settings(f"{d}/settings.json")
+        vals = {"ifaceRoles": roles, "setupDone": True}
+        if site:
+            vals.update(sites=[{"name": "Zuhause", "roles": roles}, {"name": "Büro", "roles": {"eth0": {"role": "wan"}}}], site="Zuhause")
+        s.update(vals)
+        return s, daemon.Daemon(s, SimRunner(daemon.demo_answers()), f"{d}/run", f"{d}/state", "")
+
+    def run_with(self, ifaces, fn):
+        orig = netinfo.wifi_ifaces
+        netinfo.wifi_ifaces = lambda *a, **k: list(ifaces)
+        dm = getattr(fn, "__self__", None)
+        if dm is not None:   # the simulator thinks every interface exists; here only the listed ones do
+            dm.ap.iface_exists = lambda n: n in ifaces or not n.startswith("wlan")
+        try:
+            return fn()
+        finally:
+            netinfo.wifi_ifaces = orig
+
+    def test_role_moves_to_new_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            roles = {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}}
+            s, dm = self.make(d, roles)
+            self.assertEqual(self.run_with(["wlan12"], dm.adopt_renamed_wifi), "wlan12")
+            want = {"eth0": {"role": "wan"}, "wlan12": {"role": "ap"}}
+            self.assertEqual(s["ifaceRoles"], want)
+            self.assertEqual(s["sites"][0]["roles"], want)            # location keeps it after the next start
+            self.assertEqual(s["sites"][1]["roles"], {"eth0": {"role": "wan"}})  # other locations untouched
+            self.assertTrue(any("wlan12" in l for l in dm.logs) if hasattr(dm, "logs") else True)
+
+    def test_without_site(self):
+        with tempfile.TemporaryDirectory() as d:
+            s, dm = self.make(d, {"wlan0": {"role": "ap"}}, site=False)
+            self.assertEqual(self.run_with(["wlan1"], dm.adopt_renamed_wifi), "wlan1")
+            self.assertEqual(s["ifaceRoles"], {"wlan1": {"role": "ap"}})
+
+    def test_no_change_when_stick_present(self):
+        with tempfile.TemporaryDirectory() as d:
+            s, dm = self.make(d, {"wlan0": {"role": "ap"}})
+            self.assertIsNone(self.run_with(["wlan0", "wlan1"], dm.adopt_renamed_wifi))
+            self.assertEqual(s["ifaceRoles"], {"wlan0": {"role": "ap"}})
+
+    def test_no_free_stick(self):
+        with tempfile.TemporaryDirectory() as d:
+            roles = {"wlan0": {"role": "ap"}, "wlan1": {"role": "sta", "ssid": "Nachbar", "psk": ""}}
+            s, dm = self.make(d, roles)
+            self.assertIsNone(self.run_with(["wlan1", ap.VIRTUAL_AP], dm.adopt_renamed_wifi))   # client stick is not taken
+            self.assertIsNone(self.run_with([], dm.adopt_renamed_wifi))                         # nothing plugged in
+            self.assertEqual(s["ifaceRoles"], roles)
+
+    def test_no_ap_role(self):
+        with tempfile.TemporaryDirectory() as d:
+            s, dm = self.make(d, {"eth0": {"role": "wan"}})
+            self.assertIsNone(self.run_with(["wlan5"], dm.adopt_renamed_wifi))
+            self.assertEqual(s["ifaceRoles"], {"eth0": {"role": "wan"}})
+
+    def test_start_adopts(self):
+        """start() after a reboot with the renamed stick must not wait for the old name."""
+        with tempfile.TemporaryDirectory() as d:
+            s, dm = self.make(d, {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}})
+            self.run_with(["wlan12"], dm.start)
+            self.assertEqual(s["ifaceRoles"].get("wlan12"), {"role": "ap"})
+            self.assertNotIn("wlan0", s["ifaceRoles"])
+            dm.stop()
+
+    def test_watch_adopts_late_stick(self):
+        """Started without the stick (waiting), then it comes back as wlan12: the AP starts on wlan12."""
+        with tempfile.TemporaryDirectory() as d:
+            s, dm = self.make(d, {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}})
+            self.run_with([], dm.start)
+            self.assertTrue(dm.ap.waiting_wifi)
+            self.assertEqual(s["ifaceRoles"].get("wlan0"), {"role": "ap"})   # nothing to adopt yet
+            self.assertIn("WLAN-Stick wlan0", dm.error)                       # says what it waits for
+            dm._wifi_check = 0
+            self.run_with(["wlan12"], dm.watch_wifi)
+            self.assertEqual(s["ifaceRoles"].get("wlan12"), {"role": "ap"})
+            import time
+            for _ in range(100):                       # restart runs in a thread
+                if dm.state == "RUNNING" and not dm.ap.waiting_wifi:
+                    break
+                time.sleep(0.05)
+            self.assertFalse(dm.ap.waiting_wifi)
+            self.assertEqual(dm.state, "RUNNING")
+            dm.stop()

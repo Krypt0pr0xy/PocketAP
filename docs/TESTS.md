@@ -21,6 +21,8 @@ cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-A
 | Assistent | Vorschlag: erstes WLAN = AP, Anschluss mit Internet = WAN, `usb0` = PC-Netz 192.168.7.2/24, weitere Karten = 10.x-Subnetze; ohne Standard-Route; erster Start wendet den Vorschlag an; Standort am Router erkannt |
 | Geräte-Erkennung | Parser für ARP, NetBIOS, mDNS, SSDP, `iw station dump`; Hersteller aus der OUI-Liste; die automatische Suche scannt den Uplink nur, wenn er einmal gewählt wurde |
 | USB-Strom | `VBUS_ERROR` → „Anschluss abgeschaltet“, `mac power on failed`/`-71` → „zu wenig Strom“, nach Neu-Einstecken keine Warnung mehr |
+| Standort behält Änderungen | Rollen von der Netzwerk-Seite landen im aktiven Standort und bleiben nach dem Neustart (Router erkannt) |
+| Umbenannter WLAN-Stick | Stick meldet sich neu als `wlan12` statt `wlan0` → Rolle „Eigenes WLAN“ wandert mit (Start und laufend), Standort aktualisiert; kein Wechsel, wenn der alte Name da ist, kein freier Stick oder nur ein WLAN-Client-Stick; Status nennt den fehlenden Stick |
 | SMB, RTL, Mesh, Sperrliste | Konfigurationen und Parser |
 
 ### 1.2 Web-API (`linux/tests/test_web.py`)
@@ -37,6 +39,14 @@ Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft
 | `test_assistant_keeps_theme` | Netzwerk → Assistent: 5 Schritte, Hintergrund und Design unverändert (Fehler aus 0.6.2). |
 | `test_settings_dialog` | Dialog öffnet; Design-Wechsel wird gespeichert; Schliessen. |
 | `test_map` | Netzkarte zeigt Knoten. |
+| `test_role_problems_and_apply` | WLAN-Client ohne Name → Problem in der Leiste, Übernehmen gesperrt, Kachel rot; gültige Änderung → Leiste weg, bleibt nach Neuladen. |
+| `test_roles_lan_checks` | Eigenes Netz: falsches Format, /8, öffentliches Netz, Überschneidung mit WLAN oder `usb0` → Klartext, gesperrt; gültiges Netz wird übernommen. |
+| `test_roles_wifi_client` | WLAN-Client (Handy): Passwort zu kurz → Hinweis (nicht gequetscht), vollständig → übernommen. |
+| `test_roles_move_ap` | Eigenes WLAN auf anderen Stick: alter wird frei, kein Konflikt. |
+| `test_roles_unplugged_port` | Gespeicherter, nicht eingesteckter Anschluss wird als „nicht eingesteckt“ gezeigt und lässt sich entfernen. |
+| `test_search_and_usb_warning` | USB-Stromwarnung erscheint; „Neu suchen“ ohne Fehler. |
+| `test_more_back_button` | Zurück-Pfeil auf Seiten hinter „Mehr“. |
+| `test_wizard_save_once` | Erster Start: Assistent öffnet einmal, Speichern → `setupDone`, öffnet danach nicht wieder. |
 | `test_android_app_mode` | Mit der App-Brücke (`window.PocketAndroid`): DNS-Filter-Schalter ruft die App, kein „Abmelden“, „App beenden“ ruft die App. |
 
 Auf **jeder** Seite gilt:
