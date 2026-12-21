@@ -6,6 +6,7 @@ web login is off) only the file manager. Mutating requests need the header X-Poc
 (no cross-site forms) and the session cookie is SameSite=Strict.
 """
 import hmac
+import ipaddress
 import json
 import mimetypes
 import os
@@ -17,7 +18,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, netinfo
+from . import VERSION, discover, netinfo, scan, settings
 
 SESSION_TTL = 7 * 24 * 3600
 
@@ -186,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
     def api_get_info(self):
         return {"platform": "linux", "version": VERSION, "name": "PocketAP",
                 "features": {"ap": True, "nat": True, "smb": True, "rtl": True, "mesh": True, "dnsFilter": True,
-                             "proxy": False, "update": True, "scan": True}}
+                             "proxy": False, "update": True, "scan": True, "devmap": True, "sta": True, "sites": True}}
 
     def api_get_me(self):
         s = self.d.s.get()
@@ -260,8 +261,7 @@ class Handler(BaseHTTPRequestHandler):
         roles = self.d.s["ifaceRoles"]
         ifs = [dict(n, label=netinfo.KIND_LABEL[n["kind"]], served=n["name"] in served)
                for n in netinfo.list_interfaces(self.d.r, self.d.ap.iface)]
-        ports = [dict(p, label=netinfo.KIND_LABEL[p["kind"]], role=roles.get(p["name"], {}).get("role", "auto"),
-                      roleIp=roles.get(p["name"], {}).get("ip", "")) for p in netinfo.list_ports(self.d.r)]
+        ports = self.d.ports()
         usb = [{"ids": f"{v}:{p}", "name": n} for v, p, n in netinfo.usb_devices()]
         return {"interfaces": ifs, "ports": ports, "roles": True, "usb": usb, "wifi": netinfo.wifi_ifaces()}
 
@@ -273,6 +273,101 @@ class Handler(BaseHTTPRequestHandler):
         self._need("admin")
         self.d.start_scan(self._json().get("target"))
         return self.d.scan_state
+
+    # ------------------------------------------------------------ setup assistant, locations
+    def api_get_setup(self):
+        self._need("admin")
+        s = self.d.s.get()
+        ports = self.d.ports()
+        roles, why = self.d.suggestion(ports)
+        gw_ip, gw_mac, gw_dev = self.d.gateway()
+        known = next((x["name"] for x in s["sites"] if gw_mac and x.get("gatewayMac") == gw_mac), None)
+        return {"ports": ports, "suggestion": roles, "reasons": why, "sites": s["sites"], "site": s["site"],
+                "setupDone": s["setupDone"], "gateway": {"ip": gw_ip, "mac": gw_mac, "iface": gw_dev}, "knownSite": known,
+                "ssid": s["ssid"], "passphrase": s["passphrase"], "nat": s["nat"], "apNet": f"{s['apIp']}/{s['apPrefix']}"}
+
+    def api_post_setup(self):
+        """Assistant done: {name, roles, ssid, passphrase, nat, remember} -> saved as location and applied."""
+        self._need("admin")
+        j = self._json()
+        name = str(j.get("name", "")).strip()[:32] or "Standort"
+        roles = j.get("roles") or {}
+        if not settings.valid_roles(roles, ipaddress.ip_network(f"{self.d.s['apIp']}/{self.d.s['apPrefix']}", strict=False)):
+            raise ApiError(400, "Zuordnung ungültig (ein Access Point, private Subnetze ohne Überschneidung, WLAN-Client mit Name)")
+        vals = {"ifaceRoles": roles, "site": name, "setupDone": True,
+                "apEnabled": any(r.get("role") == "ap" for r in roles.values()) or self.d.s["apEnabled"] and not roles}
+        for k in ("ssid", "passphrase", "nat"):
+            if k in j:
+                vals[k] = j[k]
+        mac = self.d.save_site(name, roles, bool(j.get("remember", True)))
+        changed = self.d.apply_settings(vals)
+        self.d.log(f"Standort „{name}“ eingerichtet" + (f" (erkannt am Router {mac})" if mac else ""))
+        if self.d.state != "RUNNING" and self.d.state != "STARTING":
+            threading.Thread(target=self.d.start, daemon=True).start()
+        return {"ok": True, "changed": sorted(changed), "settings": self.d.s.public()}
+
+    def api_post_sites_activate(self):
+        self._need("admin")
+        name = str(self._json().get("name", ""))
+        x = next((x for x in self.d.s["sites"] if x["name"] == name), None)
+        if not x:
+            raise ApiError(404, "Standort unbekannt")
+        self.d.apply_settings({"ifaceRoles": x["roles"], "site": name})
+        self.d.log(f"Standort „{name}“ geladen")
+        return {"settings": self.d.s.public()}
+
+    def api_delete_sites(self):
+        self._need("admin")
+        name = self._query().get("name", "")
+        self.d.s.update({"sites": [x for x in self.d.s["sites"] if x["name"] != name]})
+        return {"settings": self.d.s.public()}
+
+    def api_get_devices(self):
+        self._need("admin")
+        return self.d.devices()
+
+    def api_post_devices_scan(self):
+        self._need("admin")
+        ifaces = self._json().get("ifaces")
+        self.d.start_discovery([str(i) for i in ifaces] if isinstance(ifaces, list) and ifaces else None)
+        return self.d.devices()
+
+    def api_post_devices_probe(self):
+        """Port check of one device in a PocketAP or uplink network."""
+        self._need("admin")
+        ip = str(self._json().get("ip", ""))
+        nets = [ipaddress.ip_network(n["cidr"]) for n in self.d.networks()]
+        if not any(ipaddress.ip_address(ip) in n for n in nets):
+            raise ApiError(400, "Adresse in keinem eigenen Netz")
+        ports = discover.open_ports(ip, sorted(set(discover.PORTS) | set(scan.PORTS)))
+        self.d.found.setdefault(ip, {"ip": ip, "mac": "", "foundBy": ["TCP"]})["openPorts"] = ports
+        return {"ip": ip, "openPorts": ports}
+
+    def api_post_devices_wol(self):
+        self._need("admin")
+        j = self._json()
+        iface = str(j.get("iface", "")) or None
+        if iface and iface not in {n["iface"] for n in self.d.networks()}:
+            raise ApiError(400, "unbekannte Schnittstelle")
+        if not self.d.r.simulate:
+            discover.wake_on_lan(str(j.get("mac", "")), iface=iface)
+        self.d.log(f"Wake-on-LAN an {j.get('mac')}")
+        return {"ok": True}
+
+    def api_get_wifi_networks(self):
+        """Wi-Fi networks in range, for the Wi-Fi client role."""
+        self._need("admin")
+        iface = self._query().get("iface", "")
+        if iface not in netinfo.wifi_ifaces() and not self.d.r.simulate:
+            raise ApiError(400, "keine WLAN-Schnittstelle")
+        if self.d.r.simulate:
+            return {"networks": [{"ssid": "Heimnetz", "signal": -52, "secure": True, "freq": 5180},
+                                 {"ssid": "Hotel-Gast", "signal": -71, "secure": False, "freq": 2437}]}
+        self.d.r.run(["ip", "link", "set", iface, "up"])
+        code, out = self.d.r.run(["iw", "dev", iface, "scan"], timeout=20)
+        if code != 0:
+            raise ApiError(409, f"Scan nicht möglich: {out.strip()[-120:]}")
+        return {"networks": netinfo.parse_wifi_scan(out)[:40]}
 
     def api_get_update(self):
         self._need("admin")

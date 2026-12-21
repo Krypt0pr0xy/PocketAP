@@ -6,7 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-from pocketapd import ap, blocklist, mesh, netinfo, rtl, smb
+from pocketapd import ap, blocklist, daemon, mesh, netinfo, rtl, smb
+from pocketapd import settings as pset
 from pocketapd.runner import SimRunner
 from pocketapd.settings import DEFAULTS, Settings, valid_roles
 
@@ -256,3 +257,84 @@ class SettingsValidationTest(unittest.TestCase):
                     "apPrefix": 22, "shareDir": "/srv/fotos", "rnsConnect": "10.0.0.5:4242, [fd00::1]:4242",
                     "rnsTcpPort": 0, "wifiIface": "wlan1"}
             self.assertEqual(s.update(good), set(good))
+
+
+class SetupAssistantTest(unittest.TestCase):
+    PORTS = [{"name": "eth0", "kind": "ETHERNET", "ips": ["10.42.24.189"], "bus": "platform"},
+             {"name": "eth1", "kind": "ETHERNET", "ips": [], "bus": "usb"},
+             {"name": "usb0", "kind": "USB", "ips": ["192.168.7.2"], "bus": "platform"},
+             {"name": "wlan0", "kind": "WIFI", "wireless": True, "ips": [], "bus": "usb"}]
+
+    def test_suggestion(self):
+        from pocketapd import setup
+        roles, why = setup.suggest(self.PORTS, "eth0")
+        self.assertEqual(roles["wlan0"], {"role": "ap"})
+        self.assertEqual(roles["eth0"], {"role": "wan"})
+        self.assertEqual(roles["usb0"], {"role": "lan", "ip": "192.168.7.2/24"})  # BeagleBone address kept
+        self.assertEqual(roles["eth1"], {"role": "lan", "ip": "10.10.0.1/24"})
+        self.assertTrue(pset.valid_roles(roles))
+        self.assertEqual(set(why), set(roles))
+
+    def test_no_default_route_uses_port_with_address(self):
+        from pocketapd import setup
+        roles, _ = setup.suggest(self.PORTS, None)
+        self.assertEqual(roles["eth0"], {"role": "wan"})
+
+    def test_sites_validation(self):
+        good = [{"name": "Zuhause", "roles": {"eth0": {"role": "wan"}}, "gatewayMac": "dc:39:6f:00:00:01"}]
+        self.assertTrue(pset.valid_sites(good))
+        self.assertFalse(pset.valid_sites(good + good))  # same name twice
+        self.assertFalse(pset.valid_sites([{"name": "x", "roles": {"eth0": {"role": "bogus"}}}]))
+        self.assertFalse(pset.valid_sites([{"name": "x", "roles": {}, "gatewayMac": "nope"}]))
+
+    def test_site_recognised_by_router(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = pset.Settings(f"{d}/s.json")
+            ans = daemon.demo_answers()
+            ans["ip -j neigh show 10.0.0.1"] = (0, '[{"dst": "10.0.0.1", "dev": "eth0", "lladdr": "dc:39:6f:00:00:01", "state": ["REACHABLE"]}]')
+            dm = daemon.Daemon(s, SimRunner(ans), f"{d}/run", f"{d}/st", ".")
+            s.update({"sites": [{"name": "Büro", "roles": {"eth0": {"role": "wan"}, "eth1": {"role": "lan", "ip": "10.20.0.1/24"}},
+                                 "gatewayMac": "dc:39:6f:00:00:01"}]})
+            dm.start()
+            self.assertEqual(s["site"], "Büro")
+            self.assertEqual(s["ifaceRoles"]["eth1"]["ip"], "10.20.0.1/24")
+            dm.stop()
+
+    def test_first_start_uses_suggestion(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = pset.Settings(f"{d}/s.json")
+            dm = daemon.Daemon(s, SimRunner(daemon.demo_answers()), f"{d}/run", f"{d}/st", ".")
+            dm.start()
+            self.assertEqual(s["ifaceRoles"].get("eth0"), {"role": "wan"})
+            self.assertEqual(s["ifaceRoles"].get("usb0", {}).get("ip"), "192.168.7.2/24")
+            self.assertFalse(s["setupDone"])
+            dm.stop()
+
+    def test_sta_role(self):
+        self.assertTrue(pset.valid_roles({"wlan1": {"role": "sta", "ssid": "Heim", "psk": "geheim123"}}))
+        self.assertFalse(pset.valid_roles({"wlan1": {"role": "sta", "ssid": "", "psk": ""}}))
+        self.assertFalse(pset.valid_roles({"wlan1": {"role": "sta", "ssid": "x", "psk": "kurz"}}))
+        self.assertFalse(pset.valid_roles({"eth0": {"role": "wan", "ssid": "x"}}))
+        from pocketapd import sta
+        c = sta.wpa_conf("Heim", "geheim123", "/run/x")
+        self.assertIn("ssid=4865696d", c)
+        self.assertNotIn("geheim123", c)  # only the derived key
+
+
+class DiscoveryParseTest(unittest.TestCase):
+    def test_parsers(self):
+        from pocketapd import discover as dc
+        self.assertTrue(dc.is_random("da:00:00:00:00:01"))
+        self.assertFalse(dc.is_random("b8:27:eb:00:00:01"))
+        self.assertEqual(dc.vendors(["b8:27:eb:00:00:01"])["b8:27:eb:00:00:01"], "Raspberry Pi Foundation")
+        st = dc.parse_station_dump("Station aa:bb:cc:00:00:01 (on wlan0)\n\tsignal:  \t-48 dBm\n\tconnected time:\t812 seconds\n")
+        self.assertEqual(st["aa:bb:cc:00:00:01"]["signal"], -48)
+        nb = dc.parse_netbios(b"\x4e\x53\x84\x00\x00\x00\x00\x01\x00\x00\x00\x00" + b"\x20" + b"CK" + b"A" * 30 + b"\x00"
+                              + b"\x00\x21\x00\x01" + b"\x00" * 4 + b"\x00\x41" + b"\x01" + b"NAS-1".ljust(15) + b"\x00\x04\x00"
+                              + bytes.fromhex("001132aabbcc"))
+        self.assertEqual(nb, ("NAS-1", "", "00:11:32:aa:bb:cc"))
+        frame = b"\xff" * 6 + bytes(6) + b"\x08\x06" + bytes.fromhex("0001080006040002") + bytes.fromhex("001132aabbcc") + bytes([10, 0, 0, 5]) + bytes(10)
+        self.assertEqual(dc.parse_arp_reply(frame), ("10.0.0.5", "00:11:32:aa:bb:cc"))
+        q = dc.dns_query("5.0.0.10.in-addr.arpa", 12)
+        ans = q[:2] + b"\x84\x00\x00\x01\x00\x01\x00\x00\x00\x00" + q[12:] + b"\xc0\x0c\x00\x0c\x00\x01\x00\x00\x00\x0a\x00\x0f\x07truenas\x05local\x00"
+        self.assertEqual(dc.ptr_answer(ans), "truenas.local")

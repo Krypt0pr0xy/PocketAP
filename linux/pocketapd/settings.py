@@ -69,6 +69,11 @@ DEFAULTS = {
     # roles: ap, wan (internet uplink), lan (own network with DHCP, DNS filter, NAT), services (only the
     # PocketAP services on the existing address), off. Not listed = automatic (as before).
     "ifaceRoles": {},
+    # saved locations: [{"name", "roles" (like ifaceRoles), "gatewayMac"}]; recognised by the MAC of the
+    # router on the uplink and loaded automatically. setupDone: the setup assistant was finished once.
+    "sites": [],
+    "site": "",
+    "setupDone": False,
     # web GUI users besides admin: [{"name", "pw" (pbkdf2), "display"}] – files + own LXMF address
     "users": [],
     # daemon
@@ -98,6 +103,7 @@ def valid(k, v):
         "smbUser": lambda: re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", v) is not None and v != "root",
         "shareName": lambda: re.fullmatch(r"[\w .-]{1,40}", v) is not None,
         "country": lambda: re.fullmatch(r"[A-Z]{2}", v) is not None,
+        "site": lambda: len(v) <= 32,
         "wifiIface": lambda: re.fullmatch(r"[\w.-]{1,15}", v) is not None,
         "apIp": lambda: _private_v4(v),
         "apPrefix": lambda: 16 <= v <= 30,
@@ -111,7 +117,7 @@ def valid(k, v):
     return checks.get(k, lambda: True)()
 
 
-ROLES = ("ap", "wan", "lan", "services", "off")
+ROLES = ("ap", "wan", "sta", "lan", "services", "off")
 USER_RE = re.compile(r"[a-z_][a-z0-9_-]{0,23}")
 
 
@@ -125,7 +131,15 @@ def valid_roles(v, ap_net=None):
         if not isinstance(name, str) or not re.fullmatch(r"[\w.-]{1,15}", name) or not isinstance(r, dict):
             return False
         role = r.get("role")
-        if role not in ROLES or set(r) - {"role", "ip"}:
+        if role not in ROLES or set(r) - {"role", "ip", "ssid", "psk"}:
+            return False
+        if role == "sta":
+            ssid, psk = r.get("ssid", ""), r.get("psk", "")
+            if not isinstance(ssid, str) or not isinstance(psk, str) or not 1 <= len(ssid.encode()) <= 32 \
+                    or psk and not 8 <= len(psk) <= 63 or "ip" in r:
+                return False
+            continue
+        if "ssid" in r or "psk" in r:
             return False
         aps += role == "ap"
         if role == "lan":
@@ -142,6 +156,24 @@ def valid_roles(v, ap_net=None):
         elif "ip" in r:
             return False
     return aps <= 1
+
+
+def valid_sites(v, ap_net=None):
+    if not isinstance(v, list) or len(v) > 20:
+        return False
+    names = set()
+    for x in v:
+        if not isinstance(x, dict) or set(x) - {"name", "roles", "gatewayMac"}:
+            return False
+        n, mac = x.get("name"), x.get("gatewayMac", "")
+        if not isinstance(n, str) or not 1 <= len(n) <= 32 or any(ord(c) < 32 for c in n) or n in names:
+            return False
+        if not isinstance(mac, str) or mac and not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac):
+            return False
+        if not valid_roles(x.get("roles"), ap_net):
+            return False
+        names.add(n)
+    return True
 
 
 def hash_pw(pw, salt=None, rounds=200_000):
@@ -200,7 +232,17 @@ class Settings:
                     continue
                 d = DEFAULTS[k]
                 if isinstance(d, list):
-                    continue  # users: only through set_user / delete_user
+                    if k != "sites":
+                        continue  # users: only through set_user / delete_user
+                    net = ipaddress.ip_network(f"{self.data['apIp']}/{self.data['apPrefix']}", strict=False)
+                    if not valid_sites(v, net):
+                        continue
+                    v = [{"name": x["name"], "roles": {n: dict(r) for n, r in x["roles"].items()},
+                          "gatewayMac": x.get("gatewayMac", "")} for x in v]
+                    if self.data.get(k) != v:
+                        self.data[k] = v
+                        changed.add(k)
+                    continue
                 if isinstance(d, dict):
                     net = ipaddress.ip_network(f"{self.data['apIp']}/{self.data['apPrefix']}", strict=False)
                     if not valid_roles(v, net):

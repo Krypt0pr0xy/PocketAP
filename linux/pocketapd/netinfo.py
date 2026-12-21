@@ -1,5 +1,6 @@
 """Network interfaces of the machine (ip -j addr) and their role, like Interfaces.kt in the app."""
 import ipaddress
+import re
 import json
 import os
 
@@ -144,3 +145,68 @@ def usb_devices(sysfs="/sys/bus/usb/devices"):
     except OSError:
         pass
     return out
+
+
+def _read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def port_details(name, runner=None, sysfs="/sys/class/net"):
+    """Hardware facts of a port for the GUI: wireless, AP-capable, driver, USB, speed, cable."""
+    base = os.path.join(sysfs, name)
+    dev = os.path.realpath(os.path.join(base, "device")) if os.path.exists(os.path.join(base, "device")) else ""
+    wireless = os.path.isdir(os.path.join(base, "wireless")) or os.path.exists(os.path.join(base, "phy80211"))
+    if not os.path.isdir(base):  # demo / simulated system
+        wireless = classify(name) == "WIFI"
+    speed = _read(os.path.join(base, "speed"), "")
+    d = {
+        "wireless": wireless,
+        "driver": os.path.basename(os.path.realpath(os.path.join(base, "device", "driver"))) if dev else "",
+        "bus": "usb" if "/usb" in dev else "pci" if "/pci" in dev else "sdio" if "mmc" in dev else ("platform" if dev else "virtual"),
+        "speed": int(speed) if speed.lstrip("-").isdigit() and int(speed) > 0 else None,
+        "carrier": _read(os.path.join(base, "carrier"), "") == "1",
+        "apCapable": wireless,
+    }
+    if wireless and runner is not None:
+        phy = os.path.basename(os.path.realpath(os.path.join(base, "phy80211"))) if os.path.exists(os.path.join(base, "phy80211")) else ""
+        if phy:
+            code, out = runner.run(["iw", "phy", phy, "info"])
+            if code == 0:
+                modes = out.split("Supported interface modes:")[-1].split("Band")[0] if "Supported interface modes:" in out else ""
+                d["apCapable"] = "* AP" in modes
+                d["band5"] = "Band 2:" in out
+        code, out = runner.run(["iw", "dev", name, "link"])
+        if code == 0 and "Connected to" in out:
+            m = re.search(r"SSID: (.*)", out)
+            sig = re.search(r"signal: (-?\d+)", out)
+            d["link"] = {"ssid": m.group(1).strip() if m else "", "signal": int(sig.group(1)) if sig else None}
+    return d
+
+
+def parse_wifi_scan(text):
+    """`iw dev X scan` -> [{ssid, signal, secure, freq}], strongest first, one per SSID."""
+    nets, cur = {}, None
+    for line in (text or "").splitlines():
+        if line.startswith("BSS "):
+            cur = {"ssid": "", "signal": -100, "secure": False, "freq": 0}
+            continue
+        if cur is None:
+            continue
+        s = line.strip()
+        if s.startswith("SSID:"):
+            cur["ssid"] = s[5:].strip()
+            if cur["ssid"] and (cur["ssid"] not in nets or nets[cur["ssid"]]["signal"] < cur["signal"]):
+                nets[cur["ssid"]] = cur
+        elif s.startswith("signal:"):
+            m = re.search(r"-?\d+(\.\d+)?", s)
+            cur["signal"] = int(float(m.group())) if m else -100
+        elif s.startswith("freq:"):
+            m = re.search(r"\d+", s)
+            cur["freq"] = int(m.group()) if m else 0
+        elif s.startswith(("RSN:", "WPA:")) or "Privacy" in s and s.startswith("capability"):
+            cur["secure"] = True
+    return sorted(nets.values(), key=lambda n: -n["signal"])

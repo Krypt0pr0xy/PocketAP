@@ -2,6 +2,7 @@
 import argparse
 import collections
 import hashlib
+import ipaddress
 import json
 import os
 import shutil
@@ -11,7 +12,7 @@ import threading
 import time
 import urllib.request
 
-from . import VERSION, ap, netinfo, rtl, scan, smb, web
+from . import VERSION, ap, discover, netinfo, rtl, scan, setup, smb, sta, web
 from .mesh import Mesh
 from .runner import Runner, SimRunner
 from .settings import RNS_KEYS, Settings
@@ -39,6 +40,9 @@ class Daemon:
         self.rtl = rtl.RtlTcp(runner, rundir, self.log)
         self.mesh = Mesh(statedir, self.log)
         self.scan_state = {"progress": -1, "hosts": []}
+        self.sta = sta.Station(runner, rundir, self.log)
+        self.found = {}  # ip -> host from the last device discovery (ARP, mDNS, NetBIOS, UPnP, ports)
+        self.disc = {"progress": -1, "time": 0, "nets": []}
         self.traffic = {}
         self.restart = restart or self._reexec
         self.restart_pending = False
@@ -73,13 +77,21 @@ class Daemon:
             if self.state in ("RUNNING", "STARTING"):
                 return
             self.state, self.error = "STARTING", None
+            try:
+                self.pick_site()
+            except Exception as e:
+                self.log(f"Standort: {e}")
             s = self.s.get()
             self.log("Starte PocketAP …")
             protect = ({p for p, on in ((s["rtlPort"], s["rtlEnabled"]), (s["rnsTcpPort"], s["rnsEnabled"] and s["rnsTcpPort"])) if on}, [])
             _ap, lans, _wan, _svc, _off = ap.roles_of(s)
+            stas = ap.stas_of(s)
+            if stas:
+                self.sta.start(stas, self.ap._nm())
             if s["apEnabled"] or lans:
                 ok = self.ap.start(s, protect=(protect[0], self.service_ifaces(s)), seed=self._seed())
                 if not ok:
+                    self.sta.stop()
                     self.state, self.error = "ERROR", self.ap.error
                     self.log(f"Fehler: {self.ap.error}")
                     return
@@ -92,7 +104,8 @@ class Daemon:
             if s["rtlEnabled"]:
                 self.rtl.start(s)
             self.state = "RUNNING"
-            self.error = "Warte auf WLAN-Schnittstelle (USB-Stick)" if self.ap.waiting_wifi else None
+            self._wifi_check = time.time()
+            self.error = "Warte auf WLAN-Schnittstelle (USB-Stick)" if self.ap.waiting_wifi else self.ap.error if self.ap.ap_failed else None
             self.log("PocketAP aktiv")
 
     # ------------------------------------------------------------ users
@@ -116,6 +129,7 @@ class Daemon:
             self.rtl.stop()
             self.smb.stop()
             self.ap.stop()
+            self.sta.stop()
             self.state, self.error = "STOPPED", None
             self.log("PocketAP gestoppt – alle Änderungen zurückgesetzt")
 
@@ -200,17 +214,18 @@ class Daemon:
         """USB Wi-Fi sticks come and go (late driver, re-connects): start the AP when the stick appears,
         restart it when hostapd ends because the stick vanished. At most every 15 s."""
         s = self.s.get()
-        if self.state != "RUNNING" or not s["apEnabled"] or time.time() - self._wifi_check < 15:
+        wait = 120 if self.ap.ap_failed else 15
+        if self.state != "RUNNING" or not s["apEnabled"] or time.time() - self._wifi_check < wait:
             return
         hp = self.ap.procs.get("hostapd")
         died = hp is not None and hp.poll() is not None
-        if not (self.ap.waiting_wifi or died):
+        if not (self.ap.waiting_wifi or died or self.ap.ap_failed):
             return
         self._wifi_check = time.time()
         if self.ap.waiting_wifi and not self.ap.wifi_present(s):
             return
         self.log("WLAN-Stick erkannt – Access Point startet" if self.ap.waiting_wifi
-                 else "Access Point ausgefallen (WLAN-Stick getrennt?) – Neustart")
+                 else "Access Point: neuer Versuch" if self.ap.ap_failed else "Access Point ausgefallen (WLAN-Stick getrennt?) – Neustart")
         threading.Thread(target=lambda: (self.stop(), self.start()), daemon=True).start()
 
     def traffic_list(self):
@@ -234,6 +249,178 @@ class Daemon:
             hosts = scan.scan(ep["ip"], ep["prefix"], prog)
             self.scan_state = {"progress": -1, "hosts": hosts, "target": ep["ip"]}
             self.log(f"Netzwerkscan: {len(hosts)} Gerät(e) gefunden")
+        threading.Thread(target=run, daemon=True).start()
+
+    # ------------------------------------------------------------ setup assistant, locations
+    def ports(self):
+        """Network ports with hardware facts and their configured role."""
+        roles = self.s["ifaceRoles"]
+        return [dict(p, label=netinfo.KIND_LABEL[p["kind"]], role=roles.get(p["name"], {}).get("role", "auto"),
+                     roleIp=roles.get(p["name"], {}).get("ip", ""), ssid=roles.get(p["name"], {}).get("ssid", ""),
+                     psk=roles.get(p["name"], {}).get("psk", ""), **netinfo.port_details(p["name"], self.r))
+                for p in netinfo.list_ports(self.r)]
+
+    def gateway(self):
+        """(ip, mac, iface) of the router of the default route, or Nones."""
+        code, out = self.r.run(["ip", "-j", "route", "show", "default"])
+        try:
+            r = json.loads(out)[0] if code == 0 and out.strip() else {}
+        except (ValueError, IndexError):
+            r = {}
+        ip, dev = r.get("gateway"), r.get("dev")
+        mac = None
+        if ip:
+            code, out = self.r.run(["ip", "-j", "neigh", "show", ip])
+            mac = next((m for _d, i, m in discover.parse_neigh(out if code == 0 else "") if i == ip), None)
+        return ip, mac, dev
+
+    def suggestion(self, ports=None):
+        s = self.s.get()
+        ports = ports if ports is not None else self.ports()
+        dev = self.gateway()[2]
+        own = set(s["ifaceRoles"]) | {self.ap.iface} | set(self.ap.lans)
+        if dev in own and s["ifaceRoles"].get(dev, {}).get("role") not in ("wan", "sta"):
+            dev = None  # our own network, not an uplink
+        ap_net = ipaddress.ip_network(f"{s['apIp']}/{s['apPrefix']}", strict=False)
+        # addresses PocketAP put on its ports do not count as "got an address"
+        clean = [dict(p, ips=[] if p["name"] in own and s["ifaceRoles"].get(p["name"], {}).get("role") in ("ap", "lan") else p["ips"]) for p in ports]
+        return setup.suggest(clean, dev, ap_net)
+
+    def pick_site(self):
+        """Before every start: a saved location whose router is on the uplink is loaded; without any
+        configuration (first start) the suggestion of the assistant is used."""
+        s = self.s.get()
+        _ip, mac, _dev = self.gateway()
+        hit = next((x for x in s["sites"] if mac and x.get("gatewayMac") == mac), None)
+        if hit and (hit["name"] != s["site"] or hit["roles"] != s["ifaceRoles"]):
+            self.s.update({"ifaceRoles": hit["roles"], "site": hit["name"]})
+            self.log(f"Standort „{hit['name']}“ erkannt (Router {mac}) – Einstellungen geladen")
+        elif not s["ifaceRoles"] and not s["sites"] and not s["setupDone"]:
+            roles, why = self.suggestion()
+            if roles and self.s.update({"ifaceRoles": roles}):
+                self.log("Erster Start: " + "; ".join(f"{n}: {w}" for n, w in why.items()))
+
+    def save_site(self, name, roles, remember=True):
+        s = self.s.get()
+        mac = self.gateway()[1] if remember else ""
+        sites = [x for x in s["sites"] if x["name"] != name]
+        if mac:  # one location per router
+            sites = [x for x in sites if x.get("gatewayMac") != mac]
+        sites.append({"name": name, "roles": roles, "gatewayMac": mac or ""})
+        if not self.s.update({"sites": sites}) and not any(x["name"] == name for x in self.s["sites"]):
+            raise ValueError("Standort ungültig")
+        return mac
+
+    # ------------------------------------------------------------ devices (network map)
+    def networks(self):
+        """IPv4 networks of the machine for the map: PocketAP networks (AP, LAN, services) and uplinks."""
+        s = self.s.get()
+        _ap, lans, wan, svc, off = ap.roles_of(s)
+        served = set(self.service_ifaces(s)) if self.state == "RUNNING" else set()
+        up = set(wan) or ({netinfo.default_uplink(self.r)} - {None})
+        out, seen = [], set()
+        for n in netinfo.list_interfaces(self.r, self.ap.iface):
+            if n["v6"] or n["name"] in seen or n["name"] in off or n["kind"] == "OTHER" and n["name"] not in served | up:
+                continue
+            seen.add(n["name"])
+            if n["name"] == self.ap.iface and self.state == "RUNNING":
+                kind, label = "ap", s["ssid"]
+            elif n["name"] in up:
+                kind, label = ("sta" if any(x[0] == n["name"] for x in ap.stas_of(s)) else "wan"), "Uplink"
+            elif n["name"] in {x for x, _ in lans} and self.state == "RUNNING":
+                kind, label = "lan", "LAN"
+            elif n["name"] in served:
+                kind, label = "services", netinfo.KIND_LABEL[n["kind"]]
+            else:
+                kind, label = "other", netinfo.KIND_LABEL[n["kind"]]
+            out.append({"iface": n["name"], "kind": kind, "label": label, "ip": n["ip"], "prefix": n["prefix"],
+                        "cidr": str(ipaddress.ip_network(f"{n['ip']}/{n['prefix']}", strict=False)), "up": n["up"]})
+        return out
+
+    def devices(self):
+        nets = self.networks()
+        ipnets = [(n, ipaddress.ip_network(n["cidr"])) for n in nets]
+
+        def net_of(ip):
+            try:
+                a = ipaddress.ip_address(ip)
+            except ValueError:
+                return None
+            return next((n["iface"] for n, net in ipnets if a in net), None)
+        hosts = {}
+
+        def add(key, **kv):
+            h = hosts.setdefault(key, {"ip": "", "mac": "", "foundBy": []})
+            for k, v in kv.items():
+                if k == "foundBy":
+                    h["foundBy"] += [x for x in v if x not in h["foundBy"]]
+                elif v not in (None, "", []) and not h.get(k):
+                    h[k] = v
+            return h
+        own = {n["ip"] for n in nets}
+        for ip, f in self.found.items():
+            if net_of(ip) and ip not in own:
+                add(ip, **f)
+        code, out = self.r.run(["ip", "-j", "-4", "neigh"])
+        for dev, ip, mac in discover.parse_neigh(out if code == 0 else ""):
+            if net_of(ip) and ip not in own:
+                add(ip, ip=ip, mac=mac, iface=net_of(ip), foundBy=["ARP-Tabelle"])
+        stations = {}
+        if self.ap.iface:
+            code, out = self.r.run(["iw", "dev", self.ap.iface, "station", "dump"])
+            stations = discover.parse_station_dump(out) if code == 0 else {}
+        by_mac = {h["mac"]: k for k, h in hosts.items() if h["mac"]}
+        for c in (self.ap.clients() if self.ap.nets else []):
+            mac = c["mac"].lower()
+            key = c["ip"] or by_mac.get(mac) or mac
+            add(key, ip=c["ip"], mac=mac, iface=c["iface"], dhcpName=c["name"], foundBy=["DHCP"] if c["ip"] else ["WLAN"])
+        for mac, w in stations.items():
+            key = by_mac.get(mac) or next((k for k, h in hosts.items() if h["mac"] == mac), None)
+            if key:
+                hosts[key]["wifi"] = w
+        missing = [h["mac"] for h in hosts.values() if h["mac"] and not h.get("vendor")]
+        vend = discover.vendors(missing) if missing else {}
+        gw_ip = None
+        code, out = self.r.run(["ip", "-j", "route", "show", "default"])
+        try:
+            r0 = json.loads(out)[0] if code == 0 and out.strip() else {}
+            gw_ip = r0.get("gateway")
+        except (ValueError, IndexError):
+            pass
+        traffic = {t["ip"]: t["requests"] for t in self.traffic.values()}
+        res = []
+        for h in hosts.values():
+            if h["mac"] and not h.get("vendor"):
+                h["vendor"] = vend.get(h["mac"], "")
+            h["randomMac"] = discover.is_random(h["mac"])
+            h["gateway"] = bool(gw_ip) and h["ip"] == gw_ip
+            h["dns"] = traffic.get(h["ip"], 0)
+            res.append(h)
+        res.sort(key=lambda h: tuple(int(x) for x in h["ip"].split(".")) if h["ip"] else (999, h["mac"]))
+        return {"nets": nets, "hosts": res, "gateway": gw_ip, "progress": self.disc["progress"], "scanned": self.disc["time"],
+                "scannedNets": self.disc["nets"], "self": {"name": "PocketAP" if self.r.simulate else os.uname().nodename, "ips": sorted(own)}}
+
+    def start_discovery(self, ifaces=None):
+        if self.disc["progress"] >= 0:
+            return
+        nets = [n for n in self.networks() if n["up"] and (n["iface"] in ifaces if ifaces else n["kind"] in ("ap", "lan", "services"))]
+        if not nets:
+            raise ValueError("Kein aktives IPv4-Netz zum Scannen")
+        self.disc = {"progress": 0, "time": self.disc["time"], "nets": [n["iface"] for n in nets]}
+
+        def run():
+            def prog(p):
+                self.disc["progress"] = min(99, p)
+            try:
+                found = discover.scan(nets, prog) if not self.r.simulate else demo_found()
+                for n in nets:  # forget devices of the scanned networks that did not answer any more
+                    net = ipaddress.ip_network(n["cidr"])
+                    self.found = {ip: h for ip, h in self.found.items() if ipaddress.ip_address(ip) not in net}
+                self.found.update(found)
+                self.log(f"Geräte-Erkennung: {len(found)} Gerät(e) in {', '.join(n['iface'] for n in nets)}")
+            except Exception as e:
+                self.log(f"Geräte-Erkennung: {e}")
+            self.disc = {"progress": -1, "time": int(time.time()), "nets": [n["iface"] for n in nets]}
         threading.Thread(target=run, daemon=True).start()
 
     # ------------------------------------------------------------ update (.deb from the apk branch)
@@ -339,6 +526,24 @@ def main(argv=None):
         time.sleep(3600)
 
 
+def demo_found():
+    """Discovery result of the demo system (GUI tryout, screenshots)."""
+    h = lambda ip, mac, iface, **kv: (ip, dict({"ip": ip, "mac": mac, "iface": iface, "foundBy": ["ARP"], "openPorts": []}, **kv))
+    return dict([
+        h("192.168.49.23", "aa:bb:cc:00:00:01", "wlan0", mdns="Pixel-8.local", randomMac=True),
+        h("192.168.49.57", "aa:bb:cc:00:00:02", "wlan0", mdns="MacBook-Air.local", openPorts=[22, 445, 5000, 7000]),
+        h("192.168.49.80", "b8:27:eb:12:34:56", "wlan0", vendor="Raspberry Pi Foundation", hostname="octopi", openPorts=[22, 80]),
+        h("192.168.49.91", "24:0a:c4:aa:bb:cc", "wlan0", vendor="Espressif", mdns="shelly-plug.local", openPorts=[80]),
+        h("192.168.49.104", "00:1b:a9:11:22:33", "wlan0", vendor="Brother Industries", netbios="BRN001BA9", openPorts=[80, 631, 9100]),
+        h("10.0.0.1", "dc:39:6f:00:00:01", "eth0", vendor="AVM", upnp={"name": "FRITZ!Box 7590", "model": "AVM FRITZ!Box", "server": ""},
+          openPorts=[53, 80, 443]),
+        h("10.0.0.12", "00:11:32:aa:bb:cc", "eth0", vendor="Synology", netbios="DISKSTATION", openPorts=[80, 139, 445, 5000, 5001]),
+        h("10.0.0.20", "54:bf:64:00:00:20", "eth0", vendor="Dell", netbios="BUERO-PC", openPorts=[139, 445, 3389]),
+        h("10.0.0.31", "a4:77:33:00:00:31", "eth0", vendor="Google", upnp={"name": "Wohnzimmer TV", "model": "Google Chromecast", "server": ""},
+          openPorts=[8008, 8009]),
+    ])
+
+
 def demo_answers():
     """Answers of the simulated system for --demo (GUI tryout, screenshots)."""
     addr = [
@@ -355,8 +560,11 @@ def demo_answers():
     ]
     return {
         "ip -j addr": (0, json.dumps(addr)),
-        "ip -j route show default": (0, json.dumps([{"dst": "default", "dev": "eth0"}])),
-        "iw dev wlan0 station dump": (0, "Station aa:bb:cc:00:00:01 (on wlan0)\nStation aa:bb:cc:00:00:02 (on wlan0)\n"),
+        "iw dev wlan0 station dump": (0, "Station aa:bb:cc:00:00:01 (on wlan0)\n\tsignal:  \t-48 dBm\n\tconnected time:\t812 seconds\n"
+                                         "\trx bytes:\t18234567\n\ttx bytes:\t90234567\n\ttx bitrate:\t433.3 MBit/s\n"
+                                         "Station aa:bb:cc:00:00:02 (on wlan0)\n\tsignal:  \t-63 dBm\n\tconnected time:\t95 seconds\n"),
+        "ip -j route show default": (0, json.dumps([{"dst": "default", "gateway": "10.0.0.1", "dev": "eth0"}])),
+        "ip -j neigh show 10.0.0.1": (0, json.dumps([{"dst": "10.0.0.1", "dev": "eth0", "lladdr": "dc:39:6f:00:00:01", "state": ["REACHABLE"]}])),
     }
 
 

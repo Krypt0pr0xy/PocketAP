@@ -30,6 +30,13 @@ class Runner:
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
             f.write(text)
 
+    def remove(self, path):
+        import os
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
     def read(self, path, default=""):
         try:
             with open(path) as f:
@@ -83,6 +90,9 @@ class SimRunner(Runner):
 
     def write(self, path, text, mode=0o644):
         self.files[path] = text
+
+    def remove(self, path):
+        self.files.pop(path, None)
 
     def read(self, path, default=""):
         return self.files.get(path, default)

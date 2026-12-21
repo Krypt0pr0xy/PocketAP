@@ -1,38 +1,22 @@
 // PocketAP web GUI: the same screens as the app, for the Linux edition (Pi, BeagleBone) and the
 // Android app. Plain JavaScript, no build step. Talks to /api/* (see linux/pocketapd/web.py).
 import { PALETTES } from "./themes.js";
-
-// ------------------------------------------------------------------ icons (Material, Apache-2.0)
-const I = {
-  home: "M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z",
-  folder: "M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z",
-  shield: "M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z",
-  devices: "M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z",
-  hub: "M8.4 18.2c.38.5.6 1.12.6 1.8 0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3c.44 0 .85.09 1.23.26l1.41-1.77c-.92-1.03-1.29-2.39-1.09-3.69l-2.03-.68C4.98 11.95 4.06 12.5 3 12.5c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3v.15l2.03.68c.64-1.21 1.82-2.09 3.22-2.29V5.91C9.96 5.57 9 4.4 9 3c0-1.66 1.34-3 3-3s3 1.34 3 3c0 1.4-.96 2.57-2.25 2.91v2.13c1.4.2 2.58 1.08 3.22 2.29l2.03-.68V9.5c0-1.66 1.34-3 3-3s3 1.34 3 3-1.34 3-3 3c-1.06 0-1.98-.55-2.52-1.37l-2.03.68c.2 1.29-.16 2.65-1.09 3.69l1.41 1.77c.38-.17.79-.26 1.23-.26 1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3c0-.68.22-1.3.6-1.8l-1.41-1.77c-1.35.75-3.01.76-4.37 0L8.4 18.2z",
-  list: "M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z",
-  gear: "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z",
-  power: "M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42C17.99 7.86 19 9.81 19 12c0 3.87-3.13 7-7 7s-7-3.13-7-7c0-2.19 1.01-4.14 2.58-5.42L6.17 5.17C4.23 6.82 3 9.26 3 12c0 4.97 4.03 9 9 9s9-4.03 9-9c0-2.74-1.23-5.18-3.17-6.83z",
-  copy: "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z",
-  del: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z",
-  down: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z",
-  file: "M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z",
-  back: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z",
-  send: "M2.01 21 23 12 2.01 3 2 10l15 2-15 2z",
-  logout: "M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z",
-};
-const svg = (n, cls = "") => `<svg viewBox="0 0 24 24" class="${cls}"><path d="${I[n]}"/></svg>`;
+import { svg } from "./icons.js";
+import { Graph, guessType, devName, TYPES, groupColor } from "./netmap.js";
 
 // ------------------------------------------------------------------ state, helpers
 const S = {
   info: null, me: null, status: null, settings: null, tab: "overview", files: null, path: "",
   ifaces: null, scan: null, logs: null, logTab: "conns", conv: null, peers: null, chat: null, chatPeer: null,
-  dialog: null, update: null, users: null, meshSt: null, roleDraft: {},
+  dialog: null, update: null, users: null, meshSt: null, roleDraft: {}, portSel: null, wifiNets: {},
+  dev: null, sel: null, scanNets: null, devFilter: "", devNet: "all", busy: false, graph: null,
 };
 const isAdmin = () => S.me?.role === "admin";
 const $app = () => document.getElementById("app");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtSize = b => b < 1024 ? `${b} B` : b < 1 << 20 ? `${(b / 1024).toFixed(0)} KB` : b < 1 << 30 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(2)} GB`;
 const fmtTime = t => new Date(t * 1000).toLocaleString("de-CH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const fmtDur = s => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 86400)} d`;
 const urlHost = ip => ip.includes(":") ? `[${ip.replace("%", "%25")}]` : ip;
 
 async function api(method, path, body, raw) {
@@ -78,7 +62,6 @@ const theme = {
   style: localStorage.getItem("pa.style") || "STANDARD",
   mode: localStorage.getItem("pa.mode") || "DARK",
 };
-function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
 function mix(a, b, t) {
   const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
   const c = i => Math.round(((pa >> i) & 255) * (1 - t) + ((pb >> i) & 255) * t);
@@ -95,10 +78,13 @@ function applyTheme() {
   set("--good", p.good); set("--warn", p.warn); set("--bad", p.bad);
   set("--rS", `${p.radiusS}px`); set("--rM", `${p.radiusM}px`); set("--rL", `${p.radiusL}px`);
   set("--selected", mix(p.surface1, p.accent, dark ? .16 : .14));
+  set("--accentSoft", mix(p.bg, p.accent, dark ? .12 : .1));
+  set("--shadow", dark ? "0 1px 2px rgba(0,0,0,.35), 0 8px 24px rgba(0,0,0,.18)" : "0 1px 2px rgba(16,24,40,.06), 0 8px 24px rgba(16,24,40,.07)");
   const fam = f => f === "serif" ? "Georgia, 'Times New Roman', serif" : f === "monospace" ? "ui-monospace, Menlo, Consolas, monospace" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
   set("--head", fam(p.headlineFont || p.font)); set("--body", fam(p.font));
   document.querySelector('meta[name="color-scheme"]').content = dark ? "dark" : "light";
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  document.documentElement.dataset.dark = dark ? "1" : "0";
 }
 function setTheme(style, mode) {
   if (style) theme.style = style;
@@ -111,38 +97,52 @@ function setTheme(style, mode) {
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => theme.mode === "SYSTEM" && applyTheme());
 
 // ------------------------------------------------------------------ building blocks
-const card = (title, body) => `<section class="card">${title ? `<h2>${esc(title)}</h2>` : ""}${body}</section>`;
+const card = (title, body, o = {}) => `<section class="card ${o.cls || ""}">${title ? `<div class="card-h">${o.icon ? svg(o.icon) : ""}<h2>${esc(title)}</h2>${o.extra || ""}</div>` : ""}${body}</section>`;
 const copyRow = (label, value) => `<div class="row copy"><div class="grow"><div class="dim">${esc(label)}</div><div class="v">${esc(value)}</div></div>
   <button class="icon" data-copy="${esc(value)}" title="Kopieren">${svg("copy")}</button></div>`;
+const kv = (k, v) => v === "" || v == null ? "" : `<div class="kv"><span>${esc(k)}</span><b>${v}</b></div>`;
 // rows for settings the platform does not have (e.g. NAT on Android, proxy on Linux) are left out
 const has = key => !S.settings || key in S.settings;
-const sw = (key, label, sub, checked, disabled) => !has(key) ? "" : `<label class="row"><div class="grow"><div>${esc(label)}</div>${sub ? `<div class="dim">${esc(sub)}</div>` : ""}</div>
+const sw = (key, label, sub, checked, disabled) => !has(key) ? "" : `<label class="row sw"><div class="grow"><div>${esc(label)}</div>${sub ? `<div class="dim">${esc(sub)}</div>` : ""}</div>
   <span class="switch"><input type="checkbox" data-set="${key}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}><span></span></span></label>`;
 const field = (key, label, value, type = "text", attrs = "") => !has(key) ? "" : `<label class="field"><span>${esc(label)}</span>
   <input class="in" data-set="${key}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
 const chips = (items, current, attr) => `<div class="chips">${items.map(([v, l]) => `<button class="chip ${v === current ? "on" : ""}" ${attr}="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
 const feat = f => S.info?.features?.[f];
+const isRunning = () => ["RUNNING", "STARTING"].includes(S.status?.state);
+const STATE = { STOPPED: ["Gestoppt", "dim"], STARTING: ["Startet …", "warn"], RUNNING: ["Aktiv", "good"], ERROR: ["Fehler", "bad"] };
 
-// ------------------------------------------------------------------ screens
+// ------------------------------------------------------------------ overview
 function overview() {
   const st = S.status, s = S.settings;
   if (!st || !s) return card("", `<div class="dim">Lade …</div>`);
-  const [txt, cls] = { STOPPED: ["Gestoppt", "dim"], STARTING: ["Startet …", "warn"], RUNNING: ["Aktiv", "good"], ERROR: ["Fehler", "bad"] }[st.state] || [st.state, ""];
-  const running = st.state === "RUNNING" || st.state === "STARTING";
-  let h = card("Status", `<div class="big ${cls}">${txt}</div>
-    ${st.error ? `<div class="bad">${esc(st.error)}</div>` : ""}
-    <div class="${st.upstream === "offline" ? "warn" : "good"}">Internet (Uplink): ${esc(st.upstream)}</div>
-    ${st.upstream === "offline" ? `<div class="dim">Offline-Modus: Dateiaustausch und Mesh funktionieren trotzdem.</div>` : ""}
-    ${st.restartPending ? `<div class="warn small">Neustart läuft …</div>` : ""}
-    <div style="height:10px"></div>
-    ${running ? `<button class="btn wide danger" data-act="stop">Stoppen</button>` : `<button class="btn wide" data-act="start">Access Point starten</button>`}`);
+  const [txt, cls] = STATE[st.state] || [st.state, ""];
+  const run = isRunning();
+  const clients = st.ap?.clientList?.length ?? st.ap?.clients?.length ?? 0;
+  let h = `<section class="card hero ${cls}"><div class="hero-main">
+      <div class="pulse ${cls}"></div>
+      <div class="grow"><div class="dim">Status</div><div class="big">${txt}</div>
+        <div class="small ${st.upstream === "offline" ? "warn" : "dim"}">${svg(st.upstream === "offline" ? "unlink" : "globe", "sm")} Internet: ${esc(st.upstream)}</div></div>
+      ${run ? `<button class="btn danger" data-act="stop">${svg("power", "sm")} Stoppen</button>` : `<button class="btn" data-act="start">${svg("power", "sm")} Starten</button>`}
+    </div>
+    ${st.error ? `<div class="bad small" style="margin-top:8px">${esc(st.error)}</div>` : ""}
+    ${st.upstream === "offline" ? `<div class="dim" style="margin-top:6px">Offline-Modus: Dateiaustausch und Mesh funktionieren trotzdem.</div>` : ""}
+    ${st.restartPending ? `<div class="warn small">Neustart läuft …</div>` : ""}</section>`;
+  const tiles = [
+    ["graph", "Geräte im WLAN", clients, "map"],
+    ["ports", "Anschlüsse", (st.endpoints || []).filter(e => !e.v6).length + " aktiv", "ports"],
+    feat("smb") && s.smbEnabled ? ["folder", "SMB-Sitzungen", st.smb?.sessions ?? 0, "files"] : null,
+    feat("mesh") && st.mesh?.running ? ["hub", "Mesh-Teilnehmer", st.mesh.peers ?? 0, "mesh"] : null,
+  ].filter(Boolean);
+  h += setupBanner();
+  h += `<div class="tiles">${tiles.map(([i, l, v, tab]) => `<button class="tile" data-tab="${tab}">${svg(i)}<div><b>${esc(v)}</b><span>${esc(l)}</span></div></button>`).join("")}</div>`;
   if (st.ap?.ssid) {
-    const wifi = `WIFI:T:WPA;S:${st.ap.ssid.replace(/([\\;,:"])/g, "\\$1")};P:${st.ap.passphrase.replace(/([\\;,:"])/g, "\\$1")};;`;
-    h += card("WLAN beitreten", copyRow("Netzwerkname (SSID)", st.ap.ssid) + copyRow("Passwort", st.ap.passphrase) +
+    const q = x => x.replace(/([\;,:"])/g, "\\$1");
+    const wifi = `WIFI:T:WPA;S:${q(st.ap.ssid)};P:${q(st.ap.passphrase)};;`;
+    h += card("WLAN beitreten", `<div class="join"><div class="grow">` + copyRow("Netzwerkname (SSID)", st.ap.ssid) + copyRow("Passwort", st.ap.passphrase) +
       copyRow("IP des Geräts", st.ap.ip) + (st.ap.ipv6 ? copyRow("IPv6", st.ap.ipv6) : "") +
-      `<div class="good">${st.ap.clients.length} Gerät(e) verbunden</div>
-       <div class="dim" style="margin:8px 0">Mit der Kamera scannen zum Verbinden:</div>
-       <div class="center"><div class="qr">${qrSvg(wifi)}</div></div>`);
+      `<div class="good small">${clients} Gerät(e) verbunden</div></div>
+       <div class="qrbox"><div class="qr">${qrSvg(wifi)}</div><div class="dim">Mit der Kamera scannen</div></div></div>`, { icon: "wifi" });
   }
   const groups = {};
   (st.endpoints || []).forEach(e => (groups[e.name] ||= []).push(e));
@@ -150,29 +150,28 @@ function overview() {
     const main = g.find(e => !e.v6) || g.find(e => !e.linkLocal) || g[0];
     const host = urlHost(main.ip.split("%")[0]);
     const port = st.smb?.port && st.smb.port !== 445 ? `:${st.smb.port}` : "";
-    let b = "";
-    b += copyRow("Web-GUI und Dateien (Browser)", `http://${host}:${s.webPort}`);
+    let b = copyRow("Web-GUI und Dateien (Browser)", `http://${host}:${s.webPort}`);
     if (s.smbEnabled) {
       b += copyRow("SMB (Windows, macOS, Linux, Dateimanager)", `smb://${host}${port}/${s.shareName}`);
       if (port === "") b += copyRow("Windows-Explorer", `\\\\${main.ip.includes(":") ? main.ip.replace(/:/g, "-") + ".ipv6-literal.net" : main.ip}\\${s.shareName}`);
       b += copyRow("SMB Benutzer / Passwort", `${s.smbUser} / ${s.smbPassword}`);
-      b += `<div class="small">Aktive SMB-Sitzungen: ${st.smb?.sessions ?? 0}</div>`;
     }
     if (s.nat && main.kind === "AP") b += `<div class="small good" style="margin-top:6px">Internet wird per NAT geteilt – auf den Geräten ist nichts einzustellen.</div>`;
     const v6 = g.filter(e => e.v6 && e !== main && !e.linkLocal);
-    if (v6.length) b += `<div class="sep"></div><div class="dim">IPv6</div>` + v6.map(e => copyRow("Web-GUI (IPv6)", `http://${urlHost(e.ip)}:${s.webPort}`)).join("");
-    h += card(`Zugriff über ${main.kind === "AP" ? "WLAN-Access-Point" : main.kind === "USB" ? "USB" : main.kind === "ETHERNET" ? "Ethernet" : main.name} · ${main.ip.split("%")[0]}`, b);
+    if (v6.length) b += `<div class="sep"></div>` + v6.map(e => copyRow("Web-GUI (IPv6)", `http://${urlHost(e.ip)}:${s.webPort}`)).join("");
+    const kind = { AP: ["WLAN-Access-Point", "wifi"], USB: ["USB", "usb"], ETHERNET: ["Ethernet", "ethernet"] }[main.kind] || [main.name, "ports"];
+    h += card(`Zugriff über ${kind[0]}`, b, { icon: kind[1], extra: `<span class="pill mono">${esc(main.ip.split("%")[0])}</span>` });
   }
-  if (feat("rtl")) h += rtlCard(st, s, running);
+  if (feat("rtl")) h += rtlCard(st, s, run);
   h += apSettings(s) + serviceSettings(s);
   return h;
 }
 
-function rtlCard(st, s, running) {
+function rtlCard(st, s, run) {
   const r = st.rtl || {};
   let b = sw("rtlEnabled", "RTL-SDR-Stick im Netz freigeben", `Stick per USB anstecken · Port ${s.rtlPort}`, s.rtlEnabled);
   if (s.rtlEnabled) {
-    if (running) {
+    if (run) {
       b += `<div class="small ${r.stick ? "good" : "warn"}">${r.stick ? `Stick bereit · ${esc(r.stick)}` : esc(r.note || "Suche Stick …")}</div>`;
       b += r.client ? `<div class="small good">Verbunden: ${esc(r.client)}${r.bytesPerSec ? ` · ${fmtSize(r.bytesPerSec)}/s` : ""}</div>`
         : r.stick ? `<div class="dim">Wartet auf Client (ein Client gleichzeitig)</div>` : "";
@@ -181,7 +180,7 @@ function rtlCard(st, s, running) {
     b += `<div class="dim">Auf dem anderen Gerät z. B. SDR++, SDR#, GQRX oder eine rtl_tcp-App: Quelle „RTL-TCP“, Adresse und Port von oben eintragen.</div>`;
     b += field("rtlPort", "rtl_tcp-Port", s.rtlPort, "number", 'min="1" max="65535"');
   }
-  return card("RTL-SDR-Server (rtl_tcp)", b);
+  return card("RTL-SDR-Server (rtl_tcp)", b, { icon: "sdr" });
 }
 
 function apSettings(s) {
@@ -197,21 +196,21 @@ function apSettings(s) {
       b += field("passphrase", "WLAN-Passwort (min. 8 Zeichen)", s.passphrase, "text", 'minlength="8" maxlength="63"');
       b += sw("band5GHz", "5 GHz verwenden", "Schneller, aber nicht jedes Gerät unterstützt es", s.band5GHz);
     }
-    return card("Access-Point-Einstellungen", b);
+    return card("Access-Point-Einstellungen", b, { icon: "wifi" });
   }
   b += sw("apEnabled", "Eigenes WLAN (Access Point)", "Ohne AP: Dienste nur über USB/Ethernet", s.apEnabled);
   if (s.apEnabled) {
-    b += `<label class="field"><span>WLAN-Schnittstelle</span><select class="in" data-set="wifiIface">
+    b += `<label class="field"><span>WLAN-Schnittstelle (oder unter „Anschlüsse“ zuordnen)</span><select class="in" data-set="wifiIface">
       ${["auto", ...wifi].map(w => `<option value="${esc(w)}" ${w === s.wifiIface ? "selected" : ""}>${w === "auto" ? "Automatisch" : esc(w)}</option>`).join("")}
       ${s.wifiIface !== "auto" && !wifi.includes(s.wifiIface) ? `<option selected>${esc(s.wifiIface)}</option>` : ""}</select></label>`;
     b += field("ssid", "Netzwerkname (SSID)", s.ssid, "text", 'maxlength="32"');
     b += field("passphrase", "WLAN-Passwort (min. 8 Zeichen)", s.passphrase, "text", 'minlength="8" maxlength="63"');
     b += field("country", "Land (Funkregeln)", s.country, "text", 'maxlength="2"');
     b += sw("band5GHz", "5 GHz verwenden", "Schneller, aber nicht jedes Gerät unterstützt es", s.band5GHz);
-    b += sw("nat", "Internet teilen (NAT)", "Uplink: Ethernet, WLAN oder LTE-Stick", s.nat);
+    b += sw("nat", "Internet teilen (NAT)", "Uplink: Ethernet, WLAN-Client oder LTE-Stick", s.nat);
     b += sw("ipv6", "IPv6 im WLAN", "Eigenes IPv6-Netz mit Router Advertisements und NAT66", s.ipv6);
   }
-  return card("Access-Point-Einstellungen", b);
+  return card("Access-Point-Einstellungen", b, { icon: "wifi" });
 }
 
 function serviceSettings(s) {
@@ -231,7 +230,429 @@ function serviceSettings(s) {
   b += sw("serveEthernet", "Über Ethernet anbieten", "Nur in vertrauenswürdigen Netzen einschalten", s.serveEthernet);
   b += sw("autostart", "Beim Systemstart automatisch starten", "", s.autostart);
   b += field("webPort", "Port des Web-GUI", s.webPort, "number", 'min="1" max="65535"');
-  return card("Dienste", b);
+  return card("Dienste", b, { icon: "server" });
+}
+
+// ------------------------------------------------------------------ ports: graphical role editor
+const ROLES = {
+  wan: { t: "Internet holen", d: "Internet kommt hier rein", icon: "globe", c: "#f28e2b", side: "up" },
+  sta: { t: "Mit WLAN verbinden", d: "Internet aus einem fremden WLAN", icon: "wifi", c: "#edc948", side: "up", wifi: true, feat: "sta" },
+  ap: { t: "Eigenes WLAN", d: "Handys und Laptops verbinden sich", icon: "wifi", c: "#4e79a7", side: "dev", wifi: true, ap: true },
+  lan: { t: "Eigenes Netz", d: "Geräte bekommen Adresse + Internet", icon: "switch", c: "#59a14f", side: "dev" },
+  services: { t: "Nur Dienste", d: "Web, Dateien, Mesh – ohne DHCP", icon: "server", c: "#76b7b2", side: "dev" },
+  off: { t: "Aus", d: "PocketAP lässt ihn in Ruhe", icon: "x", c: "#6b7685", side: "off" },
+  auto: { t: "Automatisch", d: "PocketAP entscheidet", icon: "radar", c: "#6b7685", side: "off" },
+};
+const portIcon = p => p.wireless || p.kind === "WIFI" ? "wifi" : p.kind === "USB" ? "usb" : p.kind === "MOBILE" ? "cell" : p.kind === "VPN" ? "key" : "ethernet";
+const eff = p => S.roleDraft[p.name] || { role: p.role, ip: p.roleIp || "", ssid: p.ssid || "", psk: p.psk || "" };
+const roleOk = (p, r) => r === "auto" || (!ROLES[r]?.wifi || isWifi(p)) && (ROLES[r]?.wifi || !isWifi(p) || ["services", "off"].includes(r)) &&
+  (!ROLES[r]?.ap || p.apCapable !== false) && (!ROLES[r]?.feat || feat(ROLES[r].feat));
+const plabel = p => isGadget(p) ? "USB-Direkt (Micro-USB zum PC)" : isWifi(p) ? (p.bus === "usb" ? "WLAN-Stick" : "WLAN") : p.label;
+const roleName = (p, r) => r === "lan" && isGadget(p) ? "PC-Netz" : ROLES[r]?.t || r;
+const linked = p => p.up && (p.wireless ? !!(p.link || eff(p).role === "ap" && S.status?.ap?.iface === p.name) : p.carrier !== false);
+
+function portState(p) {
+  const e = eff(p), st = S.status;
+  if (e.role === "ap") {
+    if (st?.ap?.iface === p.name) { const n = st.ap?.clientList?.length ?? st.ap?.clients?.length ?? 0; return [true, `„${st.ap.ssid}“ · ${n} Gerät${n === 1 ? "" : "e"}`]; }
+    return [false, p.up ? "WLAN startet nicht" : "WLAN-Stick nicht bereit"];
+  }
+  if (e.role === "sta") return p.link ? [true, `mit „${p.link.ssid}“ verbunden`] : [false, e.ssid ? `sucht „${e.ssid}“` : "WLAN wählen"];
+  if (!p.up) return [false, "aus"];
+  if (p.carrier === false && !p.wireless) return [false, "kein Kabel"];
+  if (isGadget(p) && e.role === "lan") return [true, "PC verbunden"];
+  return [true, ["verbunden", p.speed ? `${p.speed} Mbit/s` : ""].filter(Boolean).join(" · ")];
+}
+
+function portTile(p) {
+  const e = eff(p), r = ROLES[e.role] || ROLES.auto, [on, txt] = portState(p);
+  const ip = e.role === "lan" ? e.ip : (p.ips || [])[0] || "";
+  return `<button class="pt ${S.portSel === p.name ? "sel" : ""} ${S.roleDraft[p.name] ? "draft" : ""}" data-port="${esc(p.name)}" style="--c:${r.c}">
+    <span class="pico">${svg(isGadget(p) ? "usb" : portIcon(p))}</span>
+    <span class="grow"><b>${esc(p.name)} · ${esc(roleName(p, e.role))}</b><span class="d">${esc([plabel(p), p.bus === "usb" && !isWifi(p) && !isGadget(p) ? "USB" : ""].filter(Boolean).join(" · "))}</span>
+      <span class="st ${on ? "on" : ""}"><i></i>${esc(txt)}</span></span>
+    <span class="mono dim small">${esc(ip)}</span></button>`;
+}
+
+function ports() {
+  const d = S.ifaces;
+  if (!d) return card("", `<div class="dim">Lade …</div>`);
+  if (!d.roles || !d.ports) return androidPorts(d);
+  const list = d.ports, side = p => (ROLES[eff(p).role] || ROLES.auto).side;
+  const up = list.filter(p => side(p) === "up"), dev = list.filter(p => side(p) === "dev"), rest = list.filter(p => side(p) === "off");
+  const sel = S.portSel && list.find(p => p.name === S.portSel);
+  const st = S.status, running = st?.state === "RUNNING";
+  const empty = t => `<div class="pt empty"><span class="dim">${t}</span></div>`;
+  let h = sitesCard() + setupBanner(true);
+  h += `<section class="card flowcard"><div class="flow">
+    <div class="col"><div class="colh">${svg("globe", "sm")} Internet kommt von</div>${up.map(portTile).join("") || empty("Kein Internet – Offline-Betrieb")}</div>
+    <div class="hubx ${running ? "on" : ""}"><img src="icon.svg" alt=""><b>PocketAP</b><span class="dim small">${running ? up.length ? "leitet weiter" : "offline" : esc(STATE[st?.state]?.[0] || "")}</span></div>
+    <div class="col"><div class="colh">${svg("laptop", "sm")} Geräte hängen an</div>${dev.map(portTile).join("") || empty("Noch kein Netz für Geräte")}</div></div>
+    ${rest.length ? `<div class="col restcol"><div class="colh">Nicht zugeordnet</div><div class="restgrid">${rest.map(portTile).join("")}</div></div>` : ""}
+    ${sel ? portSheet(sel) : `<div class="dim small sheethint">Anschluss antippen, um festzulegen, wofür er dient.</div>`}</section>`;
+  const n = Object.keys(S.roleDraft).length;
+  if (n) h += `<div class="savebar"><div class="grow"><b>${n} Änderung${n > 1 ? "en" : ""}</b><div class="dim">Übernehmen startet PocketAP neu</div></div>
+    <button class="btn text" data-act="dropRoles">Verwerfen</button><button class="btn" data-act="saveRoles">${svg("check", "sm")} Übernehmen</button></div>`;
+  return h;
+}
+
+/** "What is this port for?" – big choice buttons, the fields of the role and the technical details. */
+function portSheet(p) {
+  const e = eff(p);
+  const main = isWifi(p) ? ["ap", "sta", "off", "auto"] : ["wan", "lan", "off", "auto"];
+  const opts = [...main, ...(e.role === "services" ? ["services"] : [])].filter(r => roleOk(p, r));
+  let b = `<div class="sheet" id="sheet"><div class="row"><div class="grow"><div class="big2">${esc(p.name)} – wofür?</div>
+      <div class="dim small">${esc([plabel(p), p.driver, portState(p)[1]].filter(Boolean).join(" · "))}</div></div>
+      <button class="icon" data-act="unselPort" title="Schließen">${svg("x")}</button></div>
+    <div class="opts">${opts.map(r => `<button class="opt ${r === e.role ? "on" : ""}" data-setrole="${esc(p.name)}:${r}" style="--c:${ROLES[r].c}">${svg(ROLES[r].icon, "sm")}
+      <span>${esc(roleName(p, r))}<small>${esc(r === "lan" && isGadget(p) ? "PC bekommt Adresse + Internet" : ROLES[r].d)}</small></span></button>`).join("")}</div>`;
+  if (isWifi(p) && p.apCapable === false) b += `<div class="dim small">Dieser Stick kann kein eigenes WLAN aufspannen.</div>`;
+  if (e.role === "lan") b += `<label class="field inline"><span>Netz (Adresse von PocketAP)</span><input class="in mono" data-rolefield="${esc(p.name)}:ip" value="${esc(e.ip)}"></label>`;
+  if (e.role === "ap") b += `<div class="row"><div class="grow dim">WLAN „${esc(S.settings?.ssid || "")}“ – Name und Passwort unter Start</div></div>`;
+  if (e.role === "sta") {
+    const nets = S.wifiNets[p.name];
+    b += `<div class="grid2"><label class="field"><span>WLAN-Name</span><input class="in" data-rolefield="${esc(p.name)}:ssid" value="${esc(e.ssid)}" maxlength="32" autocomplete="off"></label>
+      <label class="field"><span>Passwort (leer = offen)</span><input class="in" type="password" data-rolefield="${esc(p.name)}:psk" value="${esc(e.psk)}" maxlength="63" autocomplete="new-password"></label></div>
+      <button class="btn outline" data-act="wifiScan" data-name="${esc(p.name)}">${svg("radar", "sm")} ${nets === null ? "Suche …" : "WLANs suchen"}</button>
+      ${nets?.length ? `<div class="wlist">${nets.map(n => `<button class="witem ${n.ssid === e.ssid ? "on" : ""}" data-pickssid="${esc(n.ssid)}" data-name="${esc(p.name)}">
+        ${bars(n.signal)}<span class="grow">${esc(n.ssid)}</span>${n.secure ? svg("lock", "sm") : ""}<span class="dim">${n.freq > 4000 ? "5 GHz" : "2,4 GHz"}</span></button>`).join("")}</div>` : ""}`;
+  }
+  b += `<details class="tech"><summary>Technische Details${roleOk(p, "services") && e.role !== "services" ? " · Nur Dienste" : ""}</summary><div class="kvs">
+    ${kv("Treiber", esc(p.driver || "–"))}${kv("Anschluss", esc({ usb: "USB", pci: "PCI/PCIe", sdio: "SDIO", platform: "Eingebaut", virtual: "Virtuell" }[p.bus] || p.bus || ""))}
+    ${kv("MAC", `<span class="mono">${esc(p.mac || "–")}</span>`)}${p.speed ? kv("Geschwindigkeit", `${p.speed} Mbit/s`) : ""}
+    ${p.ips?.length ? kv("IPv4", `<span class="mono">${esc(p.ips.join(", "))}</span>`) : ""}${p.link ? kv("Signal", `${p.link.signal ?? "?"} dBm`) : ""}</div>
+    ${roleOk(p, "services") && e.role !== "services" ? `<button class="btn outline" data-setrole="${esc(p.name)}:services">${svg("server", "sm")} Nur Dienste (Web, Dateien, Mesh – ohne DHCP)</button>` : ""}</details></div>`;
+  return b;
+}
+
+const bars = dbm => { const n = dbm >= -55 ? 4 : dbm >= -65 ? 3 : dbm >= -75 ? 2 : 1;
+  return `<span class="bars" title="${dbm} dBm">${[1, 2, 3, 4].map(i => `<i class="${i <= n ? "on" : ""}" style="height:${i * 3 + 2}px"></i>`).join("")}</span>`; };
+
+function androidPorts(d) {
+  const byName = new Map();
+  (d.interfaces || []).filter(n => n.kind !== "OTHER").forEach(n => { if (!byName.has(n.name)) byName.set(n.name, []); byName.get(n.name).push(n); });
+  return card("Schnittstellen", `<div class="dim">Auf Android legt das System die Rollen fest (ohne Root). Rollen pro Anschluss gibt es in der Linux-Version.</div>` +
+    [...byName.values()].map(g => { const n = g[0];
+      return `<div class="row">${svg(portIcon({ kind: n.kind }))}<div class="grow"><b>${esc(n.label)} · ${esc(n.name)}</b>${g.map(a => `<div class="dim mono">${esc(a.ip.split("%")[0])}/${a.prefix}</div>`).join("")}</div>
+       <span class="pill ${n.served ? "good" : ""}">${n.served ? "Dienste aktiv" : n.up ? "aktiv" : "aus"}</span></div>`; }).join(""), { icon: "ports" }) +
+    card("USB-Geräte", (d.usb || []).length ? d.usb.map(u => `<div class="small">• ${esc(u.name || "Unbekannt")} (${esc(u.ids)})</div>`).join("") : `<div class="dim">Keine angeschlossen</div>`, { icon: "usb" });
+}
+
+function assignRole(name, role) {
+  const p = S.ifaces.ports.find(x => x.name === name);
+  if (!p) return;
+  if (!roleOk(p, role)) { toast("Für diesen Anschluss nicht möglich"); return; }
+  const next = { ...eff(p), role };
+  if (role === "lan" && !next.ip) {
+    const roles = Object.fromEntries(S.ifaces.ports.map(x => [x.name, eff(x)]));
+    next.ip = isGadget(p) ? "192.168.7.2/24" : freeSubnet(roles, name);
+  }
+  if (role === "ap") for (const o of S.ifaces.ports) if (o.name !== name && eff(o).role === "ap") S.roleDraft[o.name] = { ...eff(o), role: "auto" };
+  S.roleDraft[name] = next;
+  const orig = { role: p.role, ip: p.roleIp || "", ssid: p.ssid || "", psk: p.psk || "" };
+  if (JSON.stringify(orig) === JSON.stringify({ ...orig, ...next })) delete S.roleDraft[name];
+  render();
+}
+
+// ------------------------------------------------------------------ setup assistant, locations
+const isWifi = p => p.wireless || p.kind === "WIFI";
+const isGadget = p => /^(usb|rndis)/.test(p.name) && p.bus !== "pci";
+const clone = x => JSON.parse(JSON.stringify(x));
+
+function wizInit(mode) {
+  const d = S.setup;
+  if (!d) return;
+  const cur = S.settings?.ifaceRoles || {};
+  const base = mode === "edit" && Object.keys(cur).length ? cur : d.suggestion;
+  S.wiz = { mode, name: mode === "new" ? "" : d.knownSite || d.site || "Zuhause", remember: true, ssid: d.ssid, passphrase: d.passphrase,
+    nat: d.nat !== false, roles: clone(base || {}) };
+}
+
+function freeSubnet(roles, except) {
+  const used = new Set(Object.entries(roles).filter(([n, r]) => n !== except && r.role === "lan").map(([, r]) => r.ip.split(".").slice(0, 3).join(".")));
+  for (let x = 10; x < 250; x++) if (!used.has(`10.${x}.0`)) return `10.${x}.0.1/24`;
+  return "10.99.0.1/24";
+}
+
+function wizSet(iface, role) {
+  const R = S.wiz.roles, p = S.setup.ports.find(x => x.name === iface);
+  if (role === "ap") for (const [n, r] of Object.entries(R)) if (r.role === "ap") delete R[n];
+  if (role === "auto") { delete R[iface]; return; }
+  if (role === "wan" && p && isWifi(p)) role = "sta";
+  if (role === "lan") R[iface] = { role, ip: R[iface]?.role === "lan" ? R[iface].ip : isGadget(p) ? "192.168.7.2/24" : freeSubnet(R, iface) };
+  else if (role === "sta") R[iface] = { role, ssid: R[iface]?.ssid || "", psk: R[iface]?.psk || "" };
+  else R[iface] = { role };
+}
+
+const segBtn = (iface, role, label, cur) => `<button class="seg ${cur === role ? "on" : ""}" data-wizset="${esc(iface)}:${role}">${esc(label)}</button>`;
+
+function setupView() {
+  if (!feat("sites")) return card("Einrichtung", `<div class="dim">Nur in der Linux-Version.</div>`);
+  const d = S.setup, w = S.wiz;
+  if (!d || !w) return card("", `<div class="dim">Suche Anschlüsse …</div>`);
+  const ports = d.ports, R = w.roles;
+  const role = n => R[n]?.role || "auto";
+  const wifi = ports.filter(isWifi), apPort = Object.keys(R).find(n => R[n].role === "ap");
+  const wanPorts = Object.keys(R).filter(n => ["wan", "sta"].includes(R[n].role));
+  const facts = p => [p.label, p.bus === "usb" && !isGadget(p) ? "USB-Adapter" : "", (p.ips || [])[0], p.up ? "" : "nicht verbunden"].filter(Boolean).join(" · ");
+  const num = (n, t, sub) => `<div class="step"><span class="num">${n}</span><div><h2>${esc(t)}</h2>${sub ? `<div class="dim">${esc(sub)}</div>` : ""}</div></div>`;
+  let h = `<section class="card wizhead"><div class="row"><div class="grow"><div class="big2">${d.setupDone ? "Standort einrichten" : "Willkommen bei PocketAP"}</div>
+      <div class="dim">PocketAP hat die Anschlüsse erkannt und schlägt vor, wie sie genutzt werden. Meist reicht „Speichern und starten“.</div></div></div>
+      ${d.knownSite ? `<div class="good small">Dieser Ort ist bekannt: „${esc(d.knownSite)}“ (Router ${esc(d.gateway.ip || "")})</div>` : ""}</section>`;
+
+  // 1 location
+  h += card("", num(1, "Standort", "Name für diese Umgebung, z. B. Zuhause, Büro, Kunde Müller") +
+    `<label class="field"><span>Name</span><input class="in" data-wiz="name" value="${esc(w.name)}" maxlength="32" placeholder="Zuhause"></label>
+     <label class="row sw"><div class="grow"><div>Automatisch wiedererkennen</div><div class="dim">${d.gateway?.mac ? `Am Router ${esc(d.gateway.ip)} (${esc(d.gateway.mac)}) – beim nächsten Mal wird dieser Standort selbst geladen`
+      : "Kein Router am Uplink gefunden – erkennen geht erst mit Internet-Anschluss"}</div></div>
+      <span class="switch"><input type="checkbox" data-wizsw="remember" ${w.remember ? "checked" : ""} ${d.gateway?.mac ? "" : "disabled"}><span></span></span></label>`);
+
+  // 2 Wi-Fi access point
+  let b = num(2, "Eigenes WLAN", "Das WLAN von PocketAP für Handys und Laptops");
+  b += wifi.length ? `<div class="chips">${wifi.map(p => `<button class="chip ${role(p.name) === "ap" ? "on" : ""}" data-wizset="${esc(p.name)}:ap" ${p.apCapable === false ? "disabled" : ""}>${svg("wifi", "sm")} ${esc(p.name)}${p.apCapable === false ? " (kann keinen AP)" : ""}</button>`).join("")}
+      <button class="chip ${apPort ? "" : "on"}" data-wizset="${esc(apPort || "")}:auto" ${apPort ? "" : "disabled"}>Kein eigenes WLAN</button></div>`
+    : `<div class="warn small">Kein WLAN-Stick gefunden – der Access Point startet von selbst, sobald einer steckt.</div>`;
+  if (apPort || !wifi.length) b += `<div class="grid2"><label class="field"><span>WLAN-Name</span><input class="in" data-wiz="ssid" value="${esc(w.ssid)}" maxlength="32"></label>
+      <label class="field"><span>WLAN-Passwort (min. 8)</span><input class="in" data-wiz="passphrase" value="${esc(w.passphrase)}" minlength="8" maxlength="63"></label></div>`;
+  h += card("", b);
+
+  // 3 internet
+  const cand = ports.filter(p => p.name !== apPort);
+  b = num(3, "Internet", "Über welchen Anschluss kommt das Internet?");
+  b += `<div class="chips">${cand.map(p => `<button class="chip ${wanPorts.includes(p.name) ? "on" : ""}" data-wizset="${esc(p.name)}:${wanPorts.includes(p.name) ? "auto" : "wan"}">
+      ${svg(portIcon(p), "sm")} ${esc(p.name)}${isWifi(p) ? " (WLAN-Client)" : ""}${d.gateway?.iface === p.name ? ` <span class="tagok">hat Internet</span>` : p.ips?.length ? ` <span class="dim">${esc(p.ips[0])}</span>` : ""}</button>`).join("")}
+    <button class="chip ${wanPorts.length ? "" : "on"}" data-wizclearwan>Kein Internet (offline)</button></div>`;
+  for (const n of wanPorts.filter(n => R[n].role === "sta")) {
+    const nets = S.wifiNets[n];
+    b += `<div class="stabox"><div class="dim">${esc(n)} verbindet sich mit diesem WLAN:</div>
+      <div class="grid2"><label class="field"><span>WLAN-Name</span><input class="in" data-wizsta="${esc(n)}:ssid" value="${esc(R[n].ssid)}" maxlength="32"></label>
+      <label class="field"><span>Passwort</span><input class="in" type="password" data-wizsta="${esc(n)}:psk" value="${esc(R[n].psk)}" maxlength="63" autocomplete="new-password"></label></div>
+      <button class="btn outline" data-act="wifiScan" data-name="${esc(n)}">${svg("radar", "sm")} ${nets === null ? "Suche …" : "WLANs suchen"}</button>
+      ${nets?.length ? `<div class="wlist">${nets.map(x => `<button class="witem ${x.ssid === R[n].ssid ? "on" : ""}" data-wizssid="${esc(x.ssid)}" data-name="${esc(n)}">${bars(x.signal)}<span class="grow">${esc(x.ssid)}</span>${x.secure ? svg("lock", "sm") : ""}</button>`).join("")}</div>` : ""}</div>`;
+  }
+  b += `<label class="row sw"><div class="grow"><div>Internet an alle Netze weitergeben (NAT)</div><div class="dim">WLAN, USB-Direkt und Subnetze kommen ins Internet</div></div>
+    <span class="switch"><input type="checkbox" data-wizsw="nat" ${w.nat ? "checked" : ""}><span></span></span></label>`;
+  h += card("", b);
+
+  // 4 further ports
+  const rest = ports.filter(p => p.name !== apPort && !wanPorts.includes(p.name));
+  b = num(4, "Weitere Anschlüsse", "USB-Direkt zum PC und zusätzliche Netzwerkkarten");
+  b += rest.length ? rest.map(p => {
+    const r = role(p.name);
+    return `<div class="prow"><div class="row">${svg(isGadget(p) ? "usb" : portIcon(p))}<div class="grow"><b>${esc(p.name)}</b> ${isGadget(p) ? `<span class="pill">USB-Direkt (Micro-USB zum PC)</span>` : ""}
+        <div class="dim">${esc(facts(p))}</div></div></div>
+      <div class="segs">${isWifi(p) ? "" : segBtn(p.name, "lan", isGadget(p) ? "PC-Netz + Internet" : "Eigenes Subnetz", r)}${isWifi(p) ? "" : segBtn(p.name, "wan", "Internet", r)}
+        ${segBtn(p.name, "services", "Nur Dienste", r)}${segBtn(p.name, "off", "Aus", r)}${segBtn(p.name, "auto", "Auto", r)}</div>
+      ${r === "lan" ? `<label class="field inline"><span>Netz (Adresse von PocketAP)</span><input class="in mono" data-wizip="${esc(p.name)}" value="${esc(R[p.name].ip)}"></label>` : ""}
+      ${d.reasons?.[p.name] && JSON.stringify(R[p.name]) === JSON.stringify(d.suggestion[p.name]) ? `<div class="dim">Vorschlag: ${esc(d.reasons[p.name])}</div>` : ""}</div>`;
+  }).join("") : `<div class="dim">Keine weiteren Anschlüsse. Steckst du später eine Netzwerkkarte ein, fragt PocketAP hier nach.</div>`;
+  h += card("", b);
+
+  // 5 summary
+  const line = (icon, t, sub) => `<div class="sumline">${svg(icon, "sm")}<span class="grow">${t}</span><span class="dim mono">${esc(sub || "")}</span></div>`;
+  let sum = wanPorts.length ? wanPorts.map(n => line("globe", `Internet über <b>${esc(n)}</b>${R[n].role === "sta" ? ` (WLAN „${esc(R[n].ssid || "?")}“)` : ""}`)).join("") : line("unlink", "Kein Internet – Offline-Betrieb");
+  if (apPort) sum += line("wifi", `WLAN „<b>${esc(w.ssid)}</b>“ auf ${esc(apPort)}`, S.setup.apNet);
+  for (const [n, r] of Object.entries(R)) if (r.role === "lan") sum += line(isGadget(ports.find(p => p.name === n) || { name: n }) ? "usb" : "switch", `<b>${esc(n)}</b>: eigenes Netz mit DHCP${w.nat && wanPorts.length ? " und Internet" : ""}`, r.ip);
+  for (const [n, r] of Object.entries(R)) if (r.role === "services") sum += line("server", `<b>${esc(n)}</b>: nur Dienste (Web, SMB, Mesh)`);
+  h += card("", num(5, "Zusammenfassung") + `<div class="sum">${sum}</div>`);
+  h += `<div class="savebar"><div class="grow"><b>${esc(w.name || "Neuer Standort")}</b><div class="dim">Speichern startet PocketAP mit diesen Einstellungen</div></div>
+    ${d.setupDone ? `<button class="btn text" data-act="wizCancel">Abbrechen</button>` : ""}<button class="btn" data-act="wizSave">${svg("check", "sm")} Speichern und starten</button></div>`;
+  return h;
+}
+
+function sitesCard() {
+  if (!feat("sites")) return "";
+  const s = S.settings || {}, sites = s.sites || [];
+  return `<section class="card span2 sites"><div class="row wrap">${svg("home")}<b>Standort</b>
+    ${sites.map(x => `<button class="chip ${x.name === s.site ? "on" : ""}" data-site="${esc(x.name)}" title="${x.gatewayMac ? "Wird am Router erkannt" : ""}">${esc(x.name)}${x.gatewayMac ? " " + svg("radar", "xs") : ""}</button>`).join("")}
+    ${sites.length ? "" : `<span class="dim">noch keiner gespeichert</span>`}<div class="grow"></div>
+    <button class="btn outline" data-act="wizOpen" data-mode="edit">${svg("gear", "sm")} Assistent</button>
+    <button class="btn text" data-act="wizOpen" data-mode="new">+ Neuer Standort</button></div></section>`;
+}
+
+/** Overview/ports: first start not finished, or a network card without a role was plugged in. */
+function setupBanner(portsTab) {
+  if (!isAdmin() || !feat("sites") || !S.settings) return "";
+  if (!S.settings.setupDone) return portsTab ? "" : `<section class="card banner"><div class="row">${svg("gear")}<div class="grow"><b>PocketAP einrichten</b>
+      <div class="dim">Gerade läuft der automatische Vorschlag. Im Assistenten siehst und änderst du ihn und speicherst den Standort.</div></div>
+      <button class="btn" data-act="wizOpen" data-mode="suggest">Assistent öffnen</button></div></section>`;
+  const fresh = (S.ifaces?.ports || []).filter(p => p.role === "auto" && !isWifi(p) && ["ETHERNET", "USB"].includes(p.kind) && !(S.dismissed || []).includes(p.name));
+  return fresh.map(p => `<section class="card banner"><div class="row wrap">${svg(isGadget(p) ? "usb" : "ethernet")}<div class="grow"><b>Neuer Anschluss: ${esc(p.name)}</b>
+      <div class="dim">${esc([p.label, p.driver, p.bus === "usb" ? "USB" : ""].filter(Boolean).join(" · "))} – wofür soll er dienen?</div></div>
+      <button class="btn" data-quick="${esc(p.name)}:lan">${isGadget(p) ? "PC-Netz + Internet" : "Eigenes Subnetz"}</button>
+      <button class="btn outline" data-quick="${esc(p.name)}:wan">Internet</button>
+      <button class="btn text" data-quick="${esc(p.name)}:off">Ignorieren</button></div></section>`).join("");
+}
+
+async function quickRole(name, role) {
+  const roles = clone(S.settings.ifaceRoles || {});
+  const p = (S.ifaces?.ports || []).find(x => x.name === name);
+  roles[name] = role === "lan" ? { role, ip: p && isGadget(p) ? "192.168.7.2/24" : freeSubnet(roles, name) } : { role };
+  try {
+    const r = await api("POST", "/api/settings", { ifaceRoles: roles });
+    if (!r.changed.includes("ifaceRoles")) toast("Nicht möglich (Netz überschneidet sich?)");
+    else {
+      S.settings = r.settings; toast(`${name}: übernommen`);
+      if (S.settings.site) {  // keep the saved location up to date
+        const sites = (S.settings.sites || []).map(x => x.name === S.settings.site ? { ...x, roles } : x);
+        S.settings = (await api("POST", "/api/settings", { sites })).settings;
+      }
+      S.ifaces = await api("GET", "/api/interfaces");
+    }
+  } catch (e) { toast(e.message); }
+  render();
+}
+
+async function wizSave() {
+  const w = S.wiz;
+  if (!w.name.trim()) { toast("Bitte einen Namen für den Standort"); return; }
+  if (Object.values(w.roles).some(r => r.role === "sta" && !r.ssid)) { toast("WLAN-Name für den WLAN-Client fehlt"); return; }
+  if (w.passphrase.length < 8) { toast("WLAN-Passwort: mindestens 8 Zeichen"); return; }
+  try {
+    const r = await api("POST", "/api/setup", { name: w.name.trim(), roles: w.roles, ssid: w.ssid, passphrase: w.passphrase, nat: w.nat, remember: w.remember });
+    S.settings = r.settings; S.wiz = null; S.setup = null; S.ifaces = null;
+    toast("Gespeichert – PocketAP startet"); S.tab = "overview"; history.replaceState(null, "", "#overview");
+  } catch (e) { toast(e.message); }
+  render(); refresh(true);
+}
+
+// ------------------------------------------------------------------ network map
+const hostKey = h => h.ip || h.mac;
+const PORT_NAMES = { 21: "FTP", 22: "SSH", 23: "Telnet", 53: "DNS", 80: "HTTP", 139: "NetBIOS", 443: "HTTPS", 445: "SMB", 548: "AFP",
+  554: "RTSP", 631: "IPP", 1234: "rtl_tcp", 1883: "MQTT", 3389: "RDP", 4242: "Reticulum", 5000: "UPnP/DSM", 5001: "DSM", 5353: "mDNS",
+  7000: "AirPlay", 8008: "Cast", 8009: "Cast", 8080: "HTTP-Alt", 8123: "Home Assistant", 8443: "HTTPS-Alt", 9100: "Drucker",
+  32400: "Plex", 62078: "iPhone-Sync" };
+const WEB = { 80: "http", 8080: "http", 8123: "http", 5000: "http", 443: "https", 8443: "https", 5001: "https", 32400: "http" };
+
+/** Devices for the map: Linux has /api/devices, Android only the ping/TCP scan and the AP clients. */
+function devData() {
+  if (feat("devmap")) return S.dev;
+  const st = S.status;
+  if (!st) return null;
+  const eps = (st.endpoints || []).filter(e => !e.v6);
+  const nets = eps.map(e => ({ iface: e.name, kind: e.kind === "AP" ? "ap" : "services", label: e.kind === "AP" ? (st.ap?.ssid || "WLAN") : e.name,
+    ip: e.ip, prefix: e.prefix, cidr: `${e.ip}/${e.prefix}`, up: true }));
+  const hosts = (S.scan?.hosts || []).map(x => ({ ip: x.ip, mac: x.mac || "", hostname: x.hostname || "", openPorts: x.openPorts || [],
+    iface: nets[0]?.iface, foundBy: ["Ping/TCP"], latencyMs: x.latencyMs }));
+  return { nets, hosts, progress: S.scan?.progress ?? -1, self: { name: "PocketAP" } };
+}
+
+function mapModel(D) {
+  const nodes = [], links = [], st = S.status || {};
+  const idx = new Map(D.nets.map((n, i) => [n.iface, i]));
+  const cnt = new Map(); for (const h of D.hosts) cnt.set(h.iface, (cnt.get(h.iface) || 0) + 1);
+  nodes.push({ id: "self", kind: "self", label: D.self?.name || "PocketAP", sub: (D.self?.name || "PocketAP") === "PocketAP" ? "" : "PocketAP", icon: "pocket", r: 22, fixed: true, charge: 700, color: "var(--accent)" });
+  D.nets.forEach((n, i) => {
+    const icon = n.kind === "ap" || n.kind === "sta" ? "wifi" : n.kind === "lan" ? "switch" : n.iface.startsWith("usb") ? "usb" : "ethernet";
+    nodes.push({ id: "net:" + n.iface, kind: "net", label: n.kind === "ap" ? `WLAN ${n.label}` : `${n.iface} · ${n.label}`, sub: n.cidr,
+      icon, r: 15, color: groupColor(i), parent: "self", charge: 500, dim: !n.up });
+    links.push({ s: "self", t: "net:" + n.iface, w: 4, dist: 110 + Math.min(160, 8 * (cnt.get(n.iface) || 0)), strength: .8, kind: "trunk", color: groupColor(i) });
+  });
+  const gw = D.hosts.find(h => h.gateway);
+  for (const h of D.hosts) {
+    const k = hostKey(h);
+    if (!k) continue;
+    const gi = idx.get(h.iface) ?? -1, type = guessType(h);
+    const traffic = Math.log2(1 + (h.dns || 0) / 4) + (h.wifi?.rx != null ? Math.log10(1 + ((h.wifi.rx || 0) + (h.wifi.tx || 0)) / 1e6) : 0);
+    const w = 1.2 + Math.min(5, traffic);
+    nodes.push({ id: "dev:" + k, kind: h.gateway ? "router" : "dev", label: devName(h), sub: h.ip || h.mac, icon: TYPES[type][1],
+      r: h.gateway ? 14 : 10, color: gi >= 0 ? groupColor(gi) : "#8e9aa8", parent: gi >= 0 ? "net:" + h.iface : "self", charge: 170 });
+    links.push({ s: gi >= 0 ? "net:" + h.iface : "self", t: "dev:" + k, w, dist: 60 + Math.min(70, 9 * Math.sqrt(cnt.get(h.iface) || 1)) + Math.min(30, w * 4), strength: .6, kind: "dev", color: gi >= 0 ? groupColor(gi) : "" });
+  }
+  if (st.upstream && st.upstream !== "offline" || gw) {
+    const up = D.nets.find(n => n.kind === "wan" || n.kind === "sta");
+    nodes.push({ id: "inet", kind: "inet", label: "Internet", icon: "globe", r: 17, color: "#8e9aa8", charge: 500, parent: gw ? "dev:" + hostKey(gw) : "self" });
+    links.push({ s: gw ? "dev:" + hostKey(gw) : up ? "net:" + up.iface : "self", t: "inet", w: 3, dist: 90, kind: "trunk", dash: !gw });
+  }
+  return { nodes, links };
+}
+
+function mapView() {
+  const D = devData();
+  if (!D) return card("", `<div class="dim">Lade …</div>`);
+  const sel = S.sel && D.hosts.find(h => "dev:" + hostKey(h) === S.sel);
+  let h = `<section class="card mapcard"><div class="card-h">${svg("graph")}<h2>Netzkarte</h2>
+      <span class="dim">${D.hosts.length} Geräte · ${D.nets.length} Netze</span><div class="grow"></div>
+      <button class="btn ${D.progress >= 0 ? "outline" : ""}" data-act="devScan" ${D.progress >= 0 ? "disabled" : ""}>${svg("radar", "sm")} ${D.progress >= 0 ? `${D.progress} %` : "Erkennen"}</button></div>
+    ${D.progress >= 0 ? `<progress max="100" value="${D.progress}"></progress>` : ""}
+    <div id="mapHost" class="maphost"></div>
+    <div class="legend">${D.nets.map((n, i) => `<span><i style="background:${groupColor(i)}"></i>${esc(n.kind === "ap" ? `WLAN ${n.label}` : n.iface)}</span>`).join("")}
+      <span class="dim">Ziehen, Zoomen · Zeigen hebt Verbindungen hervor · Linienstärke = Verkehr</span></div></section>`;
+  h += `<div class="mapside">${sel ? deviceCard(sel, D) : scanCard(D)}</div>`;
+  h += `<section class="card span2"><div class="card-h">${svg("list")}<h2>Alle Geräte</h2><div class="grow"></div>
+      <label class="search">${svg("search", "sm")}<input class="in" id="devSearch" placeholder="Name, IP, MAC, Hersteller" value="${esc(S.devFilter)}"></label></div>
+    <div id="devlist">${deviceRows(D)}</div></section>`;
+  return h;
+}
+
+function scanCard(D) {
+  if (!S.scanNets) S.scanNets = new Set(D.nets.filter(n => ["ap", "lan", "services"].includes(n.kind)).map(n => n.iface));
+  const nets = D.nets.map((n, i) => `<button class="chip ${S.scanNets.has(n.iface) ? "on" : ""}" data-scannet="${esc(n.iface)}" ${feat("devmap") ? "" : "disabled"}>
+      <i class="dotc" style="background:${groupColor(i)}"></i>${esc(n.kind === "ap" ? `WLAN ${n.label}` : n.iface)} <span class="dim">${esc(n.cidr || "")}</span></button>`).join("");
+  return card("Geräte-Erkennung", `<div class="dim">${feat("devmap") ? "Wie PocketNETScan: ARP-Scan, Namen über mDNS/Bonjour, NetBIOS, UPnP und DNS, Hersteller aus der MAC, offene Ports."
+      : "Ping und TCP im Netz des Access Points."}</div>
+    <div class="dim" style="margin:10px 0 4px">Netze</div><div class="chips">${nets || `<span class="dim">Kein aktives Netz – erst PocketAP starten.</span>`}</div>
+    ${D.nets.some(n => (n.kind === "wan" || n.kind === "other") && S.scanNets.has(n.iface)) ? `<div class="warn small">Fremdes Netz gewählt: nur scannen, wenn du darfst.</div>` : ""}
+    <button class="btn wide" data-act="devScan" ${D.progress >= 0 || !D.nets.length ? "disabled" : ""}>${svg("radar", "sm")} ${D.progress >= 0 ? `Erkenne … ${D.progress} %` : "Geräte erkennen"}</button>
+    ${D.scanned ? `<div class="dim" style="margin-top:6px">Letzter Scan: ${fmtTime(D.scanned)} (${esc((D.scannedNets || []).join(", "))})</div>` : ""}
+    <div class="dim" style="margin-top:6px">Tipp: Ein Gerät in der Karte oder Liste antippen für Details.</div>`, { icon: "radar" });
+}
+
+function deviceCard(h, D) {
+  const t = TYPES[guessType(h)], net = D.nets.find(n => n.iface === h.iface), gi = D.nets.indexOf(net);
+  const names = [["DHCP", h.dhcpName], ["mDNS", h.mdns], ["NetBIOS", h.netbios && `${h.netbios}${h.workgroup ? ` (${h.workgroup})` : ""}`],
+    ["UPnP", h.upnp?.name && `${h.upnp.name}${h.upnp.model ? ` · ${h.upnp.model}` : ""}`], ["DNS", h.hostname]].filter(x => x[1]);
+  const tr = (S.logs?.traffic || []).find(x => x.ip === h.ip);
+  const ports = (h.openPorts || []).map(p => WEB[p] && h.ip ? `<a class="chip" href="${WEB[p]}://${h.ip}${[80, 443].includes(p) ? "" : ":" + p}/" target="_blank" rel="noopener">${p} ${esc(PORT_NAMES[p] || "")} ${svg("open", "xs")}</a>`
+    : `<span class="chip">${p} ${esc(PORT_NAMES[p] || "")}</span>`).join("");
+  let b = `<div class="devhead"><div class="devicon" style="--nc:${gi >= 0 ? groupColor(gi) : "#8e9aa8"}">${svg(t[1])}</div>
+      <div class="grow"><div class="big2">${esc(devName(h))}</div><div class="dim">${esc(t[0])}${h.vendor ? " · " + esc(h.vendor) : ""}</div></div>
+      <button class="icon" data-act="unsel" title="Schliessen">${svg("x")}</button></div>`;
+  if (h.ip) b += copyRow("IP-Adresse", h.ip);
+  if (h.mac) b += copyRow("MAC-Adresse" + (h.randomMac ? " (private, zufällige MAC)" : ""), h.mac);
+  b += `<div class="kvs">${kv("Netz", net ? esc(`${net.kind === "ap" ? "WLAN " + net.label : net.iface} · ${net.cidr || ""}`) : "")}
+    ${kv("Gefunden über", esc((h.foundBy || []).join(", ")))}${names.map(([k, v]) => kv(k, esc(v))).join("")}
+    ${h.wifi ? kv("WLAN-Signal", `${h.wifi.signal != null ? bars(h.wifi.signal) + ` ${h.wifi.signal} dBm` : "–"}`) : ""}
+    ${h.wifi?.connected != null ? kv("Verbunden seit", fmtDur(h.wifi.connected)) : ""}
+    ${h.wifi?.rx != null ? kv("Daten", `↓ ${fmtSize(h.wifi.tx || 0)} · ↑ ${fmtSize(h.wifi.rx || 0)}`) : ""}
+    ${h.wifi?.rate ? kv("Rate", esc(h.wifi.rate)) : ""}
+    ${tr ? kv("DNS-Anfragen", `${tr.requests} (${tr.blocked} blockiert)`) : ""}</div>`;
+  if (tr?.top?.length) b += `<div class="dim" style="margin-top:6px">Häufigste Domains</div><div class="small">${tr.top.map(x => `${esc(x.host)} (${x.count})`).join(", ")}</div>`;
+  b += `<div class="dim" style="margin-top:10px">Offene Ports</div><div class="chips">${ports || `<span class="dim">${h.openPorts ? "keine gefunden" : "noch nicht geprüft"}</span>`}</div>`;
+  b += `<div class="row wrap" style="margin-top:8px">${feat("devmap") && h.ip ? `<button class="btn outline" data-act="probe" data-ip="${esc(h.ip)}">${svg("search", "sm")} Ports prüfen</button>` : ""}
+    ${feat("devmap") && h.mac ? `<button class="btn outline" data-act="wol" data-mac="${esc(h.mac)}" data-iface="${esc(h.iface || "")}">${svg("bolt", "sm")} Wake-on-LAN</button>` : ""}</div>`;
+  return card("", b, { cls: "devcard" });
+}
+
+function deviceRows(D) {
+  const q = S.devFilter.trim().toLowerCase();
+  const rows = D.hosts.filter(h => !q || [devName(h), h.ip, h.mac, h.vendor, h.hostname, h.mdns, h.netbios, TYPES[guessType(h)][0]].join(" ").toLowerCase().includes(q));
+  if (!rows.length) return `<div class="dim" style="padding:10px 2px">${D.hosts.length ? "Nichts gefunden." : "Noch keine Geräte – „Geräte erkennen“ starten."}</div>`;
+  return `<div class="dtable">${rows.map(h => {
+    const gi = D.nets.findIndex(n => n.iface === h.iface), t = TYPES[guessType(h)], id = "dev:" + hostKey(h);
+    return `<button class="drow ${S.sel === id ? "on" : ""}" data-dev="${esc(id)}"><span class="devicon sm" style="--nc:${gi >= 0 ? groupColor(gi) : "#8e9aa8"}">${svg(t[1])}</span>
+      <span class="c1"><b>${esc(devName(h))}</b><span class="dim">${esc(t[0])}${h.vendor ? " · " + esc(h.vendor) : ""}</span></span>
+      <span class="c2 mono">${esc(h.ip || "–")}</span><span class="c3 mono dim">${esc(h.mac || "")}</span>
+      <span class="c4 dim">${h.wifi?.signal != null ? bars(h.wifi.signal) : ""}${(h.openPorts || []).length ? ` ${h.openPorts.length} Ports` : ""}</span></button>`;
+  }).join("")}</div>`;
+}
+
+let mapSig = "";
+function mountMap() {
+  const host = document.getElementById("mapHost");
+  if (!host) return;
+  if (!S.graph) S.graph = new Graph({
+    onSelect: id => { S.sel = id && id.startsWith("dev:") ? id : null; render(); },
+    onBusy: b => { S.busy = b; },
+  });
+  host.appendChild(S.graph.el);
+  const D = devData();
+  if (!D) return;
+  const m = mapModel(D);
+  const sig = JSON.stringify([m.nodes.map(n => [n.id, n.label, n.icon, n.color, n.dim]), m.links.map(l => [l.s, l.t, Math.round(l.w * 2)])]);
+  if (sig !== mapSig) { mapSig = sig; S.graph.update(m); }
+  S.graph.select(S.sel);
+  if (!S.graph.userView) S.graph.fit();
 }
 
 function files() {
@@ -291,55 +712,6 @@ function usersCard() {
     <label class="field"><span>Anzeigename (optional, auch im Mesh)</span><input class="in" name="display" maxlength="40"></label>
     <label class="field"><span>Passwort (min. 8 Zeichen)</span><input class="in" name="password" type="password" minlength="8" autocomplete="new-password" required></label>
     <button class="btn" type="submit">Benutzer anlegen</button></form>`);
-}
-
-const ROLE_NAMES = [["auto", "Automatisch"], ["ap", "WLAN-Access-Point"], ["wan", "Internet (WAN/Uplink)"],
-  ["lan", "Eigenes Netz (DHCP + NAT)"], ["services", "Nur Dienste anbieten"], ["off", "Nicht verwenden"]];
-
-function rolesCard(d) {
-  if (!d.roles || !d.ports?.length) return "";
-  const rows = d.ports.map(p => {
-    const draft = S.roleDraft[p.name];
-    const role = draft?.role ?? p.role, ip = draft?.ip ?? p.roleIp;
-    const opts = ROLE_NAMES.filter(([v]) => v !== "ap" || p.kind === "WIFI" || p.role === "ap");
-    return `<div style="margin:10px 0"><b>${esc(p.name)}</b> <span class="dim">${esc(p.label)}${p.up ? "" : " · down"}${p.ips?.length ? " · " + esc(p.ips.join(", ")) : ""}</span>
-      <select class="in" style="margin-top:4px" data-role="${esc(p.name)}">${opts.map(([v, l]) => `<option value="${v}" ${v === role ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-      ${role === "lan" ? `<label class="field"><span>Adresse von PocketAP in diesem Netz (privat, z. B. 10.7.0.1/24)</span><input class="in mono" data-roleip="${esc(p.name)}" value="${esc(ip)}"></label>` : ""}</div>`;
-  }).join("");
-  return card("Netzwerk-Anschlüsse", `<div class="dim">Pro Anschluss wählen: Access Point, Internet-Uplink (WAN), eigenes Netz mit DHCP und NAT
-      (z. B. eth1 als LAN für weitere Geräte) oder nur Dienste (Web, SMB, Mesh). „Automatisch“ = bisheriges Verhalten.</div>
-    ${rows}<div class="row"><button class="btn" data-act="saveRoles" ${Object.keys(S.roleDraft).length ? "" : "disabled"}>Übernehmen</button>
-    <span class="dim">Startet PocketAP neu.</span></div>`);
-}
-
-function devices() {
-  const st = S.status, d = S.ifaces;
-  let h = "";
-  if (d) h += rolesCard(d);
-  if (d) {
-    const byName = new Map();
-    d.interfaces.filter(n => n.kind !== "OTHER").forEach(n => { if (!byName.has(n.name)) byName.set(n.name, []); byName.get(n.name).push(n); });
-    h += card("Schnittstellen & USB", [...byName.values()].map(g => { const n = g[0];
-      return `<div class="row"><div class="grow"><b>${esc(n.label)} · ${esc(n.name)}</b>${g.map(a => `<div class="dim mono">${esc(a.ip.split("%")[0])}/${a.prefix}</div>`).join("")}${n.up ? "" : `<div class="dim">(down)</div>`}</div>
-       <div class="dim ${n.served ? "good" : ""}">${n.served ? "Dienste aktiv" : "–"}</div></div>`; }).join("") +
-      `<div class="sep"></div><div class="dim">USB-Geräte</div>` +
-      (d.usb.length ? d.usb.map(u => `<div class="small">• ${esc(u.name || "Unbekannt")} (${esc(u.ids)})</div>`).join("") : `<div class="small">Keine angeschlossen</div>`));
-  }
-  const cl = st?.ap?.clientList || [];
-  h += card("Verbundene Geräte (WLAN)", cl.length ? cl.map(c => `<div class="row"><div class="grow"><b>${esc(c.name || c.ip || c.mac)}</b>
-     <div class="dim">${esc([c.ip, c.mac].filter(Boolean).join(" · "))}</div></div></div>`).join("") : `<div class="dim">Keine</div>`);
-  const sc = S.scan || { progress: -1, hosts: [] };
-  const eps = (st?.endpoints || []).filter(e => !e.v6);
-  h += card("Netzwerkscan", `<button class="btn" data-act="scan" ${!eps.length || sc.progress >= 0 ? "disabled" : ""}>${sc.progress >= 0 ? `Scanne … ${sc.progress}%` : "Netz scannen"}</button>
-    ${sc.progress >= 0 ? `<progress max="100" value="${sc.progress}"></progress>` : ""}
-    <div class="dim" style="margin-top:6px">${eps.length ? "Scannt das IPv4-Subnetz des Access Points (IPv6-Netze sind zu gross)." : "Erst PocketAP starten."}</div>
-    ${sc.hosts.map(x => `<div style="margin-top:8px"><b>${esc(x.ip)}${x.hostname ? " · " + esc(x.hostname) : ""}</b> <span class="dim">(${x.latencyMs} ms)</span>
-      <div class="small ${x.openPorts.some(p => [21, 23, 445, 3389].includes(p)) ? "warn" : ""}">${x.openPorts.length ? x.openPorts.join(", ") : "keine offenen Ports"}</div></div>`).join("")}`);
-  const tr = S.logs?.traffic || [];
-  h += card("DNS-Anfragen pro Gerät", tr.length ? tr.map(t => `<div style="margin-bottom:8px"><b>${esc(t.ip)}</b>
-     <div class="small">${t.requests} Anfragen · ${t.blocked} blockiert</div>
-     <div class="dim">Top: ${t.top.map(x => `${esc(x.host)} (${x.count})`).join(", ")}</div></div>`).join("") : `<div class="dim">Noch keine Anfragen.</div>`);
-  return h;
 }
 
 function mesh() {
@@ -452,12 +824,30 @@ function confirmDialog(text, action, run) {
 }
 
 // ------------------------------------------------------------------ main render
-// [id, label, icon, roles allowed, feature]
+// [id, label, icon, roles allowed, feature, subtitle]
 const TABS = [
-  ["overview", "Übersicht", "home", "admin"], ["files", "Dateien", "folder", "admin user files"], ["security", "Sicherheit", "shield", "admin"],
-  ["devices", "Geräte", "devices", "admin"], ["mesh", "Mesh", "hub", "admin user", "mesh"], ["log", "Log", "list", "admin"],
+  ["overview", "Start", "home", "admin", null, "Status, WLAN und Zugriff"],
+  ["setup", "Einrichtung", "gear", "admin", null, "Standort einrichten – PocketAP schlägt alles vor", true],
+  ["ports", "Netzwerk", "ports", "admin", null, "Woher kommt das Internet, wo hängen die Geräte"],
+  ["map", "Geräte", "graph", "admin", null, "Alle Geräte in den Netzen von PocketAP"],
+  ["files", "Dateien", "folder", "admin user files", null, "Gemeinsame Freigabe", false, true],
+  ["security", "Sicherheit", "shield", "admin", null, "Blocking, Benutzer und Zugriff", false, true],
+  ["mesh", "Mesh", "hub", "admin user", "mesh", "Reticulum und LXMF-Chat", false, true],
+  ["log", "Log", "list", "admin", null, "DNS-Anfragen und Ereignisse", false, true],
+  ["more", "Mehr", "more", "admin", null, "Dateien, Sicherheit, Mesh und Log"],
 ];
-const visibleTabs = () => TABS.filter(t => t[3].split(" ").includes(S.me.role) && (!t[4] || feat(t[4])));
+const SHORT = {};
+const allowedTabs = () => TABS.filter(t => t[3].split(" ").includes(S.me.role) && (!t[4] || feat(t[4])));
+// admins see four main entries, the rest sits behind "Mehr"; other users see their few tabs directly
+const visibleTabs = () => allowedTabs().filter(t => !t[6] && (!isAdmin() || !t[7]));
+const navTab = () => isAdmin() && TABS.find(t => t[0] === S.tab)?.[7] ? "more" : S.tab;
+
+function moreView() {
+  const unread = (S.conv || []).reduce((n, c) => n + c.unread, 0);
+  return `<section class="card morelist">${allowedTabs().filter(t => t[7]).map(([id, label, icon, , , sub]) => `<button class="moreitem" data-tab="${id}">
+    <span class="pico">${svg(icon)}</span><span class="grow"><b>${esc(label)}</b><span class="dim">${esc(sub)}</span></span>
+    ${id === "mesh" && unread ? `<span class="badge">${unread}</span>` : ""}<span class="dim">›</span></button>`).join("")}</section>`;
+}
 
 function loginView() {
   const android = S.info?.platform === "android";
@@ -474,21 +864,32 @@ function render() {
   const app = $app();
   if (!S.me) return;
   if (!S.me.role) { app.innerHTML = loginView(); return; }
+  if (S.busy) return; // dragging in the map or the port editor
   const a = document.activeElement;
   if (a && app.contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type !== "checkbox") || a.tagName === "SELECT")) return; // don't disturb typing
   const tabs = visibleTabs();
-  if (!tabs.find(t => t[0] === S.tab)) S.tab = tabs[0][0];
-  const view = { overview, files, security, devices, mesh, log: logs }[S.tab]();
+  if (!allowedTabs().find(t => t[0] === S.tab) || S.tab === "setup" && !feat("sites")) S.tab = tabs[0][0];
+  const cur = allowedTabs().find(t => t[0] === S.tab);
+  const view = { overview, setup: setupView, ports, map: mapView, files, security, mesh, log: logs, more: moreView }[S.tab]();
   const unread = (S.conv || []).reduce((n, c) => n + c.unread, 0);
+  const [stTxt, stCls] = STATE[S.status?.state] || ["", "dim"];
   const y = window.scrollY;
-  app.innerHTML = `<div class="shell"><header class="top"><h1>PocketAP</h1>
+  const mainCls = S.tab === "setup" ? "wizard" : ["files", "log"].includes(S.tab) || (S.tab === "mesh" && S.chatPeer !== null) ? "wide" : S.tab === "map" ? "mapgrid" : S.tab === "ports" ? "netw" : S.tab === "more" ? "wizard" : "cols";
+  const navItems = (cls) => tabs.map(([id, label, icon]) => `<button class="${cls} ${id === navTab() ? "on" : ""}" data-tab="${id}" title="${esc(label)}">
+      <span class="pill">${svg(icon)}${(id === "mesh" || id === "more" && isAdmin()) && unread ? `<span class="badge">${unread}</span>` : ""}</span><span class="lbl">${esc(label)}</span><span class="lbs">${esc(SHORT[label] || label)}</span></button>`).join("");
+  app.innerHTML = `<div class="shell">
+    <aside class="side"><div class="brand"><img src="icon.svg" alt=""><div><b>PocketAP</b><span>${esc(S.info?.version || "")} · ${S.info?.platform === "linux" ? "Linux" : "Android"}</span></div></div>
+      <nav>${navItems("nav")}</nav>
+      <div class="sidefoot">${isAdmin() ? `<span class="spill ${stCls}"><i></i>${esc(stTxt)}</span>` : ""}<span class="dim">${esc(S.me.user || S.me.role)}</span></div></aside>
+    <div class="page"><header class="top">${navTab() === "more" && S.tab !== "more" ? `<button class="icon back" data-tab="more" title="Zurück">${svg("back")}</button>` : `<img class="mlogo" src="icon.svg" alt="">`}<div class="ttl"><h1>${esc(cur[1])}</h1><div class="sub">${esc(cur[5] || "")}</div></div>
+      ${isAdmin() && S.status ? `<span class="spill ${stCls}" title="${esc(S.status.upstream || "")}"><i></i>${esc(stTxt)}</span>` : ""}
       <button class="icon" data-act="settings" title="Einstellungen">${svg("gear")}</button>
-      ${S.me.role === "admin" && (S.status?.state === "RUNNING" || S.status?.state === "STARTING") ? `<button class="icon" data-act="stop" title="Stoppen" style="color:var(--bad)">${svg("power")}</button>` : ""}
-    </header><main class="${["files", "log"].includes(S.tab) || (S.tab === "mesh" && S.chatPeer !== null) ? "wide" : "cols"}">${view}</main></div>
-    ${tabs.length > 1 ? `<nav class="bottom"><div class="wrap">${tabs.map(([id, label, icon]) => `<button class="${id === S.tab ? "on" : ""}" data-tab="${id}">
-      <span class="pill">${svg(icon)}</span>${id === "mesh" && unread ? `<span class="badge">${unread}</span>` : ""}${label}</button>`).join("")}</div></nav>` : ""}
+      ${isAdmin() && isRunning() ? `<button class="icon" data-act="stop" title="Stoppen" style="color:var(--bad)">${svg("power")}</button>` : ""}
+    </header><main class="${mainCls}">${view}</main></div>
+    ${tabs.length > 1 ? `<nav class="bottom"><div class="wrap">${navItems("bn")}</div></nav>` : ""}</div>
     ${typeof S.dialog === "function" ? S.dialog() : S.dialog || ""}`;
   window.scrollTo(0, y);
+  if (S.tab === "map") mountMap();
 }
 
 // ------------------------------------------------------------------ data
@@ -498,8 +899,15 @@ async function refresh(full) {
     if (S.me.role === "admin") {
       const jobs = [api("GET", "/api/status").then(x => S.status = x)];
       if (full || !S.settings) jobs.push(api("GET", "/api/settings").then(x => S.settings = x));
-      if (S.tab === "devices" || S.tab === "overview" && !S.ifaces) jobs.push(api("GET", "/api/interfaces").then(x => S.ifaces = x), api("GET", "/api/scan").then(x => S.scan = x));
-      if (S.tab === "log" || S.tab === "devices") jobs.push(api("GET", "/api/logs").then(x => S.logs = x));
+      S.tick = (S.tick || 0) + 1;
+      if (S.tab === "ports" && (full || !S.ifaces || S.tick % 4 === 0) || S.tab === "overview" && (!S.ifaces || S.tick % 4 === 0))
+        jobs.push(api("GET", "/api/interfaces").then(x => S.ifaces = x));
+      if (S.tab === "setup" && !S.wiz && feat("sites")) jobs.push(api("GET", "/api/setup").then(x => { S.setup = x; wizInit("suggest"); }));
+      if (S.tab === "map") {
+        if (feat("devmap")) jobs.push(api("GET", "/api/devices").then(x => S.dev = x));
+        else jobs.push(api("GET", "/api/scan").then(x => S.scan = x));
+      }
+      if (S.tab === "log" || S.tab === "map") jobs.push(api("GET", "/api/logs").then(x => S.logs = x));
       if (S.tab === "security") jobs.push(api("GET", "/api/users").then(x => S.users = x.users));
       await Promise.all(jobs);
     }
@@ -544,17 +952,57 @@ async function upload(list) {
   await loadFiles(S.path); render();
 }
 
+async function saveRoles() {
+  const roles = {};
+  const known = new Set((S.ifaces?.ports || []).map(p => p.name));
+  // roles of ports that are not plugged in right now (USB sticks) are kept
+  for (const [n, r] of Object.entries(S.settings?.ifaceRoles || {})) if (!known.has(n)) roles[n] = r;
+  for (const p of S.ifaces?.ports || []) {
+    const e = eff(p);
+    if (e.role === "auto") continue;
+    roles[p.name] = e.role === "lan" ? { role: "lan", ip: e.ip.trim() } : e.role === "sta" ? { role: "sta", ssid: e.ssid, psk: e.psk } : { role: e.role };
+  }
+  try {
+    const r = await api("POST", "/api/settings", { ifaceRoles: roles });
+    if (!r.changed.includes("ifaceRoles")) {
+      toast("Ungültig: nur ein eigenes WLAN, Netze privat ohne Überschneidung, WLAN-Client mit Name");
+    } else {
+      S.roleDraft = {}; S.portSel = null; toast("Übernommen – PocketAP startet neu");
+      S.ifaces = await api("GET", "/api/interfaces");
+    }
+    S.settings = r.settings;
+  } catch (e) { toast(e.message); }
+  render();
+}
+
 // ------------------------------------------------------------------ events
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-act],[data-tab],[data-copy],[data-path],[data-del],[data-style],[data-mode],[data-logtab],[data-chat],[data-confirm]");
+  const t = ev.target.closest("[data-wizset],[data-wizclearwan],[data-wizssid],[data-site],[data-quick],[data-act],[data-tab],[data-copy],[data-path],[data-del],[data-style],[data-mode],[data-logtab],[data-chat],[data-confirm],[data-port],[data-setrole],[data-dev],[data-scannet],[data-pickssid]");
   if (!t) return;
   if (t.dataset.act === "closeDialog" && ev.target.closest("[data-stop]") && !ev.target.closest('button[data-act="closeDialog"]')) return;
   if (t.tagName === "A" && t.dataset.path === undefined) return;
   ev.preventDefault();
   const d = t.dataset;
-  if (d.tab) { S.tab = d.tab; S.chatPeer = null; window.scrollTo(0, 0); render(); refresh(true); return; }
+  if (d.tab) { S.tab = d.tab; S.chatPeer = null; S.portSel = null; history.replaceState(null, "", "#" + d.tab); window.scrollTo(0, 0); render(); refresh(true); return; }
   if (d.copy !== undefined) return copy(d.copy);
   if (d.path !== undefined) { await loadFiles(d.path); render(); return; }
+  if (d.wizset) { const [n, r] = d.wizset.split(":"); if (n) wizSet(n, r); render(); return; }
+  if (d.wizclearwan !== undefined) { for (const [n, r] of Object.entries(S.wiz.roles)) if (["wan", "sta"].includes(r.role)) delete S.wiz.roles[n]; render(); return; }
+  if (d.wizssid !== undefined) { S.wiz.roles[d.name].ssid = d.wizssid; render(); return; }
+  if (d.quick) { const [n, r] = d.quick.split(":"); if (r === "off" && !confirm(`${n} ignorieren? (später unter Anschlüsse änderbar)`)) return; await quickRole(n, r); return; }
+  if (d.site) {
+    const n = d.site;
+    if (n === S.settings?.site) return;
+    confirmDialog(`Standort „${n}“ laden? PocketAP startet mit dessen Einstellungen neu.`, "Laden", async () => {
+      try { S.settings = (await api("POST", "/api/sites/activate", { name: n })).settings; S.ifaces = null; toast(`„${n}“ geladen`); } catch (e) { toast(e.message); }
+    });
+    render(); return;
+  }
+  if (d.port) { S.portSel = S.portSel === d.port ? null : d.port; render(); if (S.portSel) document.getElementById("sheet")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); return; }
+  if (d.setrole) { const [n, r] = d.setrole.split(":"); assignRole(n, r); return; }
+  if (d.dev) { S.sel = S.sel === d.dev ? null : d.dev; S.graph?.select(S.sel); render(); return; }
+  if (d.scannet) { S.scanNets.has(d.scannet) ? S.scanNets.delete(d.scannet) : S.scanNets.add(d.scannet); render(); return; }
+  if (d.pickssid !== undefined) { S.roleDraft[d.name] = { ...eff(S.ifaces.ports.find(p => p.name === d.name)), ssid: d.pickssid }; render(); return; }
   if (d.del) {
     const p = d.del;
     confirmDialog(`„${p.split("/").pop()}“ löschen?`, "Löschen", async () => {
@@ -608,18 +1056,20 @@ document.addEventListener("click", async ev => {
       if (pw) { try { S.users = (await api("POST", "/api/users", { name: d.name, password: pw })).users; toast("Passwort geändert"); } catch (e) { toast(e.message); } render(); }
       break;
     }
-    case "saveRoles": {
-      const roles = {};
-      for (const p of S.ifaces?.ports || []) {
-        const dr = S.roleDraft[p.name] || {}, role = dr.role ?? p.role, ip = dr.ip ?? p.roleIp;
-        if (role !== "auto") roles[p.name] = role === "lan" ? { role, ip: ip.trim() } : { role };
-      }
-      try {
-        const r = await api("POST", "/api/settings", { ifaceRoles: roles });
-        if (!r.changed.includes("ifaceRoles")) toast("Ungültig: nur ein Access Point, LAN-Netz privat (z. B. 10.7.0.1/24) und ohne Überschneidung");
-        else { S.roleDraft = {}; toast("Übernommen"); S.ifaces = await api("GET", "/api/interfaces"); }
-        S.settings = r.settings;
-      } catch (e) { toast(e.message); }
+    case "saveRoles": await saveRoles(); break;
+    case "wizOpen":
+      S.wiz = null; S.tab = "setup"; history.replaceState(null, "", "#setup"); render();
+      try { S.setup = await api("GET", "/api/setup"); wizInit(d.mode); } catch (e) { toast(e.message); }
+      render(); break;
+    case "wizCancel": S.wiz = null; S.tab = "ports"; render(); refresh(true); break;
+    case "wizSave": await wizSave(); break;
+    case "dropRoles": S.roleDraft = {}; render(); break;
+    case "unselPort": S.portSel = null; render(); break;
+    case "reloadPorts": S.ifaces = await api("GET", "/api/interfaces").catch(e => (toast(e.message), S.ifaces)); render(); break;
+    case "wifiScan": {
+      S.wifiNets[d.name] = null; render();
+      try { S.wifiNets[d.name] = (await api("GET", `/api/wifi/networks?iface=${encodeURIComponent(d.name)}`)).networks; }
+      catch (e) { S.wifiNets[d.name] = []; toast(e.message); }
       render(); break;
     }
     case "saveBlocklist": await setSetting("customBlocklist", document.getElementById("customBlocklist").value); toast("Sperrliste übernommen"); break;
@@ -628,7 +1078,18 @@ document.addEventListener("click", async ev => {
       if (n) { await api("POST", `/api/mkdir?path=${encodeURIComponent((S.path ? S.path + "/" : "") + n)}`).catch(e => toast(e.message)); await loadFiles(S.path); render(); }
       break;
     }
-    case "scan": S.scan = await api("POST", "/api/scan", {}).catch(e => (toast(e.message), S.scan)); render(); break;
+    case "devScan":
+      if (feat("devmap")) S.dev = await api("POST", "/api/devices/scan", { ifaces: [...(S.scanNets || [])] }).catch(e => (toast(e.message), S.dev));
+      else S.scan = await api("POST", "/api/scan", {}).catch(e => (toast(e.message), S.scan));
+      render(); break;
+    case "unsel": S.sel = null; S.graph?.select(null); render(); break;
+    case "probe": {
+      t.disabled = true; toast("Prüfe Ports …");
+      try { const r = await api("POST", "/api/devices/probe", { ip: d.ip }); toast(`${r.openPorts.length} offene Ports`); S.dev = await api("GET", "/api/devices"); }
+      catch (e) { toast(e.message); }
+      render(); break;
+    }
+    case "wol": await api("POST", "/api/devices/wol", { mac: d.mac, iface: d.iface }).then(() => toast("Magic Packet gesendet")).catch(e => toast(e.message)); break;
     case "announce": await api("POST", "/api/mesh/announce").catch(e => toast(e.message)); toast("Announce gesendet"); break;
     case "newChat": S.chatPeer = ""; S.chat = { messages: [] }; render(); break;
     case "closeChat": S.chatPeer = null; render(); refresh(); break;
@@ -646,14 +1107,26 @@ document.addEventListener("click", async ev => {
   }
 });
 
+document.addEventListener("input", ev => {
+  if (ev.target.id === "devSearch") {
+    S.devFilter = ev.target.value;
+    const D = devData(), box = document.getElementById("devlist");
+    if (D && box) box.innerHTML = deviceRows(D);
+  }
+});
+
 document.addEventListener("change", ev => {
   const t = ev.target;
   if (t.dataset.upload !== undefined) return upload([...t.files]);
-  if (t.dataset.role || t.dataset.roleip) {
-    const n = t.dataset.role || t.dataset.roleip;
-    S.roleDraft[n] = { ...S.roleDraft[n], [t.dataset.role ? "role" : "ip"]: t.value };
-    if (t.dataset.role && t.value === "lan" && !(S.roleDraft[n].ip ?? S.ifaces.ports.find(p => p.name === n)?.roleIp))
-      S.roleDraft[n].ip = `10.${7 + S.ifaces.ports.findIndex(p => p.name === n)}.0.1/24`;
+  if (t.dataset.wiz) { S.wiz[t.dataset.wiz] = t.value; t.blur(); render(); return; }
+  if (t.dataset.wizsw) { S.wiz[t.dataset.wizsw] = t.checked; render(); return; }
+  if (t.dataset.wizip) { S.wiz.roles[t.dataset.wizip].ip = t.value.trim(); t.blur(); render(); return; }
+  if (t.dataset.wizsta) { const [n, f] = t.dataset.wizsta.split(":"); S.wiz.roles[n][f] = t.value; t.blur(); render(); return; }
+  if (t.dataset.rolefield) {
+    const [n, f] = t.dataset.rolefield.split(":");
+    if (f === "role") { t.blur(); assignRole(n, t.value); return; }
+    const p = S.ifaces.ports.find(x => x.name === n);
+    S.roleDraft[n] = { ...eff(p), [f]: t.value };
     t.blur(); render(); return;
   }
   const key = t.dataset.set;
@@ -665,7 +1138,8 @@ document.addEventListener("change", ev => {
 
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape" && S.dialog) { S.dialog = null; render(); return; }
-  if (ev.key === "Enter" && ev.target.tagName === "INPUT" && ev.target.dataset.set) ev.target.blur();
+  if (ev.key === "Escape" && S.portSel) { S.portSel = null; render(); return; }
+  if (ev.key === "Enter" && ev.target.tagName === "INPUT" && (ev.target.dataset.set || ev.target.dataset.rolefield || ev.target.dataset.wiz || ev.target.dataset.wizip || ev.target.dataset.wizsta)) ev.target.blur();
   if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey) && ev.target.id === "chatText") document.querySelector('[data-act="send"]')?.click();
 });
 
@@ -688,6 +1162,7 @@ document.addEventListener("submit", async ev => {
     S.conv = S.peers = S.chat = S.meshSt = S.users = null; S.chatPeer = null;
     document.activeElement?.blur();
     await refresh(true);
+    if (isAdmin() && feat("sites") && S.settings && !S.settings.setupDone) { S.tab = "setup"; S.wiz = null; refresh(true); }
   } catch (e) { document.getElementById("loginErr").textContent = e.message; }
 });
 
@@ -704,7 +1179,10 @@ document.addEventListener("drop", ev => { if (S.tab === "files" && !S.files?.rea
   if (!localStorage.getItem("pa.style") && S.me.theme) { theme.style = S.me.theme; theme.mode = S.me.themeMode; applyTheme(); }
   if (S.me.role === "files") S.tab = "files";
   if (S.me.role === "user") S.tab = feat("mesh") ? "mesh" : "files";
+  const h = location.hash.slice(1);
+  if (TABS.some(t => t[0] === h)) S.tab = h;
   render();
   await refresh(true);
+  if (isAdmin() && feat("sites") && S.settings && !S.settings.setupDone && !h) { S.tab = "setup"; refresh(true); }
   setInterval(() => { if (!document.hidden && !S.dialog) refresh(); }, 2500);
 })();

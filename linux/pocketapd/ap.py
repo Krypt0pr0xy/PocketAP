@@ -28,12 +28,21 @@ class Net:
         return f"Net({self.iface}, {self.network})"
 
 
+NETWORKD_DIR = "/run/systemd/network"
+
+
 def roles_of(s):
     """(ap iface or None, [(lan iface, ip_interface)], [wan ifaces], [services ifaces], [off ifaces])"""
     r = s.get("ifaceRoles") or {}
     by = lambda role: [n for n, x in sorted(r.items()) if x.get("role") == role]
     lans = [(n, ipaddress.ip_interface(r[n]["ip"])) for n in by("lan")]
-    return (by("ap") or [None])[0], lans, by("wan"), by("services"), by("off")
+    return (by("ap") or [None])[0], lans, by("wan") + by("sta"), by("services"), by("off")
+
+
+def stas_of(s):
+    """[(iface, ssid, psk)] of the Wi-Fi client ports (role "sta", part of the WAN ports)."""
+    r = s.get("ifaceRoles") or {}
+    return [(n, x.get("ssid", ""), x.get("psk", "")) for n, x in sorted(r.items()) if x.get("role") == "sta"]
 
 
 def hostapd_conf(iface, s, channel=None, ctrl_dir="/run/pocketap/hostapd"):
@@ -161,8 +170,10 @@ class AccessPoint:
         self.procs = {}
         self.iface = None
         self.virtual = False
+        self.ap_failed = False  # hostapd failed while the other networks run (retried by the daemon)
         self.waiting_wifi = False  # AP wanted, but no Wi-Fi interface (USB stick missing or re-connecting)
         self.nm_unmanaged = []
+        self.nd_unmanaged = []
         self.lans = []
         self.nets = []
         self.sysctl_old = {}
@@ -207,12 +218,21 @@ class AccessPoint:
         if self._nm():
             self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
             self.nm_unmanaged.append(iface)
+        code, out = self.r.run(["systemctl", "is-active", "systemd-networkd"])
+        if code == 0 and out.strip() == "active":
+            # systemd-networkd (BeagleBone images) would put its own address / DHCP server back on the port:
+            # a runtime file sorts before /etc/systemd/network and leaves the port to PocketAP until stop
+            self.r.write(f"{NETWORKD_DIR}/00-pocketap-{iface}.network", f"[Match]\nName={iface}\n\n[Link]\nUnmanaged=yes\n")
+            self.r.run(["networkctl", "reload"])
+            self.nd_unmanaged.append(iface)
 
     def start(self, s, protect=None, seed="pocketap"):
         """Wi-Fi AP (if apEnabled) and LAN ports (role "lan"): addresses, DHCP/DNS, NAT, firewall."""
         self.error = None
         self.nm_unmanaged = []
+        self.nd_unmanaged = []
         self.waiting_wifi = False
+        self.ap_failed = False
         ap_role, lan_defs, wan, _svc, _off = roles_of(s)
         nets = []
         chan = None
@@ -284,10 +304,40 @@ class AccessPoint:
                                              f"{self.rundir}/dnsmasq.out")
         if not self.r.simulate:
             time.sleep(1.5)
-            for name, p in self.procs.items():
+            for name, p in list(self.procs.items()):
+                if self.procs.get(name) is not p:
+                    continue  # replaced meanwhile (dnsmasq restarted after an AP failure)
                 if p.poll() is not None:
                     tail = self.r.read(f"{self.rundir}/{'hostapd.log' if name == 'hostapd' else 'dnsmasq.out'}")[-300:]
-                    self.error = f"{name} beendet: {tail.strip().splitlines()[-1] if tail.strip() else 'unbekannter Fehler'}"
+                    msg = f"{name} beendet: {tail.strip().splitlines()[-1] if tail.strip() else 'unbekannter Fehler'}"
+                    if name == "hostapd" and len(nets) > 1:
+                        # only the Wi-Fi failed (stick, driver): the other networks keep running
+                        self.log(f"Access Point ausgefallen ({msg}) – Internet-Weitergabe, LAN und USB laufen weiter")
+                        self.procs.pop("hostapd")
+                        self.r.run(["ip", "addr", "flush", "dev", self.iface])
+                        if self.virtual:
+                            self.r.run(["iw", "dev", self.iface, "del"])
+                        nets = [n for n in nets if n.kind != "ap"]
+                        self.nets = nets
+                        self.iface, self.virtual = None, False
+                        self.ap_failed = True
+                        self.error = f"WLAN-Access-Point: {self.wifi_hint() or msg}"
+                        self.r.write(dp, dnsmasq_conf(nets, self.rundir, bf))
+                        d = self.procs.pop("dnsmasq")
+                        d.terminate()
+                        try:
+                            d.wait(5)
+                        except Exception:
+                            d.kill()
+                        self.procs["dnsmasq"] = self.r.spawn(["dnsmasq", "--keep-in-foreground", f"--conf-file={dp}"],
+                                                             f"{self.rundir}/dnsmasq.out")
+                        time.sleep(1.5)
+                        if self.procs["dnsmasq"].poll() is None:
+                            continue
+                        name = "dnsmasq"
+                        tail = self.r.read(f"{self.rundir}/dnsmasq.out")[-300:]
+                        msg = f"dnsmasq beendet: {tail.strip().splitlines()[-1] if tail.strip() else 'unbekannter Fehler'}"
+                    self.error = msg
                     self.stop()
                     return False
         if self.iface:
@@ -320,6 +370,17 @@ class AccessPoint:
         self.procs["dnsmasq"] = self.r.spawn(["dnsmasq", "--keep-in-foreground", f"--conf-file={self.rundir}/dnsmasq.conf"],
                                              f"{self.rundir}/dnsmasq.out")
 
+    def wifi_hint(self):
+        """Plain-language cause of a Wi-Fi failure from the kernel log (USB sticks without enough power)."""
+        try:
+            log = self.r.run(["dmesg"])[1][-6000:]
+        except Exception:
+            return ""
+        if re.search(r"mac power on failed|failed to power on|error -71|status: -71|firmware.*fail|failed to download firmware", log, re.I):
+            return ("Der WLAN-Stick bekommt zu wenig Strom (USB-Fehler im Kernel-Log). Stick an einen USB-Hub "
+                    "mit eigenem Netzteil oder an ein stärkeres Netzteil anschließen.")
+        return ""
+
     def stop(self):
         for name, p in list(self.procs.items()):
             p.terminate()
@@ -340,6 +401,13 @@ class AccessPoint:
                 self.r.run(["iw", "dev", self.iface, "del"])
         for i in self.nm_unmanaged:
             self.r.run(["nmcli", "device", "set", i, "managed", "yes"])
+        if self.nd_unmanaged:
+            for i in self.nd_unmanaged:
+                self.r.remove(f"{NETWORKD_DIR}/00-pocketap-{i}.network")
+            self.r.run(["networkctl", "reload"])
+            for i in self.nd_unmanaged:
+                self.r.run(["networkctl", "reconfigure", i])
+            self.nd_unmanaged = []
         if self.iface or self.lans:
             self.log("Netzwerk beendet, Einstellungen zurückgesetzt")
         self.nm_unmanaged, self.lans, self.nets = [], [], []
