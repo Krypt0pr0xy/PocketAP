@@ -364,3 +364,4 @@ details.usbs { margin-top: 14px; }
   .savebar > .grow { flex: 1 1 100%; }
   .savebar > .btn { flex: 1 1 auto; justify-content: center; }
 }
+.savebar.static { position: static; animation: none; box-shadow: none; }

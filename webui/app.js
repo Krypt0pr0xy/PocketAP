@@ -469,7 +469,7 @@ function setupView() {
   for (const [n, r] of Object.entries(R)) if (r.role === "lan") sum += line(isGadget(ports.find(p => p.name === n) || { name: n }) ? "usb" : "switch", `<b>${esc(n)}</b>: eigenes Netz mit DHCP${w.nat && wanPorts.length ? " und Internet" : ""}`, r.ip);
   for (const [n, r] of Object.entries(R)) if (r.role === "services") sum += line("server", `<b>${esc(n)}</b>: nur Dienste (Web, SMB, Mesh)`);
   h += card("", num(5, "Zusammenfassung") + `<div class="sum">${sum}</div>`);
-  h += `<div class="savebar"><div class="grow"><b>${esc(w.name || "Neuer Standort")}</b><div class="dim">Speichern startet PocketAP mit diesen Einstellungen</div></div>
+  h += `<div class="savebar static"><div class="grow"><b>${esc(w.name || "Neuer Standort")}</b><div class="dim">Speichern startet PocketAP mit diesen Einstellungen</div></div>
     ${d.setupDone ? `<button class="btn text" data-act="wizCancel">Abbrechen</button>` : ""}<button class="btn" data-act="wizSave">${svg("check", "sm")} Speichern und starten</button></div>`;
   return h;
 }
@@ -1206,7 +1206,7 @@ document.addEventListener("submit", async ev => {
     S.conv = S.peers = S.chat = S.meshSt = S.users = null; S.chatPeer = null;
     document.activeElement?.blur();
     await refresh(true);
-    if (isAdmin() && feat("sites") && S.settings && !S.settings.setupDone) { S.tab = "setup"; S.wiz = null; refresh(true); }
+    if (isAdmin() && feat("sites") && S.settings && !S.settings.setupDone && !sessionStorage.getItem("pa.wizShown")) { S.tab = "setup"; sessionStorage.setItem("pa.wizShown", "1"); S.wiz = null; refresh(true); }
     else if (S.tab === "ports") netSearch();
   } catch (e) { document.getElementById("loginErr").textContent = e.message; }
 });
@@ -1228,7 +1228,7 @@ document.addEventListener("drop", ev => { if (S.tab === "files" && !S.files?.rea
   if (TABS.some(t => t[0] === h)) S.tab = h;
   render();
   await refresh(true);
-  if (isAdmin() && feat("sites") && S.settings && !S.settings.setupDone && !h) { S.tab = "setup"; refresh(true); }
+  if (isAdmin() && feat("sites") && S.settings && !S.settings.setupDone && !sessionStorage.getItem("pa.wizShown") && !h) { S.tab = "setup"; sessionStorage.setItem("pa.wizShown", "1"); refresh(true); }
   else if (S.tab === "ports") netSearch();
   setInterval(() => { if (!document.hidden && !S.dialog) refresh(); }, 2500);
 })();
