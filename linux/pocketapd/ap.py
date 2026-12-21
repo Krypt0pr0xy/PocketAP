@@ -45,7 +45,46 @@ def stas_of(s):
     return [(n, x.get("ssid", ""), x.get("psk", "")) for n, x in sorted(r.items()) if x.get("role") == "sta"]
 
 
-def hostapd_conf(iface, s, channel=None, ctrl_dir="/run/pocketap/hostapd"):
+def phy_caps(text):
+    """Wi-Fi chip abilities from `iw phy <phy> info`: {1: {"ht": int, "vht": bool, "sgi80": bool}, 2: {...}}
+    (band 1 = 2.4 GHz, band 2 = 5 GHz)."""
+    out, band = {}, None
+    for line in (text or "").splitlines():
+        m = re.match(r"\s*Band (\d+):", line)
+        if m:
+            band = int(m.group(1))
+            out[band] = {"ht": 0, "vht": False, "sgi80": False}
+            continue
+        if band is None:
+            continue
+        m = re.match(r"\s*Capabilities: 0x([0-9a-fA-F]+)", line)
+        if m and not out[band]["ht"]:
+            out[band]["ht"] = int(m.group(1), 16)
+        if "VHT Capabilities" in line:
+            out[band]["vht"] = True
+        if "short GI (80 MHz)" in line:
+            out[band]["sgi80"] = True
+    return out
+
+
+def _ht_capab(ht, ch, five):
+    """hostapd ht_capab from the chip's HT capability bits: 40 MHz doubles the speed (what the chip can)."""
+    if not ht & 0x02:
+        return ""
+    f = ["[HT40+]" if five or ch <= 7 else "[HT40-]"]
+    f += [x for bit, x in ((0x01, "[LDPC]"), (0x20, "[SHORT-GI-20]"), (0x40, "[SHORT-GI-40]"), (0x80, "[TX-STBC]")) if ht & bit]
+    if (ht >> 8) & 3 == 1:
+        f.append("[RX-STBC1]")
+    if ht & 0x800:
+        f.append("[MAX-AMSDU-7935]")
+    if not five and ht & 0x1000:
+        f.append("[DSSS_CCK-40]")
+    return "".join(f)
+
+
+def hostapd_conf(iface, s, channel=None, ctrl_dir="/run/pocketap/hostapd", caps=None):
+    """[caps] = phy_caps() of the chip: wide channels (40/80 MHz) where the chip supports them.
+    With [channel] (Wi-Fi uplink on the same chip) the AP stays at 20 MHz, the uplink sets the channel."""
     five = s["band5GHz"]
     ch = channel or (36 if five else 6)
     if channel:
@@ -57,8 +96,17 @@ def hostapd_conf(iface, s, channel=None, ctrl_dir="/run/pocketap/hostapd"):
         "auth_algs=1", "wpa=2", f"wpa_passphrase={s['passphrase']}", "wpa_key_mgmt=WPA-PSK",
         "rsn_pairwise=CCMP", "ignore_broadcast_ssid=0",
     ]
+    c = (caps or {}).get(2 if five else 1) if not channel else None
+    ht = _ht_capab(c["ht"], ch, five) if c else ""
+    if ht:
+        lines.append(f"ht_capab={ht}")
     if five:
         lines.append("ieee80211ac=1")
+        seg = {36: 42, 40: 42, 44: 42, 48: 42, 149: 155, 153: 155, 157: 155, 161: 155}.get(ch)
+        if c and c["vht"] and ht and seg:
+            lines += ["vht_oper_chwidth=1", f"vht_oper_centr_freq_seg0_idx={seg}"]
+            if c["sgi80"]:
+                lines.append("vht_capab=[SHORT-GI-80]")
     return "\n".join(lines) + "\n"
 
 
@@ -197,6 +245,14 @@ class AccessPoint:
     def iface_exists(self, name):
         return self.r.simulate or os.path.isdir(f"/sys/class/net/{name}")
 
+    def _phy_caps(self, iface):
+        code, info = self.r.run(["iw", "dev", iface, "info"])
+        m = re.search(r"wiphy (\d+)", info or "")
+        if code != 0 or not m:
+            return None
+        code, text = self.r.run(["iw", "phy", f"phy{m.group(1)}", "info"])
+        return phy_caps(text) if code == 0 else None
+
     def _station_channel(self, iface):
         """Channel if [iface] is connected to a Wi-Fi network as client (uplink), else None."""
         code, out = self.r.run(["iw", "dev", iface, "link"])
@@ -301,12 +357,19 @@ class AccessPoint:
 
         if self.iface:
             hp = f"{self.rundir}/hostapd.conf"
-            self.r.write(hp, hostapd_conf(self.iface, s, chan, f"{self.rundir}/hostapd"), 0o600)
+            self.r.write(hp, hostapd_conf(self.iface, s, chan, f"{self.rundir}/hostapd", self._phy_caps(phys)), 0o600)
             self.procs["hostapd"] = self.r.spawn(["hostapd", hp], f"{self.rundir}/hostapd.log")
         self.procs["dnsmasq"] = self.r.spawn(["dnsmasq", "--keep-in-foreground", f"--conf-file={dp}"],
                                              f"{self.rundir}/dnsmasq.out")
         if not self.r.simulate:
             time.sleep(1.5)
+            hp_proc = self.procs.get("hostapd")
+            if hp_proc is not None and hp_proc.poll() is not None and "ht_capab=" in self.r.read(f"{self.rundir}/hostapd.conf"):
+                # the driver refused the wide channel: once more with the plain 20 MHz setting
+                self.log("WLAN: breiter Kanal nicht möglich – Access Point mit 20 MHz")
+                self.r.write(f"{self.rundir}/hostapd.conf", hostapd_conf(self.iface, s, chan, f"{self.rundir}/hostapd"), 0o600)
+                self.procs["hostapd"] = self.r.spawn(["hostapd", f"{self.rundir}/hostapd.conf"], f"{self.rundir}/hostapd.log")
+                time.sleep(1.5)
             for name, p in list(self.procs.items()):
                 if self.procs.get(name) is not p:
                     continue  # replaced meanwhile (dnsmasq restarted after an AP failure)

@@ -23,6 +23,8 @@ cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-A
 | USB-Strom | `VBUS_ERROR` → „Anschluss abgeschaltet“, `mac power on failed`/`-71` → „zu wenig Strom“, nach Neu-Einstecken keine Warnung mehr |
 | Standort behält Änderungen | Rollen von der Netzwerk-Seite landen im aktiven Standort und bleiben nach dem Neustart (Router erkannt) |
 | Umbenannter WLAN-Stick | Stick meldet sich neu als `wlan12` statt `wlan0` → Rolle „Eigenes WLAN“ wandert mit (Start und laufend), Standort aktualisiert; kein Wechsel, wenn der alte Name da ist, kein freier Stick oder nur ein WLAN-Client-Stick; Status nennt den fehlenden Stick |
+| Breite Kanäle | `iw phy`-Fähigkeiten → 2,4 GHz mit HT40 (hostapd fällt bei Nachbar-WLANs selbst auf 20 MHz zurück), 5 GHz mit 80 MHz (VHT); 20 MHz bei unbekanntem Chip oder WLAN-Uplink; abgelehnter breiter Kanal → neuer Versuch mit 20 MHz |
+| Stick-Reset im Betrieb | Stick verschwindet unter Last (USB-Reset), hostapd läuft weiter → AP wird auf dem neuen Namen neu gestartet |
 | SMB, RTL, Mesh, Sperrliste | Konfigurationen und Parser |
 
 ### 1.2 Web-API (`linux/tests/test_web.py`)

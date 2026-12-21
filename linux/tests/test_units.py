@@ -497,3 +497,75 @@ class RenamedStickTest(unittest.TestCase):
             self.assertFalse(dm.ap.waiting_wifi)
             self.assertEqual(dm.state, "RUNNING")
             dm.stop()
+
+    def test_stick_resets_while_running(self):
+        """USB reset under load: wlan13 vanishes and comes back as wlan14 while hostapd still runs -> AP moves to wlan14."""
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            s, dm = self.make(d, {"eth0": {"role": "wan"}, "wlan13": {"role": "ap"}})
+            self.run_with(["wlan13"], dm.start)
+            self.assertEqual(dm.ap.iface, "wlan13")
+            self.assertIsNotNone(dm.ap.procs.get("hostapd"))
+            dm._wifi_check = 0
+            def watch_and_wait():
+                dm.watch_wifi()
+                for _ in range(100):           # restart runs in a thread
+                    if dm.state == "RUNNING" and dm.ap.iface == "wlan14":
+                        break
+                    time.sleep(0.05)
+            watch_and_wait.__self__ = dm
+            self.run_with(["wlan14"], watch_and_wait)
+            self.assertEqual(dm.ap.iface, "wlan14")
+            self.assertEqual(s["ifaceRoles"].get("wlan14"), {"role": "ap"})
+            dm.stop()
+
+
+IW_PHY_8822BU = """Wiphy phy3
+	Band 1:
+		Capabilities: 0x196f
+			RX LDPC
+			HT20/HT40
+			SM Power Save disabled
+			RX HT20 SGI
+			RX HT40 SGI
+			RX STBC 1-stream
+			Max AMSDU length: 7935 bytes
+			DSSS/CCK HT40
+	Band 2:
+		Capabilities: 0x196f
+			HT20/HT40
+		VHT Capabilities (0x03d071b2):
+			Max MPDU length: 11454
+			short GI (80 MHz)
+		Frequencies:
+			* 5180.0 MHz [36] (23.0 dBm)
+"""
+
+
+class WideChannelTest(unittest.TestCase):
+    """The AP uses what the chip can: 40 MHz on 2.4 GHz, 80 MHz on 5 GHz (before: always 20 MHz)."""
+
+    def test_parse(self):
+        c = ap.phy_caps(IW_PHY_8822BU)
+        self.assertEqual(c[1], {"ht": 0x196f, "vht": False, "sgi80": False})
+        self.assertEqual(c[2], {"ht": 0x196f, "vht": True, "sgi80": True})
+        self.assertEqual(ap.phy_caps(""), {})
+
+    def test_24ghz_ht40(self):
+        h = ap.hostapd_conf("wlan0", settings(), caps=ap.phy_caps(IW_PHY_8822BU))
+        self.assertIn("ht_capab=[HT40+][LDPC][SHORT-GI-20][SHORT-GI-40][RX-STBC1][MAX-AMSDU-7935][DSSS_CCK-40]", h)
+        self.assertNotIn("vht", h)
+
+    def test_5ghz_vht80(self):
+        h = ap.hostapd_conf("wlan0", settings(band5GHz=True), caps=ap.phy_caps(IW_PHY_8822BU))
+        for want in ("hw_mode=a", "channel=36", "ht_capab=[HT40+]", "ieee80211ac=1", "vht_oper_chwidth=1",
+                     "vht_oper_centr_freq_seg0_idx=42", "vht_capab=[SHORT-GI-80]"):
+            self.assertIn(want, h)
+        self.assertNotIn("DSSS_CCK", h)
+
+    def test_plain_when_unknown_or_uplink(self):
+        for h in (ap.hostapd_conf("wlan0", settings()),                                         # chip unknown
+                  ap.hostapd_conf("uap0", settings(), channel=11, caps=ap.phy_caps(IW_PHY_8822BU)),  # Wi-Fi uplink sets the channel
+                  ap.hostapd_conf("wlan0", settings(), caps=ap.phy_caps("Band 1:\n\tCapabilities: 0x0001\n"))):  # chip only 20 MHz
+            self.assertNotIn("ht_capab", h)
+            self.assertNotIn("vht_oper", h)

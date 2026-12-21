@@ -224,7 +224,8 @@ class Daemon:
         if self.state != "RUNNING" or not s["apEnabled"] or time.time() - self._wifi_check < wait:
             return
         hp = self.ap.procs.get("hostapd")
-        died = hp is not None and hp.poll() is not None
+        # stick gone (USB reset): hostapd may keep running on the vanished interface
+        died = hp is not None and (hp.poll() is not None or bool(self.ap.iface) and not self.ap.iface_exists(self.ap.iface))
         if not (self.ap.waiting_wifi or died or self.ap.ap_failed):
             return
         self._wifi_check = time.time()
