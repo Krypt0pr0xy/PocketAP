@@ -400,13 +400,30 @@ class Daemon:
         return {"nets": nets, "hosts": res, "gateway": gw_ip, "progress": self.disc["progress"], "scanned": self.disc["time"],
                 "scannedNets": self.disc["nets"], "self": {"name": "PocketAP" if self.r.simulate else os.uname().nodename, "ips": sorted(own)}}
 
+    def _scan_nets(self, nets=None):
+        """Networks the admin let PocketAP scan (kept across restarts, used by the automatic search)."""
+        path = os.path.join(self.statedir, "scan-nets.json")
+        try:
+            if nets is None:
+                with open(path) as f:
+                    return [str(x) for x in json.load(f)][:16]
+            with open(path, "w") as f:
+                json.dump(nets, f)
+        except (OSError, ValueError):
+            pass
+        return nets or []
+
     def start_discovery(self, ifaces=None):
         if self.disc["progress"] >= 0:
             return
-        nets = [n for n in self.networks() if n["up"] and (n["iface"] in ifaces if ifaces else n["kind"] in ("ap", "lan", "services"))]
+        # default: the own networks plus those the admin scanned before (e.g. the uplink network at home)
+        before = set(self._scan_nets())
+        nets = [n for n in self.networks() if n["up"] and (n["iface"] in ifaces if ifaces else n["kind"] in ("ap", "lan", "services") or n["iface"] in before)]
         if not nets:
             raise ValueError("Kein aktives IPv4-Netz zum Scannen")
         self.disc = {"progress": 0, "time": self.disc["time"], "nets": [n["iface"] for n in nets]}
+        if ifaces:  # an explicit choice replaces the remembered foreign networks
+            self._scan_nets(sorted(n["iface"] for n in nets if n["kind"] not in ("ap", "lan", "services")))
 
         def run():
             def prog(p):

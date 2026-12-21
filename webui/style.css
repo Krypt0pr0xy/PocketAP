@@ -216,6 +216,9 @@ main.netw { max-width: 1120px; }
 .hubx.on::before, .hubx.on::after { border-color: var(--good); }
 .hubx::before { left: -31px; } .hubx::after { right: -31px; }
 .sheet { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--outlineV); display: grid; gap: 12px; animation: rise .2s ease-out; scroll-margin: 90px; }
+.searchrow { margin: -6px 0 10px; gap: 8px; }
+.ic.spin { animation: spin 1.2s linear infinite; color: var(--accent); }
+@keyframes spin { to { transform: rotate(360deg); } }
 .sheethint { margin-top: 14px; text-align: center; }
 .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .opt { --c: var(--accent); display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: var(--rM); text-align: left; cursor: pointer;

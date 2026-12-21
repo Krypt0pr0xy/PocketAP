@@ -267,10 +267,11 @@ function portState(p) {
 function portTile(p) {
   const e = eff(p), r = ROLES[e.role] || ROLES.auto, [on, txt] = portState(p);
   const ip = e.role === "lan" ? e.ip : (p.ips || [])[0] || "";
+  const own = new Set(S.dev?.self?.ips || []), devs = (S.dev?.hosts || []).filter(h => h.iface === p.name && !own.has(h.ip)).length;
   return `<button class="pt ${S.portSel === p.name ? "sel" : ""} ${S.roleDraft[p.name] ? "draft" : ""}" data-port="${esc(p.name)}" style="--c:${r.c}">
     <span class="pico">${svg(isGadget(p) ? "usb" : portIcon(p))}</span>
     <span class="grow"><b>${esc(p.name)} · ${esc(roleName(p, e.role))}</b><span class="d">${esc([plabel(p), p.bus === "usb" && !isWifi(p) && !isGadget(p) ? "USB" : ""].filter(Boolean).join(" · "))}</span>
-      <span class="st ${on ? "on" : ""}"><i></i>${esc(txt)}</span></span>
+      <span class="st ${on ? "on" : ""}"><i></i>${esc(txt)}${devs && e.role !== "ap" ? ` · ${devs} Gerät${devs === 1 ? "" : "e"}` : ""}</span></span>
     <span class="mono dim small">${esc(ip)}</span></button>`;
 }
 
@@ -284,7 +285,13 @@ function ports() {
   const st = S.status, running = st?.state === "RUNNING";
   const empty = t => `<div class="pt empty"><span class="dim">${t}</span></div>`;
   let h = sitesCard() + setupBanner(true);
-  h += `<section class="card flowcard"><div class="flow">
+  const D = S.dev, scanning = S.netBusy || D?.progress >= 0;
+  const own = new Set(D?.self?.ips || []), found = (D?.hosts || []).filter(x => !own.has(x.ip)).length;
+  h += `<section class="card flowcard"><div class="row searchrow">${svg("radar", `sm ${scanning ? "spin" : ""}`)}<span class="grow dim small">${scanning
+      ? `Suche nach Anschlüssen und Geräten …${D?.progress > 0 ? ` ${D.progress} %` : ""}`
+      : `${list.length} Anschlüsse${feat("devmap") && D ? ` · ${found} Geräte${D.scanned ? ` · gesucht ${new Date(D.scanned * 1000).toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" })}` : ""}` : ""}`}</span>
+    <button class="btn text" data-act="reloadPorts" ${scanning ? "disabled" : ""}>Neu suchen</button></div>
+    <div class="flow">
     <div class="col"><div class="colh">${svg("globe", "sm")} Internet kommt von</div>${up.map(portTile).join("") || empty("Kein Internet – Offline-Betrieb")}</div>
     <div class="hubx ${running ? "on" : ""}"><img src="icon.svg" alt=""><b>PocketAP</b><span class="dim small">${running ? up.length ? "leitet weiter" : "offline" : esc(STATE[st?.state]?.[0] || "")}</span></div>
     <div class="col"><div class="colh">${svg("laptop", "sm")} Geräte hängen an</div>${dev.map(portTile).join("") || empty("Noch kein Netz für Geräte")}</div></div>
@@ -903,6 +910,7 @@ async function refresh(full) {
       if (S.tab === "ports" && (full || !S.ifaces || S.tick % 4 === 0) || S.tab === "overview" && (!S.ifaces || S.tick % 4 === 0))
         jobs.push(api("GET", "/api/interfaces").then(x => S.ifaces = x));
       if (S.tab === "setup" && !S.wiz && feat("sites")) jobs.push(api("GET", "/api/setup").then(x => { S.setup = x; wizInit("suggest"); }));
+      if (S.tab === "ports" && feat("devmap") && (S.dev?.progress >= 0 || S.tick % 4 === 0)) jobs.push(api("GET", "/api/devices").then(x => S.dev = x));
       if (S.tab === "map") {
         if (feat("devmap")) jobs.push(api("GET", "/api/devices").then(x => S.dev = x));
         else jobs.push(api("GET", "/api/scan").then(x => S.scan = x));
@@ -924,6 +932,22 @@ async function refresh(full) {
     if (S.tab === "files" && (full || !S.files)) await loadFiles(S.path);
   } catch (e) { console.warn(e); }
   render();
+}
+
+/** Netzwerk tab opened or reloaded: look for new ports right away and start a device discovery in the
+ * own networks (never in a foreign WAN network without asking). */
+async function netSearch() {
+  if (!isAdmin()) return;
+  const before = new Set((S.ifaces?.ports || []).map(p => p.name));
+  S.netBusy = true; render();
+  try {
+    const jobs = [api("GET", "/api/interfaces").then(x => S.ifaces = x)];
+    if (feat("devmap")) jobs.push(api("POST", "/api/devices/scan", {}).then(x => S.dev = x).catch(() => api("GET", "/api/devices").then(x => S.dev = x)));
+    await Promise.all(jobs);
+    const fresh = before.size ? (S.ifaces?.ports || []).filter(p => !before.has(p.name)) : [];
+    if (fresh.length) toast(`Neuer Anschluss: ${fresh.map(p => p.name).join(", ")}`);
+  } catch (e) { toast(e.message); }
+  S.netBusy = false; render();
 }
 
 async function loadFiles(path) {
@@ -983,7 +1007,7 @@ document.addEventListener("click", async ev => {
   if (t.tagName === "A" && t.dataset.path === undefined) return;
   ev.preventDefault();
   const d = t.dataset;
-  if (d.tab) { S.tab = d.tab; S.chatPeer = null; S.portSel = null; history.replaceState(null, "", "#" + d.tab); window.scrollTo(0, 0); render(); refresh(true); return; }
+  if (d.tab) { S.tab = d.tab; S.chatPeer = null; S.portSel = null; history.replaceState(null, "", "#" + d.tab); window.scrollTo(0, 0); render(); refresh(true); if (d.tab === "ports") netSearch(); return; }
   if (d.copy !== undefined) return copy(d.copy);
   if (d.path !== undefined) { await loadFiles(d.path); render(); return; }
   if (d.wizset) { const [n, r] = d.wizset.split(":"); if (n) wizSet(n, r); render(); return; }
@@ -1065,7 +1089,7 @@ document.addEventListener("click", async ev => {
     case "wizSave": await wizSave(); break;
     case "dropRoles": S.roleDraft = {}; render(); break;
     case "unselPort": S.portSel = null; render(); break;
-    case "reloadPorts": S.ifaces = await api("GET", "/api/interfaces").catch(e => (toast(e.message), S.ifaces)); render(); break;
+    case "reloadPorts": await netSearch(); break;
     case "wifiScan": {
       S.wifiNets[d.name] = null; render();
       try { S.wifiNets[d.name] = (await api("GET", `/api/wifi/networks?iface=${encodeURIComponent(d.name)}`)).networks; }
@@ -1159,10 +1183,13 @@ document.addEventListener("submit", async ev => {
   try {
     const r = await api("POST", "/api/login", { user: f.get("user"), password: f.get("password") });
     S.me.role = r.role; S.me.user = r.user || (r.role === "admin" ? "admin" : ""); S.tab = r.role === "admin" ? "overview" : r.role === "user" && feat("mesh") ? "mesh" : "files";
+    const want = location.hash.slice(1);
+    if (TABS.some(t => t[0] === want && t[3].split(" ").includes(r.role))) S.tab = want;
     S.conv = S.peers = S.chat = S.meshSt = S.users = null; S.chatPeer = null;
     document.activeElement?.blur();
     await refresh(true);
     if (isAdmin() && feat("sites") && S.settings && !S.settings.setupDone) { S.tab = "setup"; S.wiz = null; refresh(true); }
+    else if (S.tab === "ports") netSearch();
   } catch (e) { document.getElementById("loginErr").textContent = e.message; }
 });
 
@@ -1184,5 +1211,6 @@ document.addEventListener("drop", ev => { if (S.tab === "files" && !S.files?.rea
   render();
   await refresh(true);
   if (isAdmin() && feat("sites") && S.settings && !S.settings.setupDone && !h) { S.tab = "setup"; refresh(true); }
+  else if (S.tab === "ports") netSearch();
   setInterval(() => { if (!document.hidden && !S.dialog) refresh(); }, 2500);
 })();
