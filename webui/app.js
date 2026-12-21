@@ -59,8 +59,8 @@ function qrSvg(text) {
 const STYLES = [["STANDARD", "Standard"], ["KONTRAST", "Kontrast"], ["FEUILLETON", "Feuilleton"], ["MAGAZIN", "Magazin"], ["TERMINAL", "Terminal"]];
 const MODES = [["SYSTEM", "System"], ["LIGHT", "Hell"], ["DARK", "Dunkel"]];
 const theme = {
-  style: localStorage.getItem("pa.style") || "STANDARD",
-  mode: localStorage.getItem("pa.mode") || "DARK",
+  style: STYLES.some(x => x[0] === localStorage.getItem("pa.style")) ? localStorage.getItem("pa.style") : "STANDARD",
+  mode: MODES.some(x => x[0] === localStorage.getItem("pa.mode")) ? localStorage.getItem("pa.mode") : "DARK",
 };
 function mix(a, b, t) {
   const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
@@ -87,8 +87,8 @@ function applyTheme() {
   document.documentElement.dataset.dark = dark ? "1" : "0";
 }
 function setTheme(style, mode) {
-  if (style) theme.style = style;
-  if (mode) theme.mode = mode;
+  if (style && STYLES.some(x => x[0] === style)) theme.style = style;
+  if (mode && MODES.some(x => x[0] === mode)) theme.mode = mode;
   localStorage.setItem("pa.style", theme.style); localStorage.setItem("pa.mode", theme.mode);
   applyTheme();
   if (S.me?.role === "admin") api("POST", "/api/settings", { theme: theme.style, themeMode: theme.mode }).catch(() => { });
@@ -475,8 +475,8 @@ function sitesCard() {
   return `<section class="card span2 sites"><div class="row wrap">${svg("home")}<b>Standort</b>
     ${sites.map(x => `<button class="chip ${x.name === s.site ? "on" : ""}" data-site="${esc(x.name)}" title="${x.gatewayMac ? "Wird am Router erkannt" : ""}">${esc(x.name)}${x.gatewayMac ? " " + svg("radar", "xs") : ""}</button>`).join("")}
     ${sites.length ? "" : `<span class="dim">noch keiner gespeichert</span>`}<div class="grow"></div>
-    <button class="btn outline" data-act="wizOpen" data-mode="edit">${svg("gear", "sm")} Assistent</button>
-    <button class="btn text" data-act="wizOpen" data-mode="new">+ Neuer Standort</button></div></section>`;
+    <button class="btn outline" data-act="wizOpen" data-wizmode="edit">${svg("gear", "sm")} Assistent</button>
+    <button class="btn text" data-act="wizOpen" data-wizmode="new">+ Neuer Standort</button></div></section>`;
 }
 
 /** Overview/ports: first start not finished, or a network card without a role was plugged in. */
@@ -484,7 +484,7 @@ function setupBanner(portsTab) {
   if (!isAdmin() || !feat("sites") || !S.settings) return "";
   if (!S.settings.setupDone) return portsTab ? "" : `<section class="card banner"><div class="row">${svg("gear")}<div class="grow"><b>PocketAP einrichten</b>
       <div class="dim">Gerade läuft der automatische Vorschlag. Im Assistenten siehst und änderst du ihn und speicherst den Standort.</div></div>
-      <button class="btn" data-act="wizOpen" data-mode="suggest">Assistent öffnen</button></div></section>`;
+      <button class="btn" data-act="wizOpen" data-wizmode="suggest">Assistent öffnen</button></div></section>`;
   const fresh = (S.ifaces?.ports || []).filter(p => p.role === "auto" && !isWifi(p) && ["ETHERNET", "USB"].includes(p.kind) && !(S.dismissed || []).includes(p.name));
   return fresh.map(p => `<section class="card banner"><div class="row wrap">${svg(isGadget(p) ? "usb" : "ethernet")}<div class="grow"><b>Neuer Anschluss: ${esc(p.name)}</b>
       <div class="dim">${esc([p.label, p.driver, p.bus === "usb" ? "USB" : ""].filter(Boolean).join(" · "))} – wofür soll er dienen?</div></div>
@@ -1095,7 +1095,7 @@ document.addEventListener("click", async ev => {
     case "andQuit": AND?.quit(); break;
     case "wizOpen":
       S.wiz = null; S.tab = "setup"; history.replaceState(null, "", "#setup"); render();
-      try { S.setup = await api("GET", "/api/setup"); wizInit(d.mode); } catch (e) { toast(e.message); }
+      try { S.setup = await api("GET", "/api/setup"); wizInit(d.wizmode); } catch (e) { toast(e.message); }
       render(); break;
     case "wizCancel": S.wiz = null; S.tab = "ports"; render(); refresh(true); break;
     case "wizSave": await wizSave(); break;

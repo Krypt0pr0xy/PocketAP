@@ -24,10 +24,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +47,7 @@ class MainActivity : ComponentActivity() {
     private var web: WebView? = null
     private var fileCb: ValueCallback<Array<Uri>>? = null
     private var updateReq by mutableIntStateOf(0)
+    private var insetsJs = ""
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         fileCb?.onReceiveValue(uris.toTypedArray()); fileCb = null
@@ -79,7 +77,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val dark = AppTheme.isDark
             androidx.compose.runtime.LaunchedEffect(dark) { applySystemBars() }
-            Box(Modifier.fillMaxSize().background(Color(0xFF0F1419)).windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF0F1419))) {
                 AndroidView(factory = { makeWebView(url) }, modifier = Modifier.fillMaxSize())
                 key(updateReq) { UpdateCheck(auto = true) }
             }
@@ -115,6 +113,7 @@ class MainActivity : ComponentActivity() {
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
         webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) { view.evaluateJavascript(insetsJs, null) }
             override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest): Boolean {
                 if (req.url.host == "127.0.0.1") return false
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }  // external links in the browser
@@ -140,6 +139,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         addJavascriptInterface(Bridge(), "PocketAndroid")
+        // The page draws edge to edge; status bar, gesture bar and cutouts go to it as CSS variables
+        // (--sat/--sab/--sal/--sar), so the top bar and the bottom navigation stay fully visible.
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { v, ins ->
+            val i = ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            val d = resources.displayMetrics.density
+            insetsJs = "(function(s){s.setProperty('--sat','${i.top / d}px');s.setProperty('--sab','${i.bottom / d}px');" +
+                "s.setProperty('--sal','${i.left / d}px');s.setProperty('--sar','${i.right / d}px')})(document.documentElement.style)"
+            (v as WebView).evaluateJavascript(insetsJs, null)
+            ins
+        }
         loadUrl(url)
         web = this
     }
@@ -165,6 +174,7 @@ class MainActivity : ComponentActivity() {
         val style = if (AppTheme.isDark) androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         else androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     }
 
     private fun missingPermissions(): List<String> {
