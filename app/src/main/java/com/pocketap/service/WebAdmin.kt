@@ -24,7 +24,8 @@ import org.json.JSONObject
  * where the meaning is the same (ssid, passphrase …) and Android keys (apMode, proxy …) otherwise;
  * the GUI shows only what the settings contain.
  */
-class WebAdmin(private val ctx: Context?, private val onStop: () -> Unit = {}, private val onApChanged: () -> Unit = {}) : WebBackend {
+class WebAdmin(private val ctx: Context?, private val onStop: () -> Unit = {}, private val onApChanged: () -> Unit = {},
+               private val onStart: () -> Unit = {}) : WebBackend {
 
     override fun login(user: String, password: String): String? {
         val s = Homelab.settings.value
@@ -52,7 +53,7 @@ class WebAdmin(private val ctx: Context?, private val onStop: () -> Unit = {}, p
                 JSONObject().put("changed", JSONArray(changed.sorted())).put("settings", settingsJson(Homelab.settings.value))
             }
             "POST" to "/api/stop" -> { Homelab.log("Stopp über das Web-GUI"); onStop(); JSONObject().put("ok", true) }
-            "POST" to "/api/start" -> JSONObject().put("ok", true)  // the web GUI only exists while PocketAP runs
+            "POST" to "/api/start" -> { onStart(); JSONObject().put("ok", true) }  // only the app's own web view can start
             "GET" to "/api/logs" -> logs()
             "GET" to "/api/interfaces" -> interfaces()
             "GET" to "/api/scan" -> scanState()
@@ -86,7 +87,7 @@ class WebAdmin(private val ctx: Context?, private val onStop: () -> Unit = {}, p
             .put("smb", JSONObject().put("port", s.smbPort).put("sessions", st.smbSessions))
             .put("rtl", JSONObject().put("stick", st.rtl.stick ?: JSONObject.NULL).put("client", st.rtl.client ?: JSONObject.NULL)
                 .put("bytesPerSec", st.rtl.bytesPerSec).put("note", st.rtl.note ?: JSONObject.NULL))
-            .put("mesh", mesh)
+            .put("mesh", mesh).put("vpnActive", st.vpnActive)
     }
 
     private fun logs(): JSONObject {

@@ -114,8 +114,9 @@ class AppLogicTest {
 
     @Test fun quitButtonStopsEverythingAndFinishes() {
         Homelab.setStatus { it.copy(vpnActive = true) }
-        rule.onNodeWithText("Access Point starten").assertExists()
-        rule.onNodeWithContentDescription("Beenden").performClick()
+        // the app shows the web GUI; its "App beenden" button calls the bridge
+        rule.activity.Bridge().quit()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
         rule.waitForIdle()
         assertTrue(rule.activity.isFinishing)
         val shadowApp = shadowOf(app)

@@ -109,6 +109,8 @@ const field = (key, label, value, type = "text", attrs = "") => !has(key) ? "" :
   <input class="in" data-set="${key}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
 const chips = (items, current, attr) => `<div class="chips">${items.map(([v, l]) => `<button class="chip ${v === current ? "on" : ""}" ${attr}="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
 const feat = f => S.info?.features?.[f];
+/** Inside the Android app (WebView): native actions such as the DNS-filter VPN, update and quit. */
+const AND = window.PocketAndroid;
 const isRunning = () => ["RUNNING", "STARTING"].includes(S.status?.state);
 const STATE = { STOPPED: ["Gestoppt", "dim"], STARTING: ["Startet …", "warn"], RUNNING: ["Aktiv", "good"], ERROR: ["Fehler", "bad"] };
 
@@ -697,6 +699,10 @@ function security() {
      <textarea class="in" id="customBlocklist">${esc(s.customBlocklist)}</textarea></label>
      <button class="btn" data-act="saveBlocklist">Liste übernehmen</button>
      <div class="dim" style="margin-top:8px">Gesperrte Domains und alle Subdomains liefern 0.0.0.0. Geräte mit „DNS über HTTPS“ umgehen den Filter.</div>`) +
+    (AND ? card("DNS-Filter für dieses Handy", `<label class="row sw"><div class="grow"><div>DNS-Filter-VPN</div>
+      <div class="dim">Lokales VPN, filtert DNS-Anfragen aller Apps. Endet automatisch beim Schliessen.</div></div>
+      <span class="switch"><input type="checkbox" data-vpn ${S.status?.vpnActive ? "checked" : ""}><span></span></span></label>
+      <div class="dim small">„Privates DNS“ in den Android-Einstellungen umgeht den Filter. Es wird keine Systemeinstellung verändert.</div>`, { icon: "shield" }) : "") +
     usersCard() +
     card("Sicherheit", `<div class="small">• Das Web-GUI verlangt das Admin-Passwort, Dateien das Freigabe-Passwort.<br>
       • Benutzerkonten sehen nur die Freigabe und ihre eigenen Mesh-Chats.<br>
@@ -808,9 +814,11 @@ function settingsDialog() {
     <div class="dim">Design</div>${chips(STYLES, theme.style, "data-style")}${chips(MODES, theme.mode, "data-mode")}
     <div class="sep"></div>
     <div class="dim">PocketAP ${esc(S.info?.version)} · ${S.info?.platform === "linux" ? "Linux" : "Android"}</div>
-    ${admin && feat("update") ? `<div class="row"><button class="btn outline" data-act="checkUpdate">Nach Updates suchen</button>
+    ${admin && feat("update") && !AND ? `<div class="row"><button class="btn outline" data-act="checkUpdate">Nach Updates suchen</button>
       <span class="small">${esc(updateText())}</span></div>
       ${S.update?.state === "found" ? `<button class="btn" data-act="installUpdate">Version ${esc(S.update.version)} installieren</button>` : ""}` : ""}
+    ${AND ? `<div class="row wrap"><button class="btn outline" data-act="andUpdate">Nach Updates suchen</button>
+      <button class="btn outline" data-act="andTether">USB-Tethering-Einstellungen</button></div>` : ""}
     ${admin ? `<div class="sep"></div><label class="field"><span>Neues Admin-Passwort (min. 8 Zeichen)</span>
       <input class="in" id="newAdminPw" type="password" minlength="8" autocomplete="new-password"></label>
       <button class="btn outline" data-act="changePw">Passwort ändern</button>` : ""}
@@ -818,7 +826,8 @@ function settingsDialog() {
       <label class="field"><span>Aktuelles Passwort</span><input class="in" id="oldPw" type="password" autocomplete="current-password"></label>
       <label class="field"><span>Neues Passwort (min. 8 Zeichen)</span><input class="in" id="newPw" type="password" minlength="8" autocomplete="new-password"></label>
       <button class="btn outline" data-act="changeOwnPw">Passwort ändern</button>` : ""}
-    <div class="actions"><button class="btn text" data-act="logout">Abmelden</button><button class="btn text" data-act="closeDialog">Schliessen</button></div>
+    <div class="actions">${AND ? `<button class="btn danger" data-act="andQuit">App beenden</button>` : `<button class="btn text" data-act="logout">Abmelden</button>`}
+      <button class="btn text" data-act="closeDialog">Schliessen</button></div>
   </div></div>`;
 }
 const updateText = () => ({ idle: "", current: "Die installierte Version ist aktuell.", found: `Version ${S.update?.version} ist verfügbar.`,
@@ -1081,6 +1090,9 @@ document.addEventListener("click", async ev => {
       break;
     }
     case "saveRoles": await saveRoles(); break;
+    case "andUpdate": AND?.checkUpdate(); S.dialog = null; toast("Suche Update …"); render(); break;
+    case "andTether": AND?.tetherSettings(); break;
+    case "andQuit": AND?.quit(); break;
     case "wizOpen":
       S.wiz = null; S.tab = "setup"; history.replaceState(null, "", "#setup"); render();
       try { S.setup = await api("GET", "/api/setup"); wizInit(d.mode); } catch (e) { toast(e.message); }
@@ -1142,6 +1154,7 @@ document.addEventListener("input", ev => {
 document.addEventListener("change", ev => {
   const t = ev.target;
   if (t.dataset.upload !== undefined) return upload([...t.files]);
+  if (t.dataset.vpn !== undefined) { AND?.vpn(t.checked); setTimeout(() => refresh(), 1500); return; }
   if (t.dataset.wiz) { S.wiz[t.dataset.wiz] = t.value; t.blur(); render(); return; }
   if (t.dataset.wizsw) { S.wiz[t.dataset.wizsw] = t.checked; render(); return; }
   if (t.dataset.wizip) { S.wiz.roles[t.dataset.wizip].ip = t.value.trim(); t.blur(); render(); return; }

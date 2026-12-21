@@ -420,6 +420,14 @@ class HttpFileServer(
         fun logoutUser(name: String) = sessions.entries.removeIf { it.value.role == "user" && it.value.user == name }
         fun logoutAll() = sessions.clear()
 
+        /** Admin session for the app's own WebView (the phone owner is the admin; loopback server only). */
+        fun appSession(): String {
+            val tok = ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }
+                .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+            sessions[tok] = Session("admin", "", System.currentTimeMillis() + 30L * 24 * 3600_000L)
+            return tok
+        }
+
         fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
             "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "gif" -> "image/gif"; "webp" -> "image/webp"; "heic" -> "image/heic"
             "mp4" -> "video/mp4"; "mov" -> "video/quicktime"; "mkv" -> "video/x-matroska"; "mp3" -> "audio/mpeg"
