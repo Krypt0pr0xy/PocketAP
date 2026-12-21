@@ -24,6 +24,11 @@ SESSION_TTL = 7 * 24 * 3600
 
 
 _SPEED_BUF = os.urandom(1024 * 1024)
+# the chat port: these endpoints and files only
+CHAT_API = {"api_get_info", "api_get_me", "api_post_login", "api_post_logout", "api_post_chat_signup", "api_post_me_password",
+            "api_get_mesh_status", "api_get_mesh_conversations", "api_get_mesh_messages", "api_get_mesh_peers",
+            "api_post_mesh_send", "api_post_mesh_announce"}
+CHAT_FILES = {"chat.html", "chat.js", "style.css", "themes.js", "icons.js", "icon.svg"}
 _SPEED_LOCK = threading.Lock()
 
 
@@ -40,10 +45,13 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
-def serve(daemon, port, host="::"):
+def serve(daemon, port, host="::", chat=False):
+    """[chat]: the separate chat web GUI (own port, own sessions, only login and the Reticulum chat)."""
     srv = Server((host, port), Handler)
     srv.d = daemon
     srv.sessions = {}
+    srv.chat = chat
+    srv.cookie = "pachat" if chat else "pa"   # cookies do not tell ports apart
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -103,14 +111,14 @@ class Handler(BaseHTTPRequestHandler):
         c = self.headers.get("Cookie", "")
         for part in c.split(";"):
             k, _, v = part.strip().partition("=")
-            if k == "pa":
+            if k == self.server.cookie:
                 sess = self.server.sessions.get(v)
                 if sess and sess[1] > time.time():
                     if sess[0] == "user" and not any(u["name"] == sess[2] for u in self.d.s.users()):
                         self.server.sessions.pop(v, None)  # user was deleted
                         continue
                     return sess[0], sess[2]
-        if not self.d.s["webAuth"]:
+        if not self.d.s["webAuth"] and not self.server.chat:
             return "files", ""
         return None, ""
 
@@ -136,6 +144,18 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.client_address[0]
         return ip[7:] if ip.startswith("::ffff:") else ip
 
+    def _from_pocket_net(self):
+        """Client sits in a network of PocketAP (own WLAN, LAN, USB) or on the device itself – not in the uplink."""
+        try:
+            ip = ipaddress.ip_address(self._client_ip().split("%")[0])
+        except ValueError:
+            return False
+        if ip.is_loopback:
+            return True
+        nets = [n.network for n in getattr(self.d.ap, "nets", [])]
+        nets += [ipaddress.ip_network(f"{n.ula}::/64") for n in getattr(self.d.ap, "nets", []) if getattr(n, "ula", None)]
+        return any(ip.version == n.version and ip in n for n in nets)
+
     # ------------------------------------------------------------ dispatch
     def do_GET(self):
         self._dispatch("GET")
@@ -160,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
                 if method != "GET":
                     self._mutating()
                 fn = getattr(self, "api_" + method.lower() + "_" + path[5:].replace("/", "_").replace("-", "_"), None)
+                if fn is not None and self.server.chat and fn.__name__ not in CHAT_API:
+                    fn = None   # the chat port offers nothing but the chat
                 if fn is None:
                     raise ApiError(404, "unbekannt")
                 self._consumed = self._consumed or fn.__name__ in self.STREAM_BODY
@@ -185,10 +207,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path):
         root = os.path.realpath(self.d.webui)
-        rel = path.lstrip("/") or "index.html"
+        page = "chat.html" if self.server.chat else "index.html"
+        rel = path.lstrip("/") or page
+        if self.server.chat and rel not in CHAT_FILES:
+            rel = page
         f = os.path.realpath(os.path.join(root, rel))
         if not f.startswith(root + os.sep) or not os.path.isfile(f):
-            f = os.path.join(root, "index.html")  # single page app
+            f = os.path.join(root, page)  # single page app
         with open(f, "rb") as fh:
             body = fh.read()
         ctype = mimetypes.guess_type(f)[0] or "application/octet-stream"
@@ -206,8 +231,12 @@ class Handler(BaseHTTPRequestHandler):
     def api_get_me(self):
         s = self.d.s.get()
         role, user = self._session()
-        return {"role": role, "user": user or ("admin" if role == "admin" else ""),
-                "webAuth": s["webAuth"], "theme": s["theme"], "themeMode": s["themeMode"]}
+        me = {"role": role, "user": user or ("admin" if role == "admin" else ""),
+              "webAuth": s["webAuth"], "theme": s["theme"], "themeMode": s["themeMode"]}
+        if self.server.chat:
+            me.update(chat=True, signup=s["chatSignup"], node=s["rnsDisplayName"],
+                      display=next((u.get("display") or u["name"] for u in self.d.s.users() if u["name"] == user), s["rnsDisplayName"]))
+        return me
 
     def api_post_login(self):
         j = self._json()
@@ -217,27 +246,48 @@ class Handler(BaseHTTPRequestHandler):
         if user == "admin" and hmac.compare_digest(pw, s["adminPassword"]):
             role = "admin"
         elif self.d.s.check_user(user, pw):
+            if not self.server.chat and any(u["name"] == user and u.get("chatOnly") for u in self.d.s.users()):
+                raise ApiError(403, f"Dieses Konto ist nur für den Chat (Port {s['chatPort']})")
             role, name = "user", user
-        elif user == s["smbUser"] and hmac.compare_digest(pw, s["smbPassword"]):
+        elif user == s["smbUser"] and hmac.compare_digest(pw, s["smbPassword"]) and not self.server.chat:
             role = "files"
         if not role:
             time.sleep(1)
             self.d.log(f"Web-Anmeldung fehlgeschlagen von {self._client_ip()}")
             raise ApiError(401, "Benutzer oder Passwort falsch")
+        self._login(role, name)
+
+    def _login(self, role, name):
         tok = secrets.token_urlsafe(24)
         now = time.time()
         for k in [k for k, v in self.server.sessions.items() if v[1] < now]:
             del self.server.sessions[k]
         self.server.sessions[tok] = (role, now + SESSION_TTL, name)
         self._send(200, {"role": role, "user": name}, headers={
-            "Set-Cookie": f"pa={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"})
+            "Set-Cookie": f"{self.server.cookie}={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"})
+
+    def api_post_chat_signup(self):
+        """Chat page: create an own chat account {"name","password","display"?} (only there, if allowed)."""
+        if not self.server.chat or not self.d.s["chatSignup"]:
+            raise ApiError(403, "Konten legt der Admin an")
+        if not self._from_pocket_net():
+            raise ApiError(403, "Konto anlegen nur aus dem PocketAP-Netz")
+        j = self._json()
+        name, pw = str(j.get("name", "")).strip().lower(), str(j.get("password", ""))
+        if any(u["name"] == name for u in self.d.s.users()):
+            time.sleep(1)
+            raise ApiError(409, "Name ist schon vergeben")
+        self.d.s.set_user(name, pw, str(j.get("display", "")).strip() or None, chat_only=True)
+        self.d.sync_users({})
+        self.d.log(f"Chat-Konto {name} angelegt von {self._client_ip()}")
+        self._login("user", name)
 
     def api_post_logout(self):
         for part in self.headers.get("Cookie", "").split(";"):
             k, _, v = part.strip().partition("=")
-            if k == "pa":
+            if k == self.server.cookie:
                 self.server.sessions.pop(v, None)  # the token is invalid at once, not only in this browser
-        self._send(200, {"ok": True}, headers={"Set-Cookie": "pa=; Path=/; Max-Age=0; SameSite=Strict"})
+        self._send(200, {"ok": True}, headers={"Set-Cookie": f"{self.server.cookie}=; Path=/; Max-Age=0; SameSite=Strict"})
 
     # ------------------------------------------------------------ admin
     def api_get_status(self):

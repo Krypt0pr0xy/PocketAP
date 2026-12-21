@@ -95,3 +95,14 @@ Beim allerersten Start ohne Einstellungen wendet PocketAP den Vorschlag sofort a
 - **Hardware:** Modell, System, Laufzeit, Last; Prozessor-Auslastung, Takt, Temperaturen; Arbeitsspeicher und Speicherplatz; je WLAN-Stick Kanal, Breite, Sendeleistung, Treiber und verbundene Geräte (Signal, Bitrate); Anschlüsse mit aktuellem Verkehr; Warnungen bei USB-Strommangel, Hitze oder Unterspannung (Raspberry Pi). Aktualisiert alle 2,5 s.
 
 Untermenüs haben oben links einen Zurück-Pfeil zu „Mehr“.
+
+## Chat-Seite (Port 8081)
+
+| Handy: Liste | Handy: Unterhaltung | Desktop |
+|---|---|---|
+| ![](menus/web_chat_list_phone.png) | ![](menus/web_chat_phone.png) | ![](menus/web_chat_desktop.png) |
+
+Eigene Seite nur für den Reticulum-Chat, z. B. `http://192.168.49.1:8081` – der Link steht auf „Start“ unter „Zugriff“.
+Anmelden oder „Neues Konto“ (nur Chat). Links: eigene Adresse (kopieren), „Sichtbar machen“ (Announce), Unterhaltungen
+mit Ungelesen-Zähler, „In der Nähe gehört“ (andere Knoten, „hier“ = auf diesem PocketAP). Rechts bzw. am Handy als eigene
+Ansicht: Nachrichten mit Status (wird gesendet, zugestellt, nicht zugestellt), Enter sendet, Shift+Enter neue Zeile.

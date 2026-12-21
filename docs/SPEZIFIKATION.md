@@ -90,6 +90,12 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 - Linux zusätzlich: RNode-LoRa per USB (Frequenz, Bandbreite, Spreading-Faktor, Coding-Rate, Sendeleistung).
 - Android: RNS und LXMF laufen unverändert in eingebettetem Python im eigenen Prozess `:mesh`.
 - Änderungen an den Reticulum-Einstellungen starten den Knoten neu (Linux: der ganze Dienst).
+- Linux: eigene **Chat-Seite** auf Port 8081 (`chatPort`, 0 = aus) – nur Anmeldung und LXMF-Chat, keine Verwaltung und
+  keine Dateien, eigenes Sitzungs-Cookie (`pachat`). Wer im PocketAP-Netz ist (WLAN, LAN, USB, nicht der Uplink), kann dort
+  ein eigenes Konto anlegen (`chatSignup`, abschaltbar): es bekommt eine eigene LXMF-Adresse, gilt aber nur für den Chat
+  (kein Login im Haupt-GUI, kein Samba, „nur Chat“ in der Benutzerliste). Benutzer und Admin (Knotenadresse) können sich
+  dort ebenfalls anmelden. Konten auf demselben PocketAP sehen sich in „In der Nähe gehört“ (Markierung „hier“) und
+  schreiben sich direkt.
 
 ### 2.6 Geräte und Log
 - Linux, Geräte-Erkennung wie PocketNETScan: ARP-Scan (AF_PACKET), Namen über mDNS, NetBIOS, UPnP/SSDP und Reverse-DNS, Hersteller aus der MAC (OUI-Liste), zufällige MACs erkannt, offene TCP-Ports, WLAN-Signal aus `iw station dump`, DNS-Anfragen pro Gerät; Wake-on-LAN.
@@ -111,6 +117,7 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 | Dienst | Android | Linux | Erreichbar von |
 |---|---|---|---|
 | Web-GUI | 8080 | 8080 | PocketAP-Netze |
+| Chat-Seite | – | 8081 | alle Netze; Konto anlegen nur aus den PocketAP-Netzen |
 | SMB | 4445 | 445 | PocketAP-Netze |
 | Proxy | 8282 | – | PocketAP-Netze |
 | DNS/DHCP | – | 53, 67 (dnsmasq) | AP |

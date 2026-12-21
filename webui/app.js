@@ -158,6 +158,7 @@ function overview() {
       if (port === "") b += copyRow("Windows-Explorer", `\\\\${main.ip.includes(":") ? main.ip.replace(/:/g, "-") + ".ipv6-literal.net" : main.ip}\\${s.shareName}`);
       b += copyRow("SMB Benutzer / Passwort", `${s.smbUser} / ${s.smbPassword}`);
     }
+    if (s.chatPort && s.rnsEnabled && feat("mesh")) b += copyRow("Chat (Reticulum) für alle im Netz", `http://${host}:${s.chatPort}`);
     if (s.nat && main.kind === "AP") b += `<div class="small good" style="margin-top:6px">Internet wird per NAT geteilt – auf den Geräten ist nichts einzustellen.</div>`;
     const v6 = g.filter(e => e.v6 && e !== main && !e.linkLocal);
     if (v6.length) b += `<div class="sep"></div>` + v6.map(e => copyRow("Web-GUI (IPv6)", `http://${urlHost(e.ip)}:${s.webPort}`)).join("");
@@ -767,7 +768,7 @@ function security() {
 function usersCard() {
   const u = S.users;
   if (!u) return "";
-  const rows = u.map(x => `<div class="row"><div class="grow"><b>${esc(x.display || x.name)}</b> <span class="dim">(${esc(x.name)})</span>
+  const rows = u.map(x => `<div class="row"><div class="grow"><b>${esc(x.display || x.name)}</b> <span class="dim">(${esc(x.name)})</span>${x.chatOnly ? ` <span class="chip tiny">nur Chat</span>` : ""}
       ${x.address ? `<div class="dim mono">LXMF ${esc(x.address)}</div>` : ""}</div>
     <button class="btn text" data-act="userPw" data-name="${esc(x.name)}">Passwort</button>
     <button class="icon" data-act="userDel" data-name="${esc(x.name)}" title="Löschen" style="color:var(--bad)">${svg("del")}</button></div>`).join("");
@@ -837,6 +838,10 @@ function meshSettings(s) {
     b += field("rnsConnect", "Mit anderen Knoten verbinden (host:port, mehrere mit Komma)", s.rnsConnect || "", "text", 'placeholder="z. B. 10.0.0.5:4242"');
     b += field("rnsDisplayName", "Anzeigename", s.rnsDisplayName);
     b += field("rnsTcpPort", "TCP-Port für andere Knoten (0 = aus)", s.rnsTcpPort, "number", 'min="0" max="65535"');
+    if ("chatPort" in s) {
+      b += `<div class="sep"></div>` + field("chatPort", "Port der Chat-Seite (0 = aus)", s.chatPort, "number", 'min="0" max="65535"');
+      b += sw("chatSignup", "Eigenes Chat-Konto erlauben", "Wer im PocketAP-Netz ist, kann auf der Chat-Seite ein Konto anlegen – nur für den Chat, ohne Dateien", s.chatSignup);
+    }
     b += `<div class="sep"></div>` + sw("rnodeEnabled", "RNode (LoRa) per USB", "Funkmodul mit RNode-Firmware", s.rnodeEnabled);
     if (s.rnodeEnabled) {
       b += field("rnodePort", "Serieller Port (auto = erstes USB-Gerät)", s.rnodePort);

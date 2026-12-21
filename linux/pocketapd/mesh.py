@@ -234,8 +234,10 @@ class Mesh:
         dest = router.register_delivery_identity(ident, display_name=display_name)
         router.register_delivery_callback(lambda m, n=name: self._delivered(m, n))
         acc = Account(name, ident, router, dest, MessageStore(f"{directory}/messages.jsonl"), directory)
+        acc.display = display_name
         with self.lock:
             self.accounts[name] = acc
+            self.names.setdefault(acc.address, display_name)
         return acc
 
     def _add(self, name, display):
@@ -324,6 +326,9 @@ class Mesh:
         to_hex = to_hex.strip().lower().strip("<>")
         if len(to_hex) != RNS.Reticulum.TRUNCATED_HASHLENGTH // 4 or any(c not in "0123456789abcdef" for c in to_hex):
             raise ValueError("Adresse muss 32 Hex-Zeichen lang sein")
+        local = next((a for a in list(self.accounts.values()) if a.address == to_hex), None)
+        if local is not None:
+            return self._send_local(acc, local, content, title)
         dh = bytes.fromhex(to_hex)
         ident = RNS.Identity.recall(dh)
         if ident is None:
@@ -349,6 +354,19 @@ class Mesh:
         rec["id"] = os.urandom(16).hex()
         store.add(rec)
         acc.router.handle_outbound(m)
+        return rec
+
+    def _send_local(self, acc, to, content, title):
+        """Both on this PocketAP (two people on the chat page): straight into the other's inbox."""
+        if to is acc:
+            raise ValueError("Das ist die eigene Adresse")
+        now, mid = time.time(), os.urandom(16).hex()
+        rec = {"id": mid, "peer": to.address, "dir": "out", "time": now, "content": content, "title": title,
+               "state": "delivered", "read": True}
+        acc.store.add(rec)
+        to.store.add({"id": mid, "peer": acc.address, "dir": "in", "time": now, "content": content, "title": title,
+                      "state": "delivered", "read": False})
+        self.log(f"LXMF-Nachricht von {acc.name or 'Knoten'} an {to.name or 'Knoten'} (auf diesem PocketAP)")
         return rec
 
     # ------------------------------------------------------------ status
@@ -380,9 +398,12 @@ class Mesh:
                 "paths": len(getattr(self.RNS.Transport, "path_table", {}) or {})}
 
     def peers(self):
-        own = {a.address for a in self.accounts.values()}
-        return sorted(({"hash": h, "name": self.names.get(h, ""), "heard": t, "local": h in own}
-                       for h, t in self.heard.items()), key=lambda p: -p["heard"])
+        """Heard over Reticulum, plus the other accounts on this PocketAP (their own announces do not come back)."""
+        own = {a.address: a for a in list(self.accounts.values()) if a.dest}
+        out = {h: {"hash": h, "name": self.names.get(h, ""), "heard": t, "local": h in own} for h, t in self.heard.items()}
+        for h, a in own.items():
+            out.setdefault(h, {"hash": h, "name": getattr(a, "display", "") or a.name, "heard": self.started or time.time(), "local": True})
+        return sorted(out.values(), key=lambda p: -p["heard"])
 
     def conversations(self, account=""):
         return self.account(account).store.conversations(self.names)

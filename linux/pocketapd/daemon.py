@@ -99,7 +99,7 @@ class Daemon:
             ifaces = self.service_ifaces(s)
             if s["smbEnabled"]:
                 try:
-                    self.smb.start(s, ifaces, self.s.users())
+                    self.smb.start(s, ifaces, self.s.file_users())
                 except Exception as e:
                     self.log(f"SMB: {e}")
             if s["rtlEnabled"]:
@@ -119,7 +119,7 @@ class Daemon:
             self.log(f"LXMF-Konten: {e}")
         if self.smb.running:
             try:
-                self.smb.sync_users(self.s.get(), users, changed_pw or {})
+                self.smb.sync_users(self.s.get(), [u for u in users if not u.get("chatOnly")], changed_pw or {})
             except Exception as e:
                 self.log(f"SMB-Benutzer: {e}")
 
@@ -153,7 +153,7 @@ class Daemon:
         elif running and changed & BLOCK_KEYS:
             self.ap.update_blocklist(self.s.get())
             self.log("Sperrliste übernommen")
-        if changed & RNS_KEYS:
+        if changed & (RNS_KEYS | {"chatPort"}):
             self.restart_pending = True
             self.log("Reticulum-Einstellungen geändert – PocketAP startet neu")
             threading.Thread(target=self._delayed_restart, daemon=True).start()
@@ -574,6 +574,12 @@ def main(argv=None):
 
     srv = web.serve(d, a.port or s["webPort"])
     d.log(f"Web-GUI auf Port {srv.server_port}")
+    if s["chatPort"] and s["rnsEnabled"] and s["chatPort"] != srv.server_port:
+        try:
+            chat = web.serve(d, s["chatPort"], chat=True)
+            d.log(f"Chat (Reticulum) auf Port {chat.server_port}")
+        except OSError as e:
+            d.log(f"Chat-Port {s['chatPort']}: {e}")
     if s["autostart"]:
         threading.Thread(target=d.start, daemon=True).start()
     threading.Thread(target=d.loop, daemon=True).start()

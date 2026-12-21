@@ -41,6 +41,8 @@ DEFAULTS = {
     "readOnly": False,
     "webPort": 8080,
     "webAuth": True,
+    "chatPort": 8081,             # own web GUI just for the Reticulum chat (0 = off)
+    "chatSignup": True,           # people in the PocketAP network may create a chat account there
     "adminPassword": "",
     # security
     "blocking": True,
@@ -94,7 +96,7 @@ def valid(k, v):
     if isinstance(v, str) and k != "customBlocklist" and any(ord(c) < 32 for c in v):
         return False
     if isinstance(v, int) and not isinstance(v, bool) and k.endswith("Port"):
-        return 0 <= v <= 65535 if k == "rnsTcpPort" else 1 <= v <= 65535
+        return 0 <= v <= 65535 if k in ("rnsTcpPort", "chatPort") else 1 <= v <= 65535
     checks = {
         "ssid": lambda: 1 <= len(v.encode()) <= 32,
         "passphrase": lambda: 8 <= len(v) <= 63,
@@ -280,7 +282,7 @@ class Settings:
     def public(self):
         """Settings for the GUI (admin only): users without password hashes."""
         d = self.get()
-        d["users"] = [{"name": u["name"], "display": u.get("display", "")} for u in d.get("users", [])]
+        d["users"] = [{"name": u["name"], "display": u.get("display", ""), "chatOnly": bool(u.get("chatOnly"))} for u in d.get("users", [])]
         return d
 
     # ------------------------------------------------------------ users
@@ -288,8 +290,9 @@ class Settings:
         with self._lock:
             return [dict(u) for u in self.data.get("users", [])]
 
-    def set_user(self, name, password=None, display=None):
-        """Creates or changes a user; returns True if it is new."""
+    def set_user(self, name, password=None, display=None, chat_only=None):
+        """Creates or changes a user; returns True if it is new. [chat_only]: account from the chat page,
+        only for the chat (no files, no Samba, no login in the main web GUI)."""
         name = str(name).strip().lower()
         if not USER_RE.fullmatch(name) or name in ("admin", "root", self.data["smbUser"]):
             raise ValueError("Ungültiger Benutzername (a–z, 0–9, _ und -, nicht admin oder der Freigabe-Benutzer)")
@@ -314,6 +317,8 @@ class Settings:
                 u["pw"] = hash_pw(password)
             if display is not None:
                 u["display"] = display.strip()
+            if chat_only is not None:
+                u["chatOnly"] = bool(chat_only)
             self.save()
             return new
 
@@ -325,6 +330,10 @@ class Settings:
             if len(self.data["users"]) == n:
                 raise LookupError("Benutzer nicht gefunden")
             self.save()
+
+    def file_users(self):
+        """Users with file access (Samba, main web GUI): not the chat-only accounts."""
+        return [u for u in self.users() if not u.get("chatOnly")]
 
     def check_user(self, name, password):
         u = next((x for x in self.users() if x["name"] == name), None)

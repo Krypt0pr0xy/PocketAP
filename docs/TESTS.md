@@ -30,6 +30,9 @@ cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-A
 
 ### 1.2 Web-API (`linux/tests/test_web.py`)
 Rollen (admin, user, files), CSRF-Header, Pfade ausserhalb der Freigabe, „Nur lesen“, Abmelden, Benutzerverwaltung.
+Chat-Port: liefert nur die Chat-Seite und die Chat-API (Status, Dateien → 404), Freigabe-Benutzer abgewiesen, Konto anlegen
+(Name vergeben, ungültig, zu kurzes Passwort, abschaltbar), Chat-Konto im Haupt-GUI abgewiesen und ohne Samba, Konto anlegen
+nur aus den PocketAP-Netzen (IPv4, IPv6-ULA, nicht der Uplink).
 Speedtest und Hardware nur für Admin, Datenmengen stimmen, Fehler ohne Internet in Klartext; ein nicht gelesener Anfrage-Inhalt verdirbt nicht die nächste Anfrage auf derselben Verbindung.
 
 ### 1.3 Oberflächen-Test (`linux/tests/test_webui.py`)
@@ -70,6 +73,17 @@ python3 ../scripts/make-web-docs.py      # docs/screens.png, docs/webui.png
 ```
 
 Die Bilder werden bei jeder Änderung am Web-GUI angesehen (Review), bevor sie eingecheckt werden.
+
+### 1.3a Mesh mit echtem Reticulum (`linux/tests/test_mesh.py`)
+
+Braucht `rns` und `lxmf` (Build-Server: dieselben Wheels wie im Paket, `pip install --no-deps linux/build/cache/*.whl`).
+Startet zwei `pocketapd` (Alpha, Beta), Beta verbindet sich per TCP mit Alpha.
+
+| Test | Ablauf und Erwartung |
+|---|---|
+| `test_lxmf_between_two_nodes` | Announce mit Namen, Nachricht Knoten → Knoten „zugestellt“, Benutzerkonto mit eigener Adresse und eigenen Chats. |
+| `test_chat_page_between_two_nodes` | Konten auf den Chat-Seiten beider Knoten; Anna ↔ Ben hin und zurück; Carl auf demselben PocketAP erscheint mit „hier“ und bekommt Nachrichten; jeder sieht nur die eigenen Chats; Chat-Port liefert nur den Chat; Chat-Konto im Haupt-GUI abgewiesen. |
+| `test_chat_page_in_browser` | Chromium, Handy und Desktop: „Neues Konto“, eigene Adresse erscheint, Ben unter „In der Nähe gehört“, Nachricht senden → „zugestellt“, Antwort erscheint, nichts abgeschnitten, Abmelden. Screenshots `web_chat_*`. |
 
 ### 1.4 Android (`app/src/test`)
 Logik (Einstellungen, Benutzer, QR-Code, Beenden über die App-Brücke stoppt Dienst und VPN), SMB-Server mit `smbclient`,

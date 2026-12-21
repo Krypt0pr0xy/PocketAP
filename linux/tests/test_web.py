@@ -253,6 +253,68 @@ class WebTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_chat_port(self):
+        """Own port for the chat: only login, chat accounts and the mesh API; own cookie; chat accounts stay out of the main GUI."""
+        chat = web.serve(self.d, 0, "::1", chat=True)
+        try:
+            base = f"http://[::1]:{chat.server_port}"
+            c = Client(base)
+            self.assertIn(b"PocketAP Chat", c.call("GET", "/")[1])
+            self.assertIn(b"PocketAP Chat", c.call("GET", "/app.js")[1])          # admin GUI files are not served there
+            self.assertEqual(c.call("GET", "/chat.js")[0], 200)
+            self.assertEqual(c.call("POST", "/api/login", {"user": "pocket", "password": "foto1234"})[0], 401)  # share user: no chat
+            code, j = c.call("POST", "/api/chat/signup", {"name": "lea", "password": "lea-pass1", "display": "Lea"})
+            self.assertEqual(code, 200, j)
+            me = c.call("GET", "/api/me")[1]
+            self.assertEqual((me["role"], me["user"], me["display"], me["chat"]), ("user", "lea", "Lea", True))
+            self.assertEqual(c.call("GET", "/api/files")[0], 404)                 # nothing but the chat
+            self.assertEqual(c.call("GET", "/api/status")[0], 404)
+            self.assertEqual(c.call("GET", "/api/mesh/status")[0], 409)          # Reticulum is off in this test
+            self.assertEqual(c.call("POST", "/api/chat/signup", {"name": "lea", "password": "other-pw1"})[0], 409)
+            self.assertEqual(c.call("POST", "/api/chat/signup", {"name": "admin", "password": "other-pw1"})[0], 400)
+            self.assertEqual(c.call("POST", "/api/chat/signup", {"name": "x y", "password": "other-pw1"})[0], 400)
+            self.assertEqual(c.call("POST", "/api/chat/signup", {"name": "kim", "password": "kurz"})[0], 400)
+            # main GUI: chat account refused, no Samba account, the chat cookie is no login there
+            m = Client(self.base)
+            code, j = m.call("POST", "/api/login", {"user": "lea", "password": "lea-pass1"})
+            self.assertEqual(code, 403)
+            self.assertIn("nur für den Chat", j["error"])
+            self.assertNotIn("lea", [u["name"] for u in self.d.s.file_users()])
+            self.assertEqual(Client(self.base).call("POST", "/api/chat/signup", {"name": "max", "password": "max-pass12"})[0], 403)
+            a = self.admin()
+            users = {u["name"]: u for u in a.call("GET", "/api/users")[1]["users"]}
+            self.assertTrue(users["lea"]["chatOnly"])
+            # admin may switch sign-up off
+            self.d.s.update({"chatSignup": False})
+            self.assertEqual(Client(base).call("POST", "/api/chat/signup", {"name": "max", "password": "max-pass12"})[0], 403)
+            self.assertFalse(Client(base).call("GET", "/api/me")[1]["signup"])
+            self.assertEqual(c.call("POST", "/api/logout", {})[0], 200)
+            self.assertIsNone(c.call("GET", "/api/me")[1]["role"])
+        finally:
+            self.d.s.update({"chatSignup": True})
+            for n in ("lea",):
+                try:
+                    self.d.s.delete_user(n)
+                except LookupError:
+                    pass
+            chat.shutdown()
+            chat.server_close()
+
+    def test_chat_signup_only_from_pocket_networks(self):
+        h = web.Handler.__new__(web.Handler)
+        h.server = self.srv
+        from pocketapd import ap
+        nets = [ap.Net("wlan0", "192.168.49.1/24", "192.168.49.1", "fd00:1:2:49", "ap")]
+        orig = getattr(self.d.ap, "nets", [])
+        self.d.ap.nets = nets
+        try:
+            for ip, ok in (("192.168.49.23", True), ("::ffff:192.168.49.23", True), ("fd00:1:2:49::5", True),
+                           ("::1", True), ("10.0.0.20", False), ("2a02:168::1", False)):
+                h.client_address = (ip, 1)
+                self.assertEqual(h._from_pocket_net(), ok, ip)
+        finally:
+            self.d.ap.nets = orig
+
 
 if __name__ == "__main__":
     unittest.main()

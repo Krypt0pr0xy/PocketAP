@@ -79,6 +79,18 @@ eigene Unterhaltungen, gemeinsamer Transport-Knoten).
 
 Ist Reticulum aus (oder das Konto noch nicht erstellt), antworten diese Pfade mit `409`.
 
+### Chat-Seite (Linux, Port `chatPort`, Standard 8081)
+
+Eigener Server mit eigener Sitzung (Cookie `pachat`). Er liefert `chat.html` und kennt nur: `GET /api/info`, `GET /api/me`
+(zusätzlich `chat`, `signup`, `display`), `POST /api/login` (Admin und Benutzer, nicht der Freigabe-Benutzer), `POST /api/logout`,
+`POST /api/me/password` und die Reticulum-Pfade oben. Alles andere: `404`.
+
+| Methode und Pfad | Beschreibung |
+|---|---|
+| `POST /api/chat/signup` `{"name","password","display"?}` | Chat-Konto anlegen und anmelden (nur aus den PocketAP-Netzen, nur wenn `chatSignup`); Name vergeben: `409`; ungültig: `400` |
+
+Chat-Konten (`chatOnly` in `GET /api/users`) werden im Haupt-GUI mit `403` abgewiesen und bekommen kein Samba-Konto.
+
 ## Einstellungen (Linux)
 
 | Gruppe | Schlüssel (Standard) |
