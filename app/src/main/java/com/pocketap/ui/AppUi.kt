@@ -14,6 +14,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -54,7 +61,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
@@ -63,7 +69,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -106,6 +111,20 @@ import java.util.Locale
 
 internal val Ok: Color get() = Good
 
+/** Wide window (tablet, ChromeOS/desktop window, landscape foldable): side rail, centred content, two columns. */
+internal val LocalWide = compositionLocalOf { false }
+internal val WIDE = 840.dp
+/** Tab labels for very narrow phones (< 360 dp), where the full words do not fit. */
+private val SHORT = mapOf("Übersicht" to "Start", "Sicherheit" to "Schutz")
+
+/** Screen content: on wide windows centred with a readable maximum width. */
+@Composable
+internal fun Centered(maxWidth: Dp = 900.dp, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = if (LocalWide.current) maxWidth else Dp.Unspecified).fillMaxSize()) { content() }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppUi(onStart: () -> Unit, onStop: () -> Unit, onVpn: (Boolean) -> Unit, onQuit: () -> Unit) {
@@ -116,6 +135,9 @@ fun AppUi(onStart: () -> Unit, onStop: () -> Unit, onVpn: (Boolean) -> Unit, onQ
         var tab by remember { mutableIntStateOf(0) }
         val tabs = listOf("Übersicht" to Icons.Default.Home, "Dateien" to Icons.Default.Folder, "Sicherheit" to Icons.Default.Security,
             "Geräte" to Icons.Default.Devices, "Mesh" to Icons.Default.Hub, "Log" to Icons.AutoMirrored.Filled.List)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= WIDE
+        val labels = maxWidth >= 360.dp
         Scaffold(
             topBar = {
                 TopAppBar(title = { Text("PocketAP") }, actions = {
@@ -124,25 +146,49 @@ fun AppUi(onStart: () -> Unit, onStop: () -> Unit, onVpn: (Boolean) -> Unit, onQ
                 })
             },
             bottomBar = {
-                NavigationBar {
+                if (!wide) NavigationBar {
                     tabs.forEachIndexed { i, (label, icon) ->
-                        NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) }, label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false) })
+                        // narrow phones (< 360 dp): only the selected tab shows its label, so nothing is cut off
+                        NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) }, alwaysShowLabel = labels,
+                            modifier = Modifier.testTag("tab:$label"),
+                            label = { Text(if (labels) label else SHORT[label] ?: label, fontSize = if (labels) 11.sp else 10.sp, maxLines = 1, softWrap = false) })
                     }
                 }
             },
         ) { pad ->
-            Column(Modifier.padding(pad).fillMaxSize()) {
-                when (tab) {
-                    0 -> OverviewScreen(onStart, onStop)
-                    1 -> FilesScreen()
-                    2 -> SecurityScreen(onVpn)
-                    3 -> DevicesScreen()
-                    4 -> MeshScreen()
-                    5 -> LogScreen()
+            Row(Modifier.padding(pad).fillMaxSize()) {
+                if (wide) NavigationRail {
+                    tabs.forEachIndexed { i, (label, icon) ->
+                        NavigationRailItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) },
+                            modifier = Modifier.testTag("tab:$label"),
+                            label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false) })
+                    }
+                }
+                CompositionLocalProvider(LocalWide provides wide) {
+                    Box(Modifier.weight(1f).fillMaxSize()) {
+                        when (tab) {
+                            0 -> Centered(1400.dp) { OverviewScreen(onStart, onStop) }
+                            1 -> Centered { FilesScreen() }
+                            2 -> Centered { SecurityScreen(onVpn) }
+                            3 -> Centered { DevicesScreen() }
+                            4 -> Centered { MeshScreen() }
+                            5 -> Centered { LogScreen() }
+                        }
+                    }
                 }
             }
         }
+        }
     }
+}
+
+/** One scrolling column on phones; two independent columns on wide windows. */
+@Composable
+internal fun TwoColumns(left: @Composable () -> Unit, right: @Composable () -> Unit) {
+    if (LocalWide.current) Row(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) { left() }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) { right() }
+    } else Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) { left(); right() }
 }
 
 @Composable
@@ -190,7 +236,7 @@ private fun OverviewScreen(onStart: () -> Unit, onStop: () -> Unit) {
     val st by Homelab.status.collectAsState()
     val s by Homelab.settings.collectAsState()
     val running = st.state == RunState.RUNNING || st.state == RunState.STARTING
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    TwoColumns(left = {
         Section("Status") {
             val (txt, col) = when (st.state) {
                 RunState.STOPPED -> "Gestoppt" to TextDim
@@ -226,10 +272,11 @@ private fun OverviewScreen(onStart: () -> Unit, onStop: () -> Unit) {
         if (running && st.endpoints.isEmpty() && st.state != RunState.STARTING) Section("Warte auf Netzwerk") {
             Text("Noch keine Schnittstelle aktiv. USB-Tethering in Android einschalten oder eine USB-Netzwerkkarte anschliessen.", fontSize = 13.sp)
         }
+    }, right = {
         st.endpoints.groupBy { it.name }.values.forEach { g -> EndpointSection(g, s, st.smbSessions) }
         RtlSection(st, s, running)
         SettingsSection(running)
-    }
+    })
 }
 
 /** Where and how the web server runs, with a button that opens it in the phone's browser. */
@@ -251,7 +298,8 @@ private fun WebSection(st: com.pocketap.core.Status, s: Settings, running: Boole
         }
         val url = "http://${ep.first().urlHost}:${s.webPort}"
         Text("Läuft auf Port ${s.webPort} · ${ep.joinToString { "${it.kind.label.substringBefore(' ')} ${it.ip}" }}", color = Ok, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
             Button(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) { Text("Im Browser öffnen") }
             OutlinedButton(onClick = {
                 ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Link teilen"))

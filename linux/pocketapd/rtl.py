@@ -1,6 +1,5 @@
 """rtl_tcp server for an RTL-SDR stick on the USB port (Debian package rtl-sdr)."""
 import re
-import time
 
 from . import netinfo
 

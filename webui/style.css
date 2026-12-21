@@ -33,7 +33,16 @@ nav.bottom .badge { position: absolute; margin: -18px 0 0 26px; background: var(
   nav.bottom { top: 0; right: auto; width: 96px; flex-direction: column; justify-content: flex-start;
     border-top: 0; border-right: 1px solid var(--outlineV); padding-top: 80px; }
   nav.bottom .wrap { flex-direction: column; gap: 10px; }
-  .shell { padding-bottom: 24px; }
+  .shell { padding: 0 12px 24px 108px; max-width: 1500px; }
+  /* card screens use the width: as many 460 px columns as fit (cards are not split) */
+  main.cols { column-width: 460px; column-gap: 0; }
+  main.cols > .card, main.cols > section { break-inside: avoid; display: inline-block; width: calc(100% - 24px); }
+  main.wide { max-width: 1100px; }
+}
+@media (max-width: 380px) {
+  nav.bottom button { font-size: 10px; }
+  nav.bottom button .pill { width: 44px; }
+  .card { margin: 6px 8px; padding: 12px; }
 }
 
 /* cards */

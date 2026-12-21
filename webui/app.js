@@ -484,7 +484,7 @@ function render() {
   app.innerHTML = `<div class="shell"><header class="top"><h1>PocketAP</h1>
       <button class="icon" data-act="settings" title="Einstellungen">${svg("gear")}</button>
       ${S.me.role === "admin" && (S.status?.state === "RUNNING" || S.status?.state === "STARTING") ? `<button class="icon" data-act="stop" title="Stoppen" style="color:var(--bad)">${svg("power")}</button>` : ""}
-    </header><main>${view}</main></div>
+    </header><main class="${["files", "log"].includes(S.tab) || (S.tab === "mesh" && S.chatPeer !== null) ? "wide" : "cols"}">${view}</main></div>
     ${tabs.length > 1 ? `<nav class="bottom"><div class="wrap">${tabs.map(([id, label, icon]) => `<button class="${id === S.tab ? "on" : ""}" data-tab="${id}">
       <span class="pill">${svg(icon)}</span>${id === "mesh" && unread ? `<span class="badge">${unread}</span>` : ""}${label}</button>`).join("")}</div></nav>` : ""}
     ${typeof S.dialog === "function" ? S.dialog() : S.dialog || ""}`;

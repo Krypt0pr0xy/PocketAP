@@ -12,10 +12,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
 import java.util.Base64
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
@@ -54,7 +51,7 @@ class HttpFileServer(
     @Volatile var pac: String = ""
     @Volatile var clientFilter: (String) -> Boolean = { true }
     @Volatile var onTransfer: (String, Long, Long) -> Unit = { _, _, _ -> }
-    /** Web GUI files (index.html, app.js, …) or null: then the simple built-in page is served. */
+    /** Web GUI files (index.html, app.js, …) from the app assets; null: only the API and /f/ paths. */
     @Volatile var assets: ((String) -> ByteArray?)? = null
     @Volatile var version: String = ""
     @Volatile var theme: Pair<String, String> = "STANDARD" to "SYSTEM"
@@ -187,7 +184,6 @@ class HttpFileServer(
         }
         val rel = r.path.removePrefix("/f").trim('/')
         when {
-            r.method == "GET" && r.path == "/" -> { send(out, 200, "text/html; charset=utf-8", page(r.query["p"] ?: "").toByteArray()); return true }
             r.method == "GET" && r.path.startsWith("/f/") -> {
                 val f = resolve(rel) ?: return notFound(out)
                 if (!f.isFile) return notFound(out)
@@ -209,11 +205,6 @@ class HttpFileServer(
                 val ok = if (f.isDirectory) f.deleteRecursively() else f.delete()
                 if (ok) log("Web: gelöscht /$rel von $ip")
                 send(out, if (ok) 200 else 500, "text/plain", ByteArray(0)); return true
-            }
-            r.method == "POST" && r.path == "/mkdir" -> {
-                if (readOnly) { send(out, 403, "text/plain", ByteArray(0)); return true }
-                val f = resolve((r.query["p"] ?: "").trim('/')) ?: return notFound(out)
-                f.mkdirs(); send(out, 201, "text/plain", ByteArray(0)); return true
             }
         }
         drain(r, inp)
@@ -417,52 +408,8 @@ class HttpFileServer(
         return if (f.path == base.path || f.path.startsWith(base.path + File.separator)) f else null
     }
 
-    private fun page(p: String): String {
-        val dir = resolve(p.trim('/')) ?: root
-        val relDir = dir.canonicalPath.removePrefix(root.canonicalPath).trim('/')
-        val items = (dir.listFiles() ?: emptyArray()).sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
-        val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY)
-        val rows = StringBuilder()
-        if (relDir.isNotEmpty()) rows.append("<tr><td colspan=3><a href=\"/?p=${enc(relDir.substringBeforeLast('/', ""))}\">⬆ ..</a></td></tr>")
-        for (f in items) {
-            val rp = if (relDir.isEmpty()) f.name else "$relDir/${f.name}"
-            val name = esc(f.name)
-            if (f.isDirectory) {
-                rows.append("<tr><td>📁 <a href=\"/?p=${enc(rp)}\">$name</a></td><td></td><td>${del(rp)}</td></tr>")
-            } else {
-                val url = "/f/" + rp.split('/').joinToString("/") { enc(it) }
-                val thumb = if (mimeOf(f.name).startsWith("image/")) "<img loading=lazy src=\"$url\">" else "📄"
-                rows.append("<tr><td>$thumb <a href=\"$url\">$name</a><br><small>${size(f.length())} · ${fmt.format(Date(f.lastModified()))}</small></td>")
-                rows.append("<td><a href=\"$url?dl=1\">⬇</a></td><td>${del(rp)}</td></tr>")
-            }
-        }
-        val upload = if (readOnly) "" else """
-            <div class=bar><label class=btn>⬆ Dateien hochladen<input type=file multiple hidden onchange="up(this.files)"></label>
-            <button class=btn onclick="mk()">＋ Ordner</button></div><div id=st></div>"""
-        return """<!DOCTYPE html><html lang=de><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>PocketAP Dateien</title><style>
-body{font-family:system-ui,sans-serif;margin:0;background:#0f1419;color:#e6e6e6}header{padding:16px;background:#1b2530;font-size:20px}
-main{padding:12px;max-width:900px;margin:auto}table{width:100%;border-collapse:collapse}td{padding:10px 6px;border-bottom:1px solid #263240;vertical-align:middle}
-a{color:#7cc4ff;text-decoration:none}img{width:48px;height:48px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:6px}
-.btn{display:inline-block;background:#2b7fd1;color:#fff;border:0;border-radius:8px;padding:10px 14px;margin:4px;font-size:15px;cursor:pointer}
-small{color:#8a99a8}.bar{margin:8px 0}#st{color:#9fd49f}.x{color:#ff8080;cursor:pointer}</style></head><body>
-<header>📡 PocketAP · /${esc(relDir)}</header><main>$upload<table>$rows</table></main>
-<script>
-const dir=${jsStr(relDir)};
-function path(n){return '/f/'+(dir?dir.split('/').map(encodeURIComponent).join('/')+'/':'')+encodeURIComponent(n)}
-async function up(files){const st=document.getElementById('st');let i=0;for(const f of files){i++;st.textContent='Lade hoch '+i+'/'+files.length+': '+f.name;
- const r=await fetch(path(f.name),{method:'PUT',body:f});if(!r.ok){st.textContent='Fehler bei '+f.name;return}}location.reload()}
-async function mk(){const n=prompt('Ordnername');if(!n)return;await fetch('/mkdir?p='+encodeURIComponent((dir?dir+'/':'')+n),{method:'POST'});location.reload()}
-async function rm(p){if(!confirm('Löschen: '+p+'?'))return;await fetch('/f/'+p.split('/').map(encodeURIComponent).join('/'),{method:'DELETE'});location.reload()}
-</script></body></html>"""
-    }
-
-    private fun del(rp: String) = if (readOnly) "" else "<span class=x onclick='rm(${jsStr(rp).replace("'", "\\u0027")})'>✕</span>"
-    private fun jsStr(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("<", "\\u003c") + "\""
-    private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun dec(s: String) = try { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") } catch (e: Exception) { s }
-    private fun size(b: Long) = when { b < 1024 -> "$b B"; b < 1 shl 20 -> "${b / 1024} KB"; b < 1 shl 30 -> "%.1f MB".format(b / 1048576.0); else -> "%.2f GB".format(b / 1073741824.0) }
 
     private class Session(val role: String, val user: String, val exp: Long)
 

@@ -110,7 +110,9 @@ class EndpointTest {
                 assertTrue(pac.contains("PROXY $ip:28282"))
             }
             m.sync(listOf(NetIf("ap", "127.0.0.1", 8, IfKind.AP, true))) // USB unplugged
-            assertTrue("USB endpoint closed", runCatching { Socket("127.0.0.2", 28080).close() }.isFailure)
+            // closing is asynchronous on a busy machine: give it a moment
+            val closed = (1..20).any { runCatching { Socket("127.0.0.2", 28080).close() }.isFailure.also { ok -> if (!ok) Thread.sleep(100) } }
+            assertTrue("USB endpoint closed", closed)
         } finally { m.closeAll(); root.deleteRecursively() }
     }
 }

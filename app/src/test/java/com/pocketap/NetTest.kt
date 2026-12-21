@@ -48,7 +48,7 @@ class NetTest {
         try {
             val base = "http://127.0.0.1:${srv.port}"
             val auth = "Basic " + Base64.getEncoder().encodeToString("u:p".toByteArray())
-            val noAuth = URL("$base/").openConnection() as HttpURLConnection
+            val noAuth = URL("$base/f/x.txt").openConnection() as HttpURLConnection
             assertEquals(401, noAuth.responseCode)
 
             val put = URL("$base/f/Ordner%20A/bild%201.jpg").openConnection() as HttpURLConnection
@@ -60,10 +60,6 @@ class NetTest {
             val get = URL("$base/f/Ordner%20A/bild%201.jpg").openConnection() as HttpURLConnection
             get.setRequestProperty("Authorization", auth)
             assertEquals(100_000, get.inputStream.readBytes().size)
-
-            val page = URL("$base/?p=Ordner%20A").openConnection() as HttpURLConnection
-            page.setRequestProperty("Authorization", auth)
-            assertTrue(page.inputStream.bufferedReader().readText().contains("bild 1.jpg"))
 
             val trav = URL("$base/f/../../etc/passwd").openConnection() as HttpURLConnection
             trav.setRequestProperty("Authorization", auth)

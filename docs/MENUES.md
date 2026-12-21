@@ -54,6 +54,15 @@ PocketAP
 ### Einstellungen-Dialog (Zahnrad)
 Design (5 Stile × System/Hell/Dunkel), Version, „Nach Updates suchen“, Update installieren.
 
+### Grosse Bildschirme (Tablet, ChromeOS/DeX/Desktop-Fenster)
+Ab 840 dp Breite steht die Navigation als Leiste links, die Übersicht hat zwei Spalten, die übrigen Tabs sind
+zentriert mit lesbarer Breite. Auf sehr schmalen Handys (< 360 dp) zeigt die untere Leiste nur beim gewählten Tab
+einen (kurzen) Text.
+
+| Desktop-Fenster | Tablet |
+|---|---|
+| ![](menus/app_desktop.png) | ![](menus/app_tablet.png) |
+
 ## Web-GUI (Linux und Android)
 
 Gleiche Oberfläche in beiden Versionen (`webui/`), auch auf Android mit allen Admin-Tabs. Admin sieht alle Tabs,
@@ -84,5 +93,9 @@ Web-GUI
 | Benutzer | Netzwerk-Anschlüsse | Benutzer-Ansicht (Mesh) |
 |---|---|---|
 | ![](menus/web_users.png) | ![](menus/web_roles.png) | ![](menus/web_user_mesh.png) |
+
+Ab 1100 px Breite: Navigation links, Karten in so vielen Spalten wie Platz ist (Dateien und Log einspaltig breit).
+
+![](menus/web_desktop.png)
 
 Tastatur: `Esc` schliesst Dialoge, `Ctrl+Enter` sendet im Chat, Eingabefelder übernehmen Werte mit `Enter`.

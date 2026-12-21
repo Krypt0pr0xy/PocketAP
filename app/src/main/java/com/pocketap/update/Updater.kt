@@ -32,9 +32,9 @@ object Updater {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode
     }.getOrDefault(0L)
 
-    /** Publish time of this test build (seconds), 0 if unknown. */
+    /** Publish time of this test build (seconds), 0 if unknown. Bundle.get: the value may be an Int or a String. */
+    @Suppress("DEPRECATION")
     fun installedBuildId(ctx: Context): Long = runCatching {
-        @Suppress("DEPRECATION")
         val ai = ctx.packageManager.getApplicationInfo(ctx.packageName, PackageManager.GET_META_DATA)
         ai.metaData?.get("pocketap.buildId")?.toString()?.toLong() ?: 0L
     }.getOrDefault(0L)
