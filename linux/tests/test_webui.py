@@ -22,7 +22,7 @@ WEBUI = os.path.join(os.path.dirname(__file__), "..", "..", "webui")
 VIEWS = {"desktop": (1440, 900, False), "phone": (412, 900, True)}
 # tab id -> title; tabs behind "Mehr" are opened from there like a user would
 MAIN = {"overview": "Start", "ports": "Netzwerk", "map": "Geräte", "more": "Mehr"}
-MORE = {"files": "Dateien", "security": "Sicherheit", "log": "Log"}
+MORE = {"files": "Dateien", "security": "Sicherheit", "speed": "Speedtest", "hw": "Hardware", "log": "Log"}
 BASE_ROLES = {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"}}
 
 
@@ -42,6 +42,15 @@ class WebGuiTest(unittest.TestCase):
                   "sites": [{"name": "Zuhause", "roles": roles, "gatewayMac": "dc:39:6f:00:00:01"}], "site": "Zuhause"})
         cls.d = daemon.Daemon(s, SimRunner(daemon.demo_answers()), f"{d}/run", f"{d}/state", WEBUI, restart=lambda: None)
         cls.d.start()
+        # hardware page: a BeagleBone Black (fake /proc and /sys) instead of the machine running the test
+        from pocketapd import hwinfo
+        from .test_units import HardwareTest
+        os.makedirs(f"{d}/hw")
+        HardwareTest.tree(None, f"{d}/hw")
+        cls.hw_orig = hwinfo.snapshot
+        hwinfo.snapshot = lambda runner, share="", root="": dict(cls.hw_orig(runner, share, f"{d}/hw"), wifi=[
+            {"name": "wlan0", "type": "AP", "ssid": "PocketAP", "channel": 36, "mhz": 5180, "width": 80, "txpower": 23.0, "driver": "rtw88_8822bu",
+             "stations": [{"mac": "aa:bb:cc:00:00:01", "signal": -48, "txMbit": 433.3, "rxMbit": 390.0, "inactiveMs": 40}]}])
         cls.srv = web.serve(cls.d, 0, "::1")
         cls.base = f"http://[::1]:{cls.srv.server_port}/"
         cls.out = os.environ.get("PA_SHOTS") or f"{d}/shots"
@@ -50,6 +59,8 @@ class WebGuiTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        from pocketapd import hwinfo
+        hwinfo.snapshot = cls.hw_orig
         cls.b.close()
         cls.srv.shutdown()
         cls.srv.server_close()
@@ -70,7 +81,8 @@ class WebGuiTest(unittest.TestCase):
             b.js("document.querySelector('input[name=user]').value = 'admin';"
                  "document.querySelector('input[name=password]').value = 'admin12345';"
                  "document.querySelector('#login button').click()")
-        self.assertTrue(b.wait("!!document.querySelector('header.top h1')"), "Login fehlgeschlagen")
+        self.assertTrue(b.wait("!!document.querySelector('header.top h1')"),
+                        f"Login fehlgeschlagen: {b.js('document.body.innerText.slice(0, 300)')!r} {b.errors}")
         b.errors.clear()
 
     def click(self, selector):
@@ -364,3 +376,40 @@ class WebGuiTest(unittest.TestCase):
         finally:
             self.d.apply_settings({"setupDone": True})
             self.reset_roles()
+
+    def test_speedtest(self):
+        """Speed test in 'Mehr': this device <-> PocketAP measured in the browser, internet test from PocketAP."""
+        from pocketapd import hwinfo
+        orig = hwinfo.internet_speed
+        hwinfo.internet_speed = lambda: {"down": 93.5, "up": 41.2, "ping": 12.0}
+        try:
+            for view in VIEWS:
+                with self.subTest(view=view):
+                    self.view = view
+                    self.open(view)
+                    self.tab("speed")
+                    self.click("[data-act=speedLocal]")
+                    self.assertTrue(self.b.wait("!document.querySelector('[data-act=speedLocal]').disabled", 30), "Test endet nicht")
+                    vals = self.b.js("[...document.querySelectorAll('.gauge .gv b')].slice(0, 3).map(e => e.textContent)")
+                    self.assertTrue(all(v not in ("–", "0.0") for v in vals), f"keine Messwerte: {vals}")
+                    self.click("[data-act=speedNet]")
+                    self.assertTrue(self.b.wait("document.querySelectorAll('.gauge .gv b')[3]?.textContent === '93.5'"), "Internet-Test")
+                    self.assertEqual(self.squeezed(), [])
+                    self.assertFalse(self.b.js("document.documentElement.scrollWidth > innerWidth + 1"))
+                    self.b.screenshot(os.path.join(self.out, f"web_speed_done_{view}.png"))
+                    self.assertEqual(self.b.errors, [])
+        finally:
+            hwinfo.internet_speed = orig
+
+    def test_hardware_page(self):
+        def go(view):
+            self.open(view)
+            self.tab("hw")
+            self.check_page("Hardware", "hw")
+            text = self.b.js("document.querySelector('main').innerText")
+            for want in ("BeagleBone Black", "Prozessor", "48.5 °C", "Arbeitsspeicher", "80 MHz breit", "433.3", "Anschlüsse"):
+                self.assertIn(want, text)
+            time.sleep(3)   # second sample: traffic per port
+            self.assertIn("Mbit/s", self.b.js("document.querySelector('main').innerText"))
+            self.assertEqual(self.b.errors, [])
+        self.run_views(go)

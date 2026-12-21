@@ -59,6 +59,9 @@ Android liefert dieselben Pfade (Einstellungen mit den Android-Schlüsseln, sieh
 | `DELETE /api/users?name=…` | Benutzer löschen inkl. LXMF-Adresse, Chats und (Linux) Samba-Konto; seine Sitzungen enden sofort |
 | `GET /api/scan`, `POST /api/scan` `{"target"?}` | Netzwerkscan (Fortschritt, Hosts mit offenen Ports) |
 | `GET /api/update`, `POST /api/update/check`, `POST /api/update/install` | Update suchen und installieren |
+| `GET /api/hardware` (Linux) | Hardware-Status: `board` (Modell, System, Kernel, Laufzeit, Last), `cpu` (Typ, Kerne, Takt, Auslastung %), `temps`, `mem`, `disk`, `power`, `rpi` (Unterspannung), `net` (Anschlüsse mit Byte-Zählern), `wifi` (Kanal, Breite, Sendeleistung, verbundene Geräte mit Signal/Bitrate), `usbWarning` |
+| `GET /api/speed/ping`, `GET /api/speed/down?mb=…` (max. 500), `POST /api/speed/up` (Rohdaten, Antwort `{"bytes","seconds"}`) (Linux) | Speedtest zwischen Browser und PocketAP |
+| `POST /api/speed/internet` (Linux) | PocketAP misst sein Internet (Cloudflare): `{"down","up","ping"}` in Mbit/s bzw. ms; 409 wenn schon ein Test läuft, 502 ohne Internet |
 
 ### Reticulum / LXMF (Rollen `admin` und `user`)
 

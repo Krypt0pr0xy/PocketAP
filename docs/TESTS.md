@@ -25,10 +25,12 @@ cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-A
 | Umbenannter WLAN-Stick | Stick meldet sich neu als `wlan12` statt `wlan0` → Rolle „Eigenes WLAN“ wandert mit (Start und laufend), Standort aktualisiert; kein Wechsel, wenn der alte Name da ist, kein freier Stick oder nur ein WLAN-Client-Stick; Status nennt den fehlenden Stick |
 | Breite Kanäle | `iw phy`-Fähigkeiten → 2,4 GHz mit HT40 (hostapd fällt bei Nachbar-WLANs selbst auf 20 MHz zurück), 5 GHz mit 80 MHz (VHT); 20 MHz bei unbekanntem Chip oder WLAN-Uplink; abgelehnter breiter Kanal → neuer Versuch mit 20 MHz |
 | Stick-Reset im Betrieb | Stick verschwindet unter Last (USB-Reset), hostapd läuft weiter → AP wird auf dem neuen Namen neu gestartet |
+| Hardware | Werte aus nachgebautem `/proc` und `/sys` eines BeagleBone (Modell, CPU, Takt, Temperatur, Speicher, Strom, Anschlüsse); `iw`-Ausgaben (Kanal, Breite, Signal, Bitrate); Internet-Speedtest mit Testserver-Attrappe |
 | SMB, RTL, Mesh, Sperrliste | Konfigurationen und Parser |
 
 ### 1.2 Web-API (`linux/tests/test_web.py`)
 Rollen (admin, user, files), CSRF-Header, Pfade ausserhalb der Freigabe, „Nur lesen“, Abmelden, Benutzerverwaltung.
+Speedtest und Hardware nur für Admin, Datenmengen stimmen, Fehler ohne Internet in Klartext; ein nicht gelesener Anfrage-Inhalt verdirbt nicht die nächste Anfrage auf derselben Verbindung.
 
 ### 1.3 Oberflächen-Test (`linux/tests/test_webui.py`)
 
@@ -49,6 +51,8 @@ Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft
 | `test_search_and_usb_warning` | USB-Stromwarnung erscheint; „Neu suchen“ ohne Fehler. |
 | `test_more_back_button` | Zurück-Pfeil auf Seiten hinter „Mehr“. |
 | `test_wizard_save_once` | Erster Start: Assistent öffnet einmal, Speichern → `setupDone`, öffnet danach nicht wieder. |
+| `test_speedtest` | Speedtest im Browser: Messwerte für Download, Upload, Antwortzeit; Internet-Test zeigt Ergebnis (Handy und Desktop). |
+| `test_hardware_page` | Hardware-Seite mit Gerät, Prozessor, Speicher, Anschlüssen; zweite Messung zeigt Verkehr in Mbit/s. |
 | `test_android_app_mode` | Mit der App-Brücke (`window.PocketAndroid`): DNS-Filter-Schalter ruft die App, kein „Abmelden“, „App beenden“ ruft die App. |
 
 Auf **jeder** Seite gilt:

@@ -569,3 +569,81 @@ class WideChannelTest(unittest.TestCase):
                   ap.hostapd_conf("wlan0", settings(), caps=ap.phy_caps("Band 1:\n\tCapabilities: 0x0001\n"))):  # chip only 20 MHz
             self.assertNotIn("ht_capab", h)
             self.assertNotIn("vht_oper", h)
+
+
+class HardwareTest(unittest.TestCase):
+    """Hardware page: values from a fake /proc and /sys (BeagleBone Black)."""
+
+    def tree(self, d):
+        files = {
+            "proc/device-tree/model": "TI AM335x BeagleBone Black\x00",
+            "proc/cpuinfo": "processor\t: 0\nmodel name\t: ARMv7 Processor rev 2 (v7l)\nHardware\t: Generic AM33XX\n",
+            "proc/stat": "cpu  100 0 100 800 0 0 0 0 0 0\n",
+            "proc/meminfo": "MemTotal:  493056 kB\nMemFree: 100000 kB\nMemAvailable: 246528 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+            "proc/uptime": "3725.4 100.0\n", "proc/loadavg": "0.50 0.40 0.30 1/150 999\n",
+            "proc/sys/kernel/osrelease": "6.19.12-bone15\n",
+            "etc/os-release": 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\n',
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq": "1000000\n",
+            "sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq": "1000000\n",
+            "sys/devices/system/cpu/cpu0/cpufreq/scaling_governor": "performance\n",
+            "sys/class/thermal/thermal_zone0/temp": "48500\n", "sys/class/thermal/thermal_zone0/type": "cpu_thermal\n",
+            "sys/class/power_supply/tps65217-ac/online": "1\n",
+            "sys/class/net/eth0/operstate": "up\n", "sys/class/net/eth0/speed": "100\n",
+            "sys/class/net/eth0/statistics/rx_bytes": "1000\n", "sys/class/net/eth0/statistics/tx_bytes": "2000\n",
+            "sys/class/net/wlan14/operstate": "up\n", "sys/class/net/wlan14/speed": "-1\n",
+            "sys/class/net/wlan14/wireless/x": "",
+        }
+        for f, t in files.items():
+            os.makedirs(os.path.dirname(f"{d}/{f}"), exist_ok=True)
+            with open(f"{d}/{f}", "w") as fh:
+                fh.write(t)
+
+    def test_snapshot(self):
+        from pocketapd import hwinfo
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d)
+            h = hwinfo.snapshot(SimRunner({}), root=d)
+            self.assertEqual(h["board"]["model"], "TI AM335x BeagleBone Black")
+            self.assertEqual(h["board"]["os"], "Debian GNU/Linux 13 (trixie)")
+            self.assertEqual(h["board"]["uptime"], 3725)
+            self.assertEqual(h["board"]["load"], [0.5, 0.4, 0.3])
+            self.assertEqual(h["cpu"]["model"], "ARMv7 Processor rev 2 (v7l)")
+            self.assertEqual((h["cpu"]["cores"], h["cpu"]["mhz"], h["cpu"]["maxMhz"]), (1, 1000, 1000))
+            self.assertEqual(h["temps"], [{"name": "cpu_thermal", "c": 48.5}])
+            self.assertEqual(h["mem"]["total"], 493056 * 1024)
+            self.assertEqual(h["mem"]["available"], 246528 * 1024)
+            self.assertEqual(h["power"], [{"name": "tps65217-ac", "online": True}])
+            net = {n["name"]: n for n in h["net"]}
+            self.assertEqual((net["eth0"]["speed"], net["eth0"]["rx"], net["eth0"]["wireless"]), (100, 1000, False))
+            self.assertIsNone(net["wlan14"]["speed"])
+            self.assertTrue(net["wlan14"]["wireless"])
+
+    def test_iw_parsers(self):
+        from pocketapd import hwinfo
+        info = hwinfo.parse_iw_info("Interface wlan14\n\tifindex 9\n\ttype AP\n\tssid PocketAP\n"
+                                    "\tchannel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz\n\ttxpower 20.00 dBm\n")
+        self.assertEqual(info, {"type": "AP", "ssid": "PocketAP", "channel": 36, "mhz": 5180, "width": 80, "txpower": 20.0})
+        st = hwinfo.parse_stations("Station 34:FD:70:CA:3A:82 (on wlan14)\n\tinactive time:\t120 ms\n\tsignal:  \t-52 [-52] dBm\n"
+                                   "\ttx bitrate:\t433.3 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 1\n\trx bitrate:\t390.0 MBit/s\n"
+                                   "Station 11:22:33:44:55:66 (on wlan14)\n\tsignal:  \t-80 dBm\n")
+        self.assertEqual(st[0], {"mac": "34:fd:70:ca:3a:82", "signal": -52, "txMbit": 433.3, "rxMbit": 390.0, "inactiveMs": 120})
+        self.assertEqual((st[1]["signal"], st[1]["txMbit"]), (-80, None))
+
+    def test_internet_speed_with_fake_server(self):
+        from pocketapd import hwinfo
+        import io
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(req, timeout):
+            return Resp(b"x" * (5 * 1024 * 1024 if "bytes=25" in req.full_url else 0))
+
+        r = hwinfo.internet_speed(seconds=0.2, opener=opener)
+        self.assertGreater(r["down"], 0)
+        self.assertGreater(r["up"], 0)
+        self.assertIsNotNone(r["ping"])

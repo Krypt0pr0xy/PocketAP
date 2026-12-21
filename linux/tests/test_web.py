@@ -206,5 +206,53 @@ class WebTest(unittest.TestCase):
         a.call("POST", "/api/stop", {})
 
 
+    def test_speed_and_hardware(self):
+        c = Client(self.base)
+        for m, p in (("GET", "/api/hardware"), ("GET", "/api/speed/down?mb=1"), ("POST", "/api/speed/internet")):
+            self.assertEqual(c.call(m, p, {} if m == "POST" else None)[0], 401, p)   # admin only
+        a = self.admin()
+        code, body = a.call("GET", "/api/speed/down?mb=3")
+        self.assertEqual((code, len(body)), (200, 3 * 1024 * 1024))
+        self.assertEqual(a.call("GET", "/api/speed/down?mb=2")[1][:64], body[:64])     # same random block, no gzip
+        code, r = a.call("POST", "/api/speed/up", raw=b"x" * 500000)
+        self.assertEqual((code, r["bytes"]), (200, 500000))
+        self.assertIn("t", a.call("GET", "/api/speed/ping")[1])
+        code, hw = a.call("GET", "/api/hardware")
+        self.assertEqual(code, 200)
+        for k in ("board", "cpu", "temps", "mem", "disk", "net", "wifi", "usbWarning"):
+            self.assertIn(k, hw)
+        self.assertGreater(hw["mem"]["total"], 0)
+        self.assertTrue(a.call("GET", "/api/info")[1]["features"]["speedtest"])
+        from pocketapd import hwinfo
+        orig = hwinfo.internet_speed
+        hwinfo.internet_speed = lambda: {"down": 93.5, "up": 41.2, "ping": 12.0}
+        try:
+            self.assertEqual(a.call("POST", "/api/speed/internet", {})[1]["down"], 93.5)
+            hwinfo.internet_speed = lambda: (_ for _ in ()).throw(OSError("offline"))
+            code, r = a.call("POST", "/api/speed/internet", {})
+            self.assertEqual(code, 502)
+            self.assertIn("Internet nicht erreichbar", r["error"])
+        finally:
+            hwinfo.internet_speed = orig
+
+    def test_unread_body_does_not_break_next_request(self):
+        """POST with a body the handler ignores, then another request on the same connection."""
+        import http.client
+        a = self.admin()
+        jar = next(h.cookiejar for h in a.op.handlers if hasattr(h, "cookiejar"))
+        cookie = "; ".join(f"{c.name}={c.value}" for c in jar)
+        conn = http.client.HTTPConnection("::1", self.srv.server_port, timeout=10)
+        try:
+            conn.request("POST", "/api/speed/ping", body=b'{"x": 1}', headers={"X-PocketAP": "1", "Cookie": cookie, "Content-Type": "application/json"})
+            r = conn.getresponse(); r.read()
+            conn.request("GET", "/api/speed/ping", headers={"Cookie": cookie})
+            r2 = conn.getresponse()
+            self.assertEqual(r2.status, 200, r2.read()[:200])
+        except (ConnectionError, http.client.HTTPException):
+            pass   # closed connection is fine; a garbled next request is not
+        finally:
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

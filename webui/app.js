@@ -903,14 +903,135 @@ const TABS = [
   ["files", "Dateien", "folder", "admin user files", null, "Gemeinsame Freigabe", false, true],
   ["security", "Sicherheit", "shield", "admin", null, "Blocking, Benutzer und Zugriff", false, true],
   ["mesh", "Mesh", "hub", "admin user", "mesh", "Reticulum und LXMF-Chat", false, true],
+  ["speed", "Speedtest", "bolt", "admin", "speedtest", "Wie schnell ist WLAN, Kabel und Internet", false, true],
+  ["hw", "Hardware", "server", "admin", "hardware", "Prozessor, Temperatur, Speicher, WLAN-Stick, Strom", false, true],
   ["log", "Log", "list", "admin", null, "DNS-Anfragen und Ereignisse", false, true],
-  ["more", "Mehr", "more", "admin", null, "Dateien, Sicherheit, Mesh und Log"],
+  ["more", "Mehr", "more", "admin", null, "Dateien, Sicherheit, Speedtest, Hardware und Log"],
 ];
 const SHORT = {};
 const allowedTabs = () => TABS.filter(t => t[3].split(" ").includes(S.me.role) && (!t[4] || feat(t[4])));
 // admins see four main entries, the rest sits behind "Mehr"; other users see their few tabs directly
 const visibleTabs = () => allowedTabs().filter(t => !t[6] && (!isAdmin() || !t[7]));
 const navTab = () => isAdmin() && TABS.find(t => t[0] === S.tab)?.[7] ? "more" : S.tab;
+
+// ------------------------------------------------------------------ speed test
+const mbit = v => v == null ? "–" : v >= 100 ? v.toFixed(0) : v.toFixed(1);
+
+function speedGauge(label, v, live, unit = "Mbit/s") {
+  return `<div class="gauge${live ? " live" : ""}"><div class="dim small">${esc(label)}</div><div class="gv"><b>${v == null ? "–" : esc(String(v))}</b> <span class="dim">${unit}</span></div></div>`;
+}
+
+function speedView() {
+  const L = S.speedL || {}, N = S.speedN || {}, busy = L.phase || N.busy;
+  const ph = { ping: "Antwortzeit …", down: "Download läuft …", up: "Upload läuft …" }[L.phase] || "";
+  let h = card("Dieses Gerät ↔ PocketAP", `<div class="dim small">Misst die Strecke zwischen diesem Handy/PC und PocketAP – also WLAN oder Kabel, ohne Internet.
+    Für den Wert „durch den AP“ ist das die entscheidende Zahl.</div>
+    <div class="gauges">${speedGauge("Download", L.down != null ? mbit(L.down) : null, L.phase === "down")}${speedGauge("Upload", L.up != null ? mbit(L.up) : null, L.phase === "up")}${speedGauge("Antwortzeit", L.ping != null ? L.ping.toFixed(0) : null, L.phase === "ping", "ms")}</div>
+    ${L.error ? `<div class="badtxt small">${esc(L.error)}</div>` : ""}
+    <div class="row"><div class="grow dim small">${esc(ph || (L.at ? `Gemessen ${new Date(L.at).toLocaleTimeString()}` : ""))}</div>
+    <button class="btn" data-act="speedLocal" ${busy ? "disabled" : ""}>${svg("bolt", "sm")} ${L.at ? "Nochmal messen" : "Test starten"}</button></div>`, { icon: "wifi" });
+  h += card("Internet von PocketAP", `<div class="dim small">PocketAP selbst lädt von einem öffentlichen Testserver (Cloudflare). Zeigt, was der Internet-Anschluss hergibt.</div>
+    <div class="gauges">${speedGauge("Download", N.down != null ? mbit(N.down) : null, N.busy)}${speedGauge("Upload", N.up != null ? mbit(N.up) : null, N.busy)}${speedGauge("Antwortzeit", N.ping != null ? N.ping.toFixed(0) : null, N.busy, "ms")}</div>
+    ${N.error ? `<div class="badtxt small">${esc(N.error)}</div>` : ""}
+    <div class="row"><div class="grow dim small">${N.busy ? "Läuft ca. 15 Sekunden …" : N.at ? `Gemessen ${new Date(N.at).toLocaleTimeString()}` : ""}</div>
+    <button class="btn outline" data-act="speedNet" ${busy ? "disabled" : ""}>${svg("globe", "sm")} Internet messen</button></div>`, { icon: "globe" });
+  const L2 = S.speedL, N2 = S.speedN;
+  if (L2?.down != null && N2?.down != null) {
+    const slow = L2.down < N2.down * 0.8 ? "Die Strecke zu PocketAP (WLAN/Kabel) bremst – näher hin, 5 GHz verwenden oder Kabel." :
+      "Das Internet bremst, nicht PocketAP.";
+    h += card("", `<div class="small">${esc(slow)}</div>`);
+  }
+  return h;
+}
+
+async function speedLocal() {
+  const L = S.speedL = { phase: "ping" };
+  const upd = () => { if (S.tab === "speed") render(); };
+  const DUR = 7000, STREAMS = 2;
+  try {
+    const pings = [];
+    for (let i = 0; i < 8; i++) { const t = performance.now(); await api("GET", "/api/speed/ping"); pings.push(performance.now() - t); }
+    L.ping = Math.min(...pings); L.phase = "down"; upd();
+    // download: parallel streams, counted while they arrive; stop after DUR
+    let bytes = 0, t0 = performance.now();
+    const ctl = new AbortController(), tick = setInterval(() => { L.down = bytes * 8 / ((performance.now() - t0) / 1000) / 1e6; upd(); }, 300);
+    const one = async () => {
+      const r = await fetch("/api/speed/down?mb=500", { credentials: "same-origin", cache: "no-store", signal: ctl.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const rd = r.body.getReader();
+      while (performance.now() - t0 < DUR) { const { done, value } = await rd.read(); if (done) break; bytes += value.length; }
+      rd.cancel().catch(() => { });
+    };
+    await Promise.all(Array.from({ length: STREAMS }, one)).finally(() => { clearInterval(tick); ctl.abort(); });
+    L.down = bytes * 8 / ((performance.now() - t0) / 1000) / 1e6;
+    L.phase = "up"; upd();
+    // upload: 4 MB blocks of random data, back to back
+    const blk = new Uint8Array(4 << 20);
+    for (let i = 0; i < blk.length; i += 65536) crypto.getRandomValues(blk.subarray(i, i + 65536));
+    bytes = 0; t0 = performance.now();
+    const up = async () => {
+      while (performance.now() - t0 < DUR) {
+        const r = await fetch("/api/speed/up", { method: "POST", body: blk, credentials: "same-origin", headers: { "X-PocketAP": "1", "Content-Type": "application/octet-stream" } });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        bytes += blk.length; L.up = bytes * 8 / ((performance.now() - t0) / 1000) / 1e6; upd();
+      }
+    };
+    await Promise.all(Array.from({ length: STREAMS }, up));
+    L.up = bytes * 8 / ((performance.now() - t0) / 1000) / 1e6;
+  } catch (e) { if (e.name !== "AbortError") L.error = `Test abgebrochen: ${e.message}`; }
+  L.phase = null; L.at = Date.now(); upd();
+}
+
+async function speedNet() {
+  S.speedN = { busy: true }; render();
+  try { S.speedN = { ...(await api("POST", "/api/speed/internet", {})), at: Date.now() }; }
+  catch (e) { S.speedN = { error: e.message }; }
+  render();
+}
+
+// ------------------------------------------------------------------ hardware
+const pct = (v, warn = 75, bad = 90) => `<div class="meter ${v >= bad ? "bad" : v >= warn ? "warn" : ""}"><i style="width:${Math.min(100, Math.max(0, v)).toFixed(0)}%"></i></div>`;
+const dur = s => s == null ? "–" : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 86400)} T ${Math.floor(s % 86400 / 3600)} h`;
+
+function hwView() {
+  const h = S.hw;
+  if (!h) return card("", `<div class="dim">Lade …</div>`);
+  const b = h.board, c = h.cpu, m = h.mem, p = S.hwPrev, dt = p ? h.time - p.time : 0;
+  const temp = (h.temps || []).reduce((a, t) => t.c > (a?.c ?? -99) ? t : a, null);
+  const memUsed = m.total ? 100 * (1 - m.available / m.total) : 0;
+  let out = "";
+  const warn = [];
+  if (h.usbWarning) warn.push(h.usbWarning);
+  if (temp && temp.c >= 80) warn.push(`Sehr warm: ${temp.c} °C – Kühlung oder Gehäuse prüfen.`);
+  if (h.rpi?.underVoltage) warn.push("Unterspannung: Netzteil zu schwach.");
+  else if (h.rpi?.underVoltageSinceBoot) warn.push("Seit dem Start gab es Unterspannung (Netzteil zu schwach).");
+  if (h.rpi?.throttled) warn.push("Prozessor wird gedrosselt (Hitze oder Strom).");
+  if (warn.length) out += `<section class="card banner warnbox"><div class="row">${svg("bolt")}<div class="grow"><b>Achtung</b>${warn.map(w => `<div class="dim">${esc(w)}</div>`).join("")}</div></div></section>`;
+  out += card("Gerät", `${kv("Modell", esc(b.model || "–"))}${kv("System", esc(b.os || "–"))}${kv("Kernel", `<span class="mono">${esc(b.kernel)}</span>`)}
+    ${kv("Läuft seit", esc(dur(b.uptime)))}${kv("Last (1/5/15 min)", esc((b.load || []).map(x => x.toFixed(2)).join(" · ")))}
+    ${(h.power || []).map(x => kv(`Strom ${x.name}`, esc(`${x.online == null ? "" : x.online ? "angeschlossen" : "nicht angeschlossen"}${x.volt ? ` · ${x.volt} V` : ""}`))).join("")}`, { icon: "server" });
+  out += card("Prozessor", `<div class="kv"><span>Auslastung</span><b>${c.usage == null ? "–" : c.usage.toFixed(0) + " %"}</b></div>${c.usage != null ? pct(c.usage) : ""}
+    ${kv("Typ", esc(`${c.model || "–"} · ${c.cores} Kern${c.cores > 1 ? "e" : ""}`))}${c.mhz ? kv("Takt", esc(`${c.mhz} MHz${c.maxMhz ? ` von ${c.maxMhz}` : ""}${c.governor ? ` (${c.governor})` : ""}`)) : ""}
+    ${(h.temps || []).map(t => kv(`Temperatur ${t.name}`, `<span class="${t.c >= 80 ? "badtxt" : ""}">${t.c.toFixed(1)} °C</span>`)).join("") || kv("Temperatur", "kein Sensor")}`, { icon: "cube" });
+  out += card("Speicher", `<div class="kv"><span>Arbeitsspeicher</span><b>${fmtSize(m.total - m.available)} von ${fmtSize(m.total)}</b></div>${pct(memUsed, 80, 92)}
+    ${m.swapTotal ? kv("Auslagerung", `${fmtSize(m.swapTotal - m.swapFree)} von ${fmtSize(m.swapTotal)}`) : ""}
+    ${(h.disk || []).map(d => `<div class="kv"><span>${esc(d.label)} <span class="mono">${esc(d.path)}</span></span><b>${fmtSize(d.free)} frei von ${fmtSize(d.total)}</b></div>${pct(100 * d.used / d.total, 85, 95)}`).join("")}`, { icon: "nas" });
+  const names = Object.fromEntries((S.dev?.hosts || []).map(x => [(x.mac || "").toLowerCase(), x.name || x.vendor || ""]));
+  for (const w of h.wifi || []) {
+    out += card(`WLAN ${w.name}`, `${kv("Betrieb", esc(w.type === "AP" ? `Eigenes WLAN „${w.ssid || ""}“` : w.type === "managed" ? (w.ssid ? `Verbunden mit „${w.ssid}“` : "Nicht verbunden") : w.type || "–"))}
+      ${w.channel ? kv("Kanal", esc(`${w.channel} · ${w.mhz >= 5000 ? "5 GHz" : "2,4 GHz"}${w.width ? ` · ${w.width} MHz breit` : ""}`)) : ""}
+      ${w.txpower != null ? kv("Sendeleistung", `${w.txpower} dBm`) : ""}${kv("Treiber", esc(w.driver || "–"))}
+      ${w.width === 20 && w.type === "AP" ? `<div class="dim small">Nur 20 MHz breit: ${w.mhz >= 5000 ? "" : "auf 2,4 GHz verhindern Nachbar-WLANs breitere Kanäle – „5 GHz verwenden“ in den Einstellungen ist schneller."}</div>` : ""}
+      ${(w.stations || []).length ? `<div class="dim small" style="margin-top:8px">Verbundene Geräte</div>` + w.stations.map(st => kv(names[st.mac] || st.mac,
+        esc(`${st.signal != null ? `${st.signal} dBm · ` : ""}${st.txMbit != null ? `↓ ${st.txMbit} ` : ""}${st.rxMbit != null ? `↑ ${st.rxMbit} Mbit/s` : ""}`))).join("") : ""}`, { icon: "wifi" });
+  }
+  const rate = (n, k) => { const o = p?.net?.find(x => x.name === n.name); return o && dt > 0 && n[k] != null && o[k] != null ? (n[k] - o[k]) * 8 / dt / 1e6 : null; };
+  out += card("Anschlüsse", (h.net || []).map(n => {
+    const rx = rate(n, "rx"), tx = rate(n, "tx");
+    return kv(n.name, esc(`${n.up ? "aktiv" : "aus"}${n.speed ? ` · ${n.speed} Mbit/s` : ""}${rx != null ? ` · ↓ ${mbit(rx)} ↑ ${mbit(tx)} Mbit/s` : ""}${n.rxErrors || n.txErrors ? ` · ${(n.rxErrors || 0) + (n.txErrors || 0)} Fehler` : ""}`));
+  }).join("") + `<div class="dim small">↓/↑ = aktueller Verkehr, alle 2,5 s aktualisiert.</div>`, { icon: "ports" });
+  return out;
+}
 
 function moreView() {
   const unread = (S.conv || []).reduce((n, c) => n + c.unread, 0);
@@ -940,7 +1061,7 @@ function render() {
   const tabs = visibleTabs();
   if (!allowedTabs().find(t => t[0] === S.tab) || S.tab === "setup" && !feat("sites")) S.tab = tabs[0][0];
   const cur = allowedTabs().find(t => t[0] === S.tab);
-  const view = { overview, setup: setupView, ports, map: mapView, files, security, mesh, log: logs, more: moreView }[S.tab]();
+  const view = { overview, setup: setupView, ports, map: mapView, files, security, mesh, log: logs, more: moreView, speed: speedView, hw: hwView }[S.tab]();
   const unread = (S.conv || []).reduce((n, c) => n + c.unread, 0);
   const [stTxt, stCls] = STATE[S.status?.state] || ["", "dim"];
   const y = window.scrollY;
@@ -980,6 +1101,7 @@ async function refresh(full) {
       }
       if (S.tab === "log" || S.tab === "map") jobs.push(api("GET", "/api/logs").then(x => S.logs = x));
       if (S.tab === "security") jobs.push(api("GET", "/api/users").then(x => S.users = x.users));
+      if (S.tab === "hw" && feat("hardware")) jobs.push(api("GET", "/api/hardware").then(x => { S.hwPrev = S.hw; S.hw = x; }));
       await Promise.all(jobs);
     }
     if ((isAdmin() || S.me.role === "user") && feat("mesh")) {
@@ -1166,6 +1288,8 @@ document.addEventListener("click", async ev => {
     case "dropRoles": S.roleDraft = {}; render(); break;
     case "unselPort": S.portSel = null; render(); break;
     case "reloadPorts": await netSearch(); break;
+    case "speedLocal": await speedLocal(); break;
+    case "speedNet": await speedNet(); break;
     case "wifiScan": {
       S.wifiNets[d.name] = null; render();
       try { S.wifiNets[d.name] = (await api("GET", `/api/wifi/networks?iface=${encodeURIComponent(d.name)}`)).networks; }

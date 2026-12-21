@@ -368,3 +368,13 @@ details.usbs { margin-top: 14px; }
 .badtxt { color: var(--bad); }
 .savebar.bad { border-color: color-mix(in srgb, var(--bad) 60%, transparent); }
 .pt.bad { outline: 2px solid var(--bad); outline-offset: 1px; }
+
+/* speed test and hardware */
+.gauges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.gauge { background: var(--surface2, rgba(127,127,127,.08)); border-radius: 14px; padding: 12px; min-width: 0; }
+.gauge .gv b { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.gauge.live { outline: 2px solid var(--accent); }
+@media (max-width: 520px) { .gauge .gv b { font-size: 22px; } .gauge { padding: 10px 8px; } }
+.meter { height: 8px; border-radius: 4px; background: var(--outlineV); overflow: hidden; margin: 2px 0 10px; }
+.meter i { display: block; height: 100%; background: var(--good, var(--accent)); border-radius: 4px; }
+.meter.warn i { background: var(--warn); } .meter.bad i { background: var(--bad); }

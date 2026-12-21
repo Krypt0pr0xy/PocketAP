@@ -18,9 +18,13 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, discover, netinfo, scan, settings
+from . import VERSION, discover, hwinfo, netinfo, scan, settings
 
 SESSION_TTL = 7 * 24 * 3600
+
+
+_SPEED_BUF = os.urandom(1024 * 1024)
+_SPEED_LOCK = threading.Lock()
 
 
 class Server(ThreadingHTTPServer):
@@ -53,6 +57,7 @@ class ApiError(Exception):
 class Handler(BaseHTTPRequestHandler):
     server_version = "PocketAP"
     protocol_version = "HTTP/1.1"
+    STREAM_BODY = {"api_put_file", "api_post_speed_up"}   # read self.rfile themselves
 
     def log_message(self, fmt, *args):
         pass
@@ -84,6 +89,7 @@ class Handler(BaseHTTPRequestHandler):
         if n > 1_000_000:
             raise ApiError(413, "zu gross")
         raw = self.rfile.read(n) if n else b""
+        self._consumed = True
         try:
             return json.loads(raw or b"{}")
         except ValueError:
@@ -148,6 +154,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method):
         path = urllib.parse.urlsplit(self.path).path
+        self._consumed = method == "GET"
         try:
             if path.startswith("/api/"):
                 if method != "GET":
@@ -155,6 +162,7 @@ class Handler(BaseHTTPRequestHandler):
                 fn = getattr(self, "api_" + method.lower() + "_" + path[5:].replace("/", "_").replace("-", "_"), None)
                 if fn is None:
                     raise ApiError(404, "unbekannt")
+                self._consumed = self._consumed or fn.__name__ in self.STREAM_BODY
                 res = fn()
                 if res is not None:
                     self._send(200, res)
@@ -169,6 +177,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # keep the server alive, report the error
             self.d.log(f"Web: {type(e).__name__}: {e}")
             self._send(500, {"error": str(e)})
+        finally:
+            # a request body nobody read would be taken as the start of the next request on this
+            # keep-alive connection ("{}GET ..."): close the connection instead
+            if not getattr(self, "_consumed", True) and int(self.headers.get("Content-Length") or 0) > 0:
+                self.close_connection = True
 
     def _static(self, path):
         root = os.path.realpath(self.d.webui)
@@ -187,7 +200,8 @@ class Handler(BaseHTTPRequestHandler):
     def api_get_info(self):
         return {"platform": "linux", "version": VERSION, "name": "PocketAP",
                 "features": {"ap": True, "nat": True, "smb": True, "rtl": True, "mesh": True, "dnsFilter": True,
-                             "proxy": False, "update": True, "scan": True, "devmap": True, "sta": True, "sites": True}}
+                             "proxy": False, "update": True, "scan": True, "devmap": True, "sta": True, "sites": True,
+                             "speedtest": True, "hardware": True}}
 
     def api_get_me(self):
         s = self.d.s.get()
@@ -504,6 +518,56 @@ class Handler(BaseHTTPRequestHandler):
         return {"path": "" if d == root else os.path.relpath(d, root),
                 "files": out, "readOnly": self.d.s["readOnly"] and self._role() != "admin",
                 "free": free.free, "total": free.total}
+
+    # ------------------------------------------------------------ hardware and speed test
+    def api_get_hardware(self):
+        self._need("admin")
+        return hwinfo.snapshot(self.d.r, self.d.s["shareDir"])
+
+    def api_get_speed_ping(self):
+        self._need("admin")
+        return {"t": time.time()}
+
+    def api_get_speed_down(self):
+        """Random bytes for the speed test between this device and PocketAP (the browser stops when it has enough)."""
+        self._need("admin")
+        n = min(int(self._query().get("mb", "50")), 500) * 1024 * 1024
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(n))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        buf = _SPEED_BUF
+        while n > 0:
+            k = min(n, len(buf))
+            self.wfile.write(buf[:k] if k < len(buf) else buf)
+            n -= k
+        return None
+
+    def api_post_speed_up(self):
+        self._need("admin")
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 600 * 1024 * 1024:
+            raise ApiError(413, "zu gross")
+        t, left = time.monotonic(), n
+        while left > 0:
+            b = self.rfile.read(min(left, 256 * 1024))
+            if not b:
+                break
+            left -= len(b)
+        return {"bytes": n - left, "seconds": round(time.monotonic() - t, 3)}
+
+    def api_post_speed_internet(self):
+        """Speed of the internet connection of PocketAP itself (to a public speed test server)."""
+        self._need("admin")
+        if not _SPEED_LOCK.acquire(blocking=False):
+            raise ApiError(409, "Test läuft schon")
+        try:
+            return hwinfo.internet_speed()
+        except OSError as e:
+            raise ApiError(502, f"Internet nicht erreichbar: {getattr(e, 'reason', e)}")
+        finally:
+            _SPEED_LOCK.release()
 
     def api_get_file(self):
         self._need("files")
