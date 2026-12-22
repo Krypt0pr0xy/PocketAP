@@ -1076,7 +1076,7 @@ function render() {
   const mainCls = S.tab === "setup" ? "wizard" : ["files", "log"].includes(S.tab) || (S.tab === "mesh" && S.chatPeer !== null) ? "wide" : S.tab === "map" ? "mapgrid" : S.tab === "ports" ? "netw" : S.tab === "more" ? "wizard" : "cols";
   const navItems = (cls) => tabs.map(([id, label, icon]) => `<button class="${cls} ${id === navTab() ? "on" : ""}" data-tab="${id}" title="${esc(label)}">
       <span class="pill">${svg(icon)}${(id === "mesh" || id === "more" && isAdmin()) && unread ? `<span class="badge">${unread}</span>` : ""}</span><span class="lbl">${esc(label)}</span><span class="lbs">${esc(SHORT[label] || label)}</span></button>`).join("");
-  app.innerHTML = `<div class="shell">
+  const html = `<div class="shell">
     <aside class="side"><div class="brand"><img src="icon.svg" alt=""><div><b>PocketAP</b><span>${esc(S.info?.version || "")} · ${S.info?.platform === "linux" ? "Linux" : "Android"}</span></div></div>
       <nav>${navItems("nav")}</nav>
       <div class="sidefoot">${isAdmin() ? `<span class="spill ${stCls}"><i></i>${esc(stTxt)}</span>` : ""}<span class="dim">${esc(S.me.user || S.me.role)}</span></div></aside>
@@ -1087,6 +1087,15 @@ function render() {
     </header><main class="${mainCls}">${view}</main></div>
     ${tabs.length > 1 ? `<nav class="bottom"><div class="wrap">${navItems("bn")}</div></nav>` : ""}</div>
     ${typeof S.dialog === "function" ? S.dialog() : S.dialog || ""}`;
+  app.innerHTML = html;
+  // play the fade-in only when a sheet / savebar first appears, not on every refresh
+  const shown = new Set();
+  for (const el of app.querySelectorAll(".sheet, .savebar")) {
+    const k = el.classList.contains("sheet") ? "sheet:" + (S.portSel || el.id) : "savebar";
+    if (S.animShown?.has(k)) el.style.animation = "none";
+    shown.add(k);
+  }
+  S.animShown = shown;
   window.scrollTo(0, y);
   if (S.tab === "map") mountMap();
 }

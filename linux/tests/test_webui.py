@@ -297,6 +297,25 @@ class WebGuiTest(unittest.TestCase):
         self.assertEqual(self.b.errors, [])
         self.reset_roles()
 
+    def test_sheet_no_flicker(self):
+        """The fade-in of the port sheet and the savebar plays once, not again on every refresh."""
+        self.ports_page("phone")
+        b = self.b
+        self.click(".pt[data-port='wlan1']")
+        self.click("[data-setrole='wlan1:sta']")
+        self.assertEqual(b.js("document.querySelector('#sheet').style.animationName"), "none",
+                         "Sheet blendet nach Rollenwahl erneut ein")
+        b.js("document.querySelector('#sheet').__old = 1")
+        self.assertTrue(b.wait("!document.querySelector('#sheet').__old", 10), "keine Aktualisierung")
+        self.assertEqual(b.js("document.querySelector('#sheet').style.animationName"), "none", "Sheet flackert")
+        self.assertEqual(b.js("document.querySelector('.savebar').style.animationName"), "none", "Leiste flackert")
+        self.click("[data-act=dropRoles]")
+        self.click(".pt[data-port='eth1']")
+        self.assertEqual(b.js("document.querySelector('#sheet').style.animationName"), "", "neues Sheet ohne Einblenden")
+        self.click(".pt[data-port='eth1']")
+        self.assertEqual(b.errors, [])
+        self.reset_roles()
+
     def test_roles_move_ap(self):
         """Own WLAN on another stick: the old one is released automatically, no conflict."""
         self.ports_page()
