@@ -41,6 +41,8 @@ DEFAULTS = {
     "readOnly": False,
     "webPort": 8080,
     "webAuth": True,
+    "autoUpdate": True,           # install new versions by itself, at night (autoUpdateHour, local time)
+    "autoUpdateHour": 3,
     "chatPort": 8081,             # own web GUI just for the Reticulum chat (0 = off)
     "chatSignup": True,           # people in the PocketAP network may create a chat account there
     "adminPassword": "",
@@ -114,6 +116,7 @@ def valid(k, v):
                             and not os.path.realpath(v).startswith(("/var/lib", "/var/log", "/var/cache")),
         "rnsConnect": lambda: re.fullmatch(r"[\w.:\[\], -]*", v) is not None,
         "rnsDisplayName": lambda: len(v) <= 40,
+        "autoUpdateHour": lambda: 0 <= v <= 23,
         "rnodePort": lambda: v == "auto" or re.fullmatch(r"/dev/[\w/.-]+", v) is not None,
     }
     return checks.get(k, lambda: True)()

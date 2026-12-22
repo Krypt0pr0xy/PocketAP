@@ -211,8 +211,42 @@ class Daemon:
             try:
                 self.poll()
                 self.watch_wifi()
+                self.auto_update()
             except Exception as e:
                 self.log(f"poll: {e}")
+
+    _au_check = 0.0   # time of the last automatic check (0 = not yet)
+    AU_EVERY = 6 * 3600
+
+    def auto_update(self, now=None):
+        """Automatic update: looks every 6 h (first 10 min after the start) and installs a new version in the
+        night hour [autoUpdateHour] (local time), so the short restart does not disturb. Returns what it did."""
+        s = self.s.get()
+        if not s["autoUpdate"] or self.r.simulate and not getattr(self, "_au_test", False):
+            return None
+        now = time.time() if now is None else now
+        if not self._au_check:
+            self._au_check = now - self.AU_EVERY + 600
+        if self.update.get("state") in ("loading", "installing"):
+            return None
+        if now - self._au_check >= self.AU_EVERY:
+            self._au_check = now
+            try:
+                self.check_update()
+            except Exception as e:
+                self.log(f"Automatisches Update: Suche fehlgeschlagen ({getattr(e, 'reason', e)})")
+                return "check-failed"
+            if self.update.get("state") == "found":
+                self.log(f"Automatisches Update: Version {self.update.get('version')} gefunden, Installation um {s['autoUpdateHour']}:00 Uhr")
+        if self.update.get("state") == "found" and time.localtime(now).tm_hour == s["autoUpdateHour"]:
+            self.log(f"Automatisches Update auf {self.update.get('version')}")
+            try:
+                self.install_update()
+            except Exception as e:
+                self.log(f"Automatisches Update fehlgeschlagen: {e}")
+                return "install-failed"
+            return "installed"
+        return None
 
     _wifi_check = 0
 

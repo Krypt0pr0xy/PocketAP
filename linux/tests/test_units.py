@@ -667,3 +667,64 @@ class HardwareTest(unittest.TestCase):
         self.assertGreater(r["down"], 0)
         self.assertGreater(r["up"], 0)
         self.assertIsNotNone(r["ping"])
+
+
+class AutoUpdateTest(unittest.TestCase):
+    """Automatic update: check every 6 h, install only in the night hour, can be switched off."""
+
+    def make(self, d, **kw):
+        s = Settings(f"{d}/settings.json")
+        s.update(kw)
+        dm = daemon.Daemon(s, SimRunner({}), f"{d}/run", f"{d}/state", "")
+        dm._au_test = True
+        dm.checks, dm.installs = [], []
+
+        def check():
+            dm.checks.append(1)
+            dm.update = {"state": "found", "version": "9.9.9", "info": {}}
+            return dm.update
+        dm.check_update = check
+        dm.install_update = lambda: (dm.installs.append(1), dm.update.update(state="installing"))
+        return dm
+
+    @staticmethod
+    def at(hour, day=1):
+        import time as t
+        return t.mktime((2026, 12, day, hour, 0, 0, 0, 0, -1))
+
+    def test_found_by_day_installed_at_night(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm = self.make(d, autoUpdateHour=3)
+            t0 = self.at(14)
+            self.assertIsNone(dm.auto_update(t0))                 # just started: first check after 10 min
+            self.assertEqual(dm.checks, [])
+            self.assertIsNone(dm.auto_update(t0 + 601))           # found at 14:10, but not installed by day
+            self.assertEqual((len(dm.checks), dm.installs), (1, []))
+            self.assertIsNone(dm.auto_update(t0 + 3600))          # no new check within 6 h
+            self.assertEqual(len(dm.checks), 1)
+            self.assertEqual(dm.auto_update(self.at(3, 2)), "installed")   # 03:00 the next night
+            self.assertEqual(dm.installs, [1])
+            self.assertIsNone(dm.auto_update(self.at(3, 2) + 60))  # installing: nothing twice
+            self.assertEqual(dm.installs, [1])
+
+    def test_switched_off(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm = self.make(d, autoUpdate=False)
+            for h in (3, 9, 15, 21):
+                dm.auto_update(self.at(h))
+            self.assertEqual((dm.checks, dm.installs), ([], []))
+
+    def test_check_failure_is_logged_not_fatal(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm = self.make(d)
+            dm.check_update = lambda: (_ for _ in ()).throw(OSError("offline"))
+            t0 = self.at(3)
+            dm.auto_update(t0)
+            self.assertEqual(dm.auto_update(t0 + 601), "check-failed")
+            self.assertEqual(dm.installs, [])
+
+    def test_hour_validated(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Settings(f"{d}/settings.json")
+            self.assertEqual(s.update({"autoUpdateHour": 24}), set())
+            self.assertEqual(s["autoUpdateHour"], 3)

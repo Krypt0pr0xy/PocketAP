@@ -23,6 +23,7 @@ cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-A
 | USB-Strom | `VBUS_ERROR` → „Anschluss abgeschaltet“, `mac power on failed`/`-71` → „zu wenig Strom“, nach Neu-Einstecken keine Warnung mehr |
 | Standort behält Änderungen | Rollen von der Netzwerk-Seite landen im aktiven Standort und bleiben nach dem Neustart (Router erkannt) |
 | Umbenannter WLAN-Stick | Stick meldet sich neu als `wlan12` statt `wlan0` → Rolle „Eigenes WLAN“ wandert mit (Start und laufend), Standort aktualisiert; kein Wechsel, wenn der alte Name da ist, kein freier Stick oder nur ein WLAN-Client-Stick; Status nennt den fehlenden Stick |
+| Automatisches Update | Erste Suche 10 min nach dem Start, dann alle 6 h; tagsüber gefunden → nachts um 3 Uhr installiert, nicht doppelt; ausgeschaltet → nichts; Suche ohne Internet nur geloggt; Stunde 0–23 geprüft |
 | Schnelle Weiterleitung | Flowtable mit allen PocketAP- und Uplink-Anschlüssen, Regel vor dem Accept; nicht ohne NAT oder ohne Uplink; Syntax mit `nft -c` geprüft |
 | CPU-Auslastung | Durchschnitt zwischen zwei Abfragen (12,5 %, 100 %) statt kurzer Stichprobe während der Anfrage |
 | Breite Kanäle | `iw phy`-Fähigkeiten → 2,4 GHz mit HT40 (hostapd fällt bei Nachbar-WLANs selbst auf 20 MHz zurück), 5 GHz mit 80 MHz (VHT); 20 MHz bei unbekanntem Chip oder WLAN-Uplink; abgelehnter breiter Kanal → neuer Versuch mit 20 MHz |
@@ -107,6 +108,7 @@ IPv6, Web-Server (Sitzungen, Rollen, Pfade), Proxy, rtl_tcp, Sperrliste.
 | 8 | Zu viele Geräte am Hub ohne Netzteil | Warnung „USB: zu wenig Strom“ auf der Netzwerk-Seite |
 | 9 | Standort speichern, an anderem Router starten, zurück | Fremder Router: Vorschlag; eigener Router: Standort wird geladen |
 | 10 | Netzwerk-Seite öffnen | Suche startet, Geräteanzahl pro Anschluss, Netzkarte gefüllt |
+| 10a | Update über Einstellungen → „Nach Updates suchen“ → installieren | Dienst startet mit neuer Version neu (getestet 0.6.9 → 0.6.10 auf dem BeagleBone) |
 | 11 | Stoppen | NAT, Firewall, Adressen und networkd-Einstellungen zurückgesetzt |
 
 Bekannt: Der USB-Port des BeagleBone liefert wenig Strom. WLAN-Sticks (z. B. RTL8812BU) und mehrere Adapter

@@ -117,6 +117,9 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 ### 2.7 Designs und Updates
 - Fünf Designs (Standard, Kontrast, Feuilleton, Magazin, Terminal), je hell/dunkel/System – gleich in App und Web-GUI (`webui/themes.js` wird aus `Theme.kt` erzeugt).
 - Android: Update vom Branch `apk` (`version.json`, SHA-256). Linux: Update im Web-GUI (`linux-version.json`, SHA-256, Installation mit `apt-get`).
+- Linux: automatisches Update (`autoUpdate`, Standard an): sucht 10 min nach dem Start und dann alle 6 Stunden, installiert
+  eine neue Version in der Stunde `autoUpdateHour` (Standard 3 Uhr, Ortszeit), damit der kurze Neustart nicht stört.
+  Schalter in Einstellungen; Fehler stehen im Log.
 
 ## 3. Ports
 
