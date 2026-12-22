@@ -12,20 +12,23 @@ import threading
 import time
 import urllib.request
 
-from . import VERSION, ap, discover, netinfo, rtl, scan, setup, smb, sta, web
+from . import VERSION, ap, discover, extras, netinfo, rtl, scan, setup, smb, sta, travel, web
 from .mesh import Mesh
 from .runner import Runner, SimRunner
 from .settings import RNS_KEYS, Settings
 
 UPDATE_URL = "https://raw.githubusercontent.com/Krypt0pr0xy/PocketAP/apk/linux-version.json"
 AP_KEYS = {"apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "apIp", "apPrefix", "ipv6", "nat",
-           "serveUsb", "serveEthernet", "ifaceRoles", "rescueAp"}
+           "serveUsb", "serveEthernet", "ifaceRoles", "rescueAp", "apSecurity", "apHidden", "apIsolate", "txPower",
+           "guestEnabled", "guestSsid", "guestPassphrase", "guestIp", "vpnEnabled", "vpnType", "vpnKill", "vpnUser", "vpnPass",
+           "dnsMode", "dnsServers", "dnsProvider", "dnsForce", "torEnabled", "upnpEnabled", "qosEnabled", "qosDown", "qosUp"}
+RULE_KEYS = {"deviceRules", "portForwards", "usagePerDevice"}
 SMB_KEYS = {"smbEnabled", "smbUser", "smbPassword", "smbGuest", "shareName", "readOnly", "shareDir"}
 RTL_KEYS = {"rtlEnabled", "rtlPort"}
 BLOCK_KEYS = {"blocking", "useDefaultBlocklist", "customBlocklist"}
 
 
-class Daemon:
+class Daemon(travel.TravelMixin, extras.ExtrasMixin):
     def __init__(self, settings, runner, rundir, statedir, webui, restart=None):
         self.s = settings
         self.r = runner
@@ -48,6 +51,8 @@ class Daemon:
         self.restart_pending = False
         self.update = {"state": "idle"}
         self._stop = threading.Event()
+        self.travel_init()
+        self.extras_init()
 
     # ------------------------------------------------------------ log
     def log(self, msg):
@@ -87,16 +92,28 @@ class Daemon:
             protect = ({p for p, on in ((s["rtlPort"], s["rtlEnabled"]), (s["rnsTcpPort"], s["rnsEnabled"] and s["rnsTcpPort"])) if on}, [])
             _ap, lans, _wan, _svc, _off = ap.roles_of(s)
             stas = ap.stas_of(s)
+            try:
+                self.apply_macs(s)
+            except Exception as e:
+                self.log(f"MAC: {e}")
             if stas:
-                self.sta.start(stas, self.ap._nm())
+                self.sta.start(stas, self.ap._nm(), {n: self.mac_for(n, s["ifaceRoles"][n]) for n, *_ in stas})
+            s = self.check_guest(s)
+            try:
+                self.start_vpn(s)
+                self.start_dns(s)
+            except Exception as e:
+                self.log(f"VPN/DNS: {e}")
+            extra, servers = self.firewall_extra(s), self.dns_servers(s)
+            self._blocked, self._acct, self._rules_t = tuple(extra["blocked"]), (), 0.0
             if s["apEnabled"] or lans:
-                ok = self.ap.start(s, protect=(protect[0], self.service_ifaces(s)), seed=self._seed())
+                ok = self.ap.start(s, protect=(protect[0], self.service_ifaces(s)), seed=self._seed(), extra=extra, servers=servers)
                 if not ok and s["apEnabled"]:
                     # the own WLAN cannot start: LAN and USB still run, so PocketAP stays reachable
                     err = self.ap.error
                     self.log(f"Eigenes WLAN: {err} – LAN und USB laufen ohne")
                     s2 = dict(s, apEnabled=False, ifaceRoles={n: x for n, x in s["ifaceRoles"].items() if x.get("role") != "ap"})
-                    ok = self.ap.start(s2, protect=(protect[0], self.service_ifaces(s2)), seed=self._seed())
+                    ok = self.ap.start(s2, protect=(protect[0], self.service_ifaces(s2)), seed=self._seed(), extra=extra, servers=servers)
                     self.ap.ap_failed, self.ap.error = ok, f"WLAN-Access-Point: {err}"
                 if not ok:
                     self.sta.stop()
@@ -111,6 +128,12 @@ class Daemon:
                     self.log(f"SMB: {e}")
             if s["rtlEnabled"]:
                 self.rtl.start(s)
+            for f in (self.start_tor, self.start_upnp, self.start_qos):
+                try:
+                    f(s, self.ap.nets)
+                except Exception as e:
+                    self.log(f"{f.__name__}: {e}")
+            threading.Thread(target=self._remote_safe, args=(s, list(self.ap.nets)), daemon=True).start()
             self.state = "RUNNING"
             self._wifi_check = time.time()
             self.error = self.wifi_wait_text() if self.ap.waiting_wifi else self.ap.error if self.ap.ap_failed else None
@@ -129,6 +152,12 @@ class Daemon:
     def run_settings(self):
         """Settings for the start: with the rescue WLAN, the client port runs the own WLAN instead."""
         s = self.s.get()
+        if self.sta_pick:
+            roles = dict(s["ifaceRoles"])
+            for n, (ssid, psk) in self.sta_pick.items():
+                if roles.get(n, {}).get("role") == "sta":
+                    roles[n] = dict(roles[n], ssid=ssid, psk=psk)
+            s = dict(s, ifaceRoles=roles)
         if not self.rescue:
             return s
         roles = {n: x for n, x in s["ifaceRoles"].items() if x.get("role") != "ap"}
@@ -198,8 +227,16 @@ class Daemon:
                 return
             self.rtl.stop()
             self.smb.stop()
+            for name in ("tor", "stubby", "miniupnpd"):
+                self._stop_x(name)
+            self.stop_qos()
             self.ap.stop()
+            self.stop_vpn()
+            self.r.run(["nft", "delete", "table", "inet", "pa_upnp"]) if self.s["upnpEnabled"] else None
             self.sta.stop()
+            self.restore_macs()
+            self.restore_leds()
+            self._save_usage()
             self.state, self.error = "STOPPED", None
             self.log("PocketAP gestoppt – alle Änderungen zurückgesetzt")
 
@@ -218,6 +255,24 @@ class Daemon:
         running = self.state == "RUNNING"
         if changed & {"ifaceRoles", "apEnabled", "rescueAp"}:
             self.rescue = None   # new roles: try them as they are
+            self.sta_pick, self.sta_failed = {}, {}
+        if "ifaceRoles" in changed:
+            self.remember_wifi(self.s["ifaceRoles"])
+        if "timezone" in changed:
+            self.apply_timezone(self.s["timezone"])
+        if running and changed & RULE_KEYS and not changed & (AP_KEYS | SMB_KEYS | RTL_KEYS):
+            self._rules_t, self._blocked = 0.0, None
+            self.ap.reload_rules(self.firewall_extra(self.s.get(), self.ap.clients() if self.ap.nets else []))
+            self.log("Geräte-Regeln und Port-Weiterleitungen übernommen")
+        if "buttonGpio" in changed:
+            self.start_button()
+        if "ledStatus" in changed and not self.s["ledStatus"]:
+            self.restore_leds()
+        if running and changed & {"tailscaleEnabled", "tailscaleKey", "zerotierNetwork"}:
+            threading.Thread(target=self._remote_safe, args=(self.s.get(), list(self.ap.nets)), daemon=True).start()
+        if changed & {"httpsPort"}:
+            self.restart_pending = True
+            threading.Thread(target=self._delayed_restart, daemon=True).start()
         if running and changed & (AP_KEYS | SMB_KEYS | RTL_KEYS):
             self.log("Einstellungen geändert – Dienste werden neu gestartet")
             threading.Thread(target=lambda: (self.stop(), self.start()), daemon=True).start()
@@ -229,6 +284,26 @@ class Daemon:
             self.log("Reticulum-Einstellungen geändert – PocketAP startet neu")
             threading.Thread(target=self._delayed_restart, daemon=True).start()
         return changed
+
+    def _remote_safe(self, s, nets):
+        try:
+            self.apply_remote(s, nets)
+        except Exception as e:
+            self.log(f"Fernzugriff: {e}")
+
+    def check_guest(self, s):
+        """The guest WLAN needs its own network that does not overlap the others."""
+        if not s["guestEnabled"]:
+            return s
+        try:
+            g = ipaddress.ip_interface(s["guestIp"]).network
+            nets = [ipaddress.ip_network(f"{s['apIp']}/{s['apPrefix']}", strict=False)] + [i.network for _, i in ap.roles_of(s)[1]]
+        except ValueError:
+            return dict(s, guestEnabled=False)
+        if any(g.overlaps(n) for n in nets):
+            self.log(f"Gäste-WLAN: Netz {g} überschneidet sich mit einem anderen Netz – Gäste-WLAN aus")
+            return dict(s, guestEnabled=False)
+        return s
 
     def _delayed_restart(self):
         time.sleep(1.0)
@@ -256,6 +331,13 @@ class Daemon:
             "rtl": self.rtl.state() if s["rtlEnabled"] else {"stick": rtl.find_stick(), "client": None, "bytesPerSec": 0, "note": None},
             "mesh": self.mesh.status() if s["rnsEnabled"] else {"running": False},
             "restartPending": self.restart_pending,
+            "net": self.net,
+            "time": self.time_status(),
+            "uplinkWifi": {n: p[0] for n, p in self.sta_pick.items()},
+            "vpn": self.vpn_status() if s["vpnEnabled"] else None,
+            "dns": self._dns_mode,
+            "tor": self.tor_status(),
+            "usage": self.usage["total"],
         }
         return st
 
@@ -277,6 +359,15 @@ class Daemon:
             t["blocked"] += 1 if e["blocked"] else 0
             t["hosts"][e["host"]] += 1
 
+    def net_loop(self):
+        """Slow checks with network access (own thread, they may take seconds)."""
+        while not self._stop.wait(5):
+            try:
+                self.watch_internet()
+                self.watch_uplink()
+            except Exception as e:
+                self.log(f"Netz-Prüfung: {e}")
+
     def loop(self):
         while not self._stop.wait(2):
             try:
@@ -284,6 +375,10 @@ class Daemon:
                 self.watch_wifi()
                 self.watch_rescue()
                 self.auto_update()
+                self.rules_tick()
+                self._ticks = getattr(self, "_ticks", 0) + 1
+                if self._ticks % 5 == 0:
+                    self.update_leds()
             except Exception as e:
                 self.log(f"poll: {e}")
 
@@ -370,7 +465,8 @@ class Daemon:
         roles = self.s["ifaceRoles"]
         return [dict(p, label=netinfo.KIND_LABEL[p["kind"]], role=roles.get(p["name"], {}).get("role", "auto"),
                      roleIp=roles.get(p["name"], {}).get("ip", ""), ssid=roles.get(p["name"], {}).get("ssid", ""),
-                     psk=roles.get(p["name"], {}).get("psk", ""), **netinfo.port_details(p["name"], self.r))
+                     psk=roles.get(p["name"], {}).get("psk", ""),
+                     cloneMac=roles.get(p["name"], {}).get("mac", ""), **netinfo.port_details(p["name"], self.r))
                 for p in netinfo.list_ports(self.r)]
 
     def gateway(self):
@@ -686,9 +782,21 @@ def main(argv=None):
             d.log(f"Chat (Reticulum) auf Port {chat.server_port}")
         except OSError as e:
             d.log(f"Chat-Port {s['chatPort']}: {e}")
+    if s["httpsPort"] and s["httpsPort"] not in (srv.server_port, s["chatPort"]) and not d.r.simulate:
+        try:
+            tls = web.serve(d, s["httpsPort"], tls=d.tls_files(), sessions=srv.sessions)
+            d.log(f"Web-GUI (HTTPS) auf Port {tls.server_port}")
+        except (OSError, ValueError) as e:
+            d.log(f"HTTPS-Port {s['httpsPort']}: {e}")
+    try:
+        d.start_button()
+    except Exception as e:
+        d.log(f"Knopf: {e}")
     if s["autostart"]:
         threading.Thread(target=d.start, daemon=True).start()
     threading.Thread(target=d.loop, daemon=True).start()
+    if not d.r.simulate:
+        threading.Thread(target=d.net_loop, daemon=True).start()
     while True:
         time.sleep(3600)
 

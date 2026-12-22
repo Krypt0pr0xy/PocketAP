@@ -28,8 +28,9 @@ class Station:
         self.r, self.rundir, self.log = runner, rundir, log
         self.active = {}  # iface -> {"how": "nm"|"wpa", "dhcp": entry or None, "proc": Popen}
 
-    def start(self, defs, nm):
-        """defs: [(iface, ssid, psk)]."""
+    def start(self, defs, nm, macs=None):
+        """defs: [(iface, ssid, psk)]; macs: {iface: MAC to use (cloned or random)}."""
+        macs = macs or {}
         for iface, ssid, psk in defs:
             if not ssid:
                 self.log(f"WLAN-Client {iface}: kein Netzwerkname gesetzt")
@@ -39,6 +40,10 @@ class Station:
                 if psk:
                     cmd[7:7] = ["password", psk]
                 code, out = self.r.run(cmd)
+                if macs.get(iface):
+                    # NetworkManager sets its own MAC per connection: clone it there and reconnect
+                    self.r.run(["nmcli", "connection", "modify", f"pocketap-{iface}", "802-11-wireless.cloned-mac-address", macs[iface]])
+                    code, out = self.r.run(["nmcli", "--wait", "25", "connection", "up", f"pocketap-{iface}"])
                 self.active[iface] = {"how": "nm"}
                 self.log(f"WLAN-Client {iface} → „{ssid}“: " + ("verbunden" if code == 0 else f"Fehler: {out.strip()[-160:]}"))
                 continue

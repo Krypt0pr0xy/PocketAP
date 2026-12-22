@@ -44,6 +44,24 @@ class Server(ThreadingHTTPServer):
             return
         super().handle_error(request, client_address)
 
+    tls = None   # ssl.SSLContext: HTTPS (the handshake runs in the request thread, not in the accept loop)
+
+    def finish_request(self, request, client_address):
+        if self.tls is not None:
+            request.settimeout(15)
+            try:
+                request = self.tls.wrap_socket(request, server_side=True)
+            except (OSError, ValueError):
+                return
+            request.settimeout(None)
+        super().finish_request(request, client_address)
+
+    def shutdown_request(self, request):
+        try:
+            super().shutdown_request(request)
+        except OSError:
+            pass
+
     def server_bind(self):
         try:
             self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)  # IPv4 and IPv6
@@ -52,11 +70,18 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
-def serve(daemon, port, host="::", chat=False):
-    """[chat]: the separate chat web GUI (own port, own sessions, only login and the Reticulum chat)."""
+def serve(daemon, port, host="::", chat=False, tls=None, sessions=None):
+    """[chat]: the separate chat web GUI (own port, own sessions, only login and the Reticulum chat).
+    [tls]: (cert, key) for HTTPS; [sessions]: shared with the HTTP server (one login for both)."""
     srv = Server((host, port), Handler)
+    if tls:
+        import ssl
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(*tls)
+        srv.tls = ctx
     srv.d = daemon
-    srv.sessions = {}
+    srv.sessions = {} if sessions is None else sessions
     srv.chat = chat
     srv.cookie = "pachat" if chat else "pa"   # cookies do not tell ports apart
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -233,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
         return {"platform": "linux", "version": VERSION, "name": "PocketAP",
                 "features": {"ap": True, "nat": True, "smb": True, "rtl": True, "mesh": True, "dnsFilter": True,
                              "proxy": False, "update": True, "scan": True, "devmap": True, "sta": True, "sites": True,
-                             "speedtest": True, "hardware": True}}
+                             "speedtest": True, "hardware": True, "travel": True}}
 
     def api_get_me(self):
         s = self.d.s.get()
@@ -575,6 +600,67 @@ class Handler(BaseHTTPRequestHandler):
         return {"path": "" if d == root else os.path.relpath(d, root),
                 "files": out, "readOnly": self.d.s["readOnly"] and self._role() != "admin",
                 "free": free.free, "total": free.total}
+
+    # ------------------------------------------------------------ travel router
+    def api_post_time(self):
+        """The browser's clock, for boards without real-time clock when NTP does not work (yet)."""
+        self._need("admin")
+        epoch = float(self._json().get("epoch", 0))
+        if not 1.7e9 < epoch < 4.1e9:
+            raise ApiError(400, "Zeit ungültig")
+        return {"set": self.d.set_clock(epoch, "Browser"), "time": self.d.time_status()}
+
+    def api_post_internet_check(self):
+        self._need("admin")
+        self.d._net_check = 0
+        self.d.watch_internet()
+        return self.d.net
+
+    def api_get_travel(self):
+        """Everything for the pages Unterwegs, Regeln and System that is too slow for the status poll."""
+        self._need("admin")
+        d = self.d
+        devs = [{"mac": m, "name": u.get("name", ""), "day": u["day"], "month": u["month"]} for m, u in d.usage["dev"].items()]
+        return {"tools": d.tools(), "remote": d.remote_status(), "vpnConfig": {k: d.vpn_config_present(k) for k in ("wireguard", "openvpn")},
+                "usage": {"total": d.usage["total"], "devices": sorted(devs, key=lambda x: -x["month"])[:100]},
+                "blocked": sorted(d.blocked_macs(d.s.get())), "https": {"port": d.s["httpsPort"], "fingerprint": d.tls_fingerprint() if d.s["httpsPort"] else ""},
+                "leds": d.led_names(), "time": d.time_status(), "net": d.net, "jobs": d.tool_jobs, "dotMissing": getattr(d, "_dot_missing", False)}
+
+    def api_post_vpn_config(self):
+        self._need("admin")
+        b = self._json()
+        self.d.save_vpn_config(b.get("type", ""), str(b.get("text", ""))[:65536])
+        if self.d.s["vpnEnabled"] and self.d.state == "RUNNING":
+            threading.Thread(target=lambda: (self.d.stop(), self.d.start()), daemon=True).start()
+        return {"ok": True}
+
+    def api_post_packages_install(self):
+        self._need("admin")
+        self.d.install_package(str(self._json().get("name", "")))
+        return {"ok": True}
+
+    def api_get_backup(self):
+        self._need("admin")
+        body = json.dumps(self.d.backup(), indent=1).encode()
+        self._send(200, body, "application/json", {"Content-Disposition": f'attachment; filename="pocketap-{time.strftime("%Y%m%d")}.json"'})
+        return None
+
+    def api_post_restore(self):
+        self._need("admin")
+        return {"changed": self.d.restore(self._json())}
+
+    def api_post_reset(self):
+        self._need("admin")
+        if self._json().get("confirm") != "RESET":
+            raise ApiError(400, "Bestätigung fehlt")
+        self.d.factory_reset()
+        return {"ok": True}
+
+    def api_post_notify_test(self):
+        self._need("admin")
+        if not self.d.s["ntfyUrl"]:
+            raise ApiError(400, "Keine ntfy-Adresse")
+        return {"ok": self.d.notify("Test von PocketAP")}
 
     # ------------------------------------------------------------ hardware and speed test
     def api_get_hardware(self):

@@ -22,7 +22,8 @@ WEBUI = os.path.join(os.path.dirname(__file__), "..", "..", "webui")
 VIEWS = {"desktop": (1440, 900, False), "phone": (412, 900, True)}
 # tab id -> title; tabs behind "Mehr" are opened from there like a user would
 MAIN = {"overview": "Start", "ports": "Netzwerk", "map": "Geräte", "more": "Mehr"}
-MORE = {"files": "Dateien", "security": "Sicherheit", "speed": "Speedtest", "hw": "Hardware", "log": "Log"}
+MORE = {"files": "Dateien", "security": "Sicherheit", "speed": "Speedtest", "hw": "Hardware", "travel": "Unterwegs", "rules": "Regeln",
+        "system": "System", "log": "Log"}
 BASE_ROLES = {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"}}
 
 
@@ -77,6 +78,10 @@ class WebGuiTest(unittest.TestCase):
                    "checkUpdate: () => window.__upd = 1, quit: () => window.__quit = 1, tetherSettings: () => {}}")
         b.call("Page.navigate", url=self.base)
         b.wait("!!document.querySelector('#login, header.top h1')")
+        if b.js("localStorage.getItem('pa.lang')"):
+            b.js("localStorage.removeItem('pa.lang')")
+            b.call("Page.reload")
+            b.wait("!!document.querySelector('#login, header.top h1')")
         if b.js("!!document.querySelector('#login')"):
             b.js("document.querySelector('input[name=user]').value = 'admin';"
                  "document.querySelector('input[name=password]').value = 'admin12345';"
@@ -294,6 +299,119 @@ class WebGuiTest(unittest.TestCase):
         self.assertTrue(self.b.wait("!document.querySelector('.savebar')"), "Leiste bleibt nach Übernehmen")
         time.sleep(1.2)
         self.assertEqual(self.d.s["ifaceRoles"].get("wlan1"), {"role": "sta", "ssid": "Nachbar", "psk": "geheim123"})
+        self.assertEqual(self.b.errors, [])
+        self.reset_roles()
+
+    # ---------------------------------------------------------------- travel router pages
+    def fill(self, sel, value):
+        self.b.js(f"(() => {{ const i = document.querySelector({sel!r}); i.value = {value!r};"
+                  " i.dispatchEvent(new Event('change', {bubbles: true})); })()")
+        time.sleep(0.5)
+
+    def submit(self, form, values):
+        js = "".join(f"f.querySelector('[name={k}]').value = {v!r};" for k, v in values.items())
+        self.b.js(f"(() => {{ const f = document.querySelector('#{form}'); {js} f.requestSubmit(); }})()")
+        time.sleep(0.6)
+
+    def test_travel_page(self):
+        """Known WLANs: add, order, remove; login page banner on Start and Unterwegs; clock card."""
+        self.view = "phone"
+        self.open("phone")
+        b = self.b
+        self.d.s.update({"knownWifis": []})
+        self.tab("travel")
+        self.check_page("Unterwegs", "travel")
+        self.submit("rWifiAdd", {"ssid": "Hotel Lobby", "psk": ""})
+        self.submit("rWifiAdd", {"ssid": "Handy", "psk": "12345678"})
+        self.assertEqual([w["ssid"] for w in self.d.s["knownWifis"]], ["Hotel Lobby", "Handy"])
+        self.submit("rWifiAdd", {"ssid": "Kurz", "psk": "123"})
+        self.assertEqual(len(self.d.s["knownWifis"]), 2, "zu kurzes Passwort angenommen")
+        self.click("[data-act=rWifiUp][data-i='1']")
+        self.assertEqual([w["ssid"] for w in self.d.s["knownWifis"]], ["Handy", "Hotel Lobby"])
+        self.click("[data-act=rWifiDel][data-i='0']")
+        self.assertEqual([w["ssid"] for w in self.d.s["knownWifis"]], ["Hotel Lobby"])
+        self.assertIn("Uhrzeit von PocketAP", b.js("document.querySelector('main').innerText"))
+        # hotel WLAN with a login page
+        self.d.net = {"state": "captive", "portal": "http://login.hotel.example/", "checked": time.time(), "since": time.time()}
+        b.call("Page.reload")
+        self.assertTrue(b.wait("!!document.querySelector('.banner a[href=\"http://login.hotel.example/\"]')"), "Login-Banner fehlt")
+        b.screenshot(os.path.join(self.out, "web_travel_captive_phone.png"))
+        self.tab("overview")
+        self.assertTrue(b.wait("document.querySelector('main').innerText.includes('verlangt eine Anmeldung')"), "Banner auf Start fehlt")
+        self.d.net = {"state": "online", "portal": "", "checked": time.time(), "since": time.time()}
+        self.assertEqual(b.errors, [])
+
+    def test_rules_page(self):
+        """Block a device, times, port forwarding, guest WLAN switch."""
+        self.view = "desktop"
+        self.open("desktop")
+        b = self.b
+        self.d.s.update({"deviceRules": [], "portForwards": []})
+        self.tab("rules")
+        self.check_page("Regeln", "rules")
+        self.assertTrue(b.wait("!!document.querySelector('[data-rule$=\":block\"]')"), "keine Geräte")
+        mac = b.js("document.querySelector('[data-rule$=\":block\"]').dataset.rule.split(/:(?=[a-z]+$)/)[0]")
+        b.js(f"document.querySelector('[data-rule=\"{mac}:block\"]').click()")
+        time.sleep(0.8)
+        self.assertEqual(self.d.s["deviceRules"][0]["mac"], mac)
+        self.assertTrue(self.d.s["deviceRules"][0]["block"])
+        self.assertIn(mac, self.d.blocked_macs(self.d.s.get()))
+        self.fill(f'[data-rule="{mac}:from"]', "20:00")
+        r = self.d.s["deviceRules"][0]
+        self.assertEqual((r["from"], r["to"]), ("20:00", "07:00"), "Ende automatisch gesetzt")
+        self.fill(f'[data-rule="{mac}:limitMb"]', "500")
+        self.assertEqual(self.d.s["deviceRules"][0]["limitMb"], 500)
+        self.assertTrue(b.wait("document.querySelector('main').innerText.includes('gesperrt')"))
+        self.click(f"[data-act=rRuleDel][data-mac='{mac}']")
+        self.assertEqual(self.d.s["deviceRules"], [])
+        self.submit("rFwdAdd", {"name": "Server", "proto": "tcp", "port": "2222", "ip": "192.168.49.80", "toPort": "22"})
+        self.assertEqual(self.d.s["portForwards"], [{"name": "Server", "proto": "tcp", "port": 2222, "ip": "192.168.49.80", "toPort": 22}])
+        self.assertIn("TCP 2222 → 192.168.49.80:22", b.js("document.querySelector('main').innerText"))
+        self.submit("rFwdAdd", {"name": "", "proto": "tcp", "port": "80", "ip": "8.8.8.8", "toPort": ""})
+        self.assertEqual(len(self.d.s["portForwards"]), 1, "öffentliche Ziel-IP angenommen")
+        self.click("[data-act=rFwdDel][data-i='0']")
+        self.assertEqual(self.d.s["portForwards"], [])
+        self.assertEqual(b.errors, [])
+
+    def test_system_page_and_english(self):
+        self.view = "phone"
+        self.open("phone")
+        b = self.b
+        self.tab("system")
+        self.check_page("System", "system")
+        self.assertTrue(b.js("!!document.querySelector('a[href=\"/api/backup\"]')"))
+        self.click("[data-act=rLang][data-lang=en]")
+        self.assertTrue(b.wait("document.querySelector('header.top h1')?.textContent === 'System'"))
+        nav = b.js("document.querySelector('nav.bottom').innerText")
+        for want in ("Home", "Network", "Devices", "More"):
+            self.assertIn(want, nav)
+        self.assertIn("Backup", b.js("document.querySelector('main').innerText"))
+        self.click("nav.bottom [data-tab=ports]")
+        self.assertTrue(b.wait("document.querySelector('main').innerText.toLowerCase().includes('internet comes from')"), "Netzwerk nicht übersetzt")
+        b.screenshot(os.path.join(self.out, "web_ports_english_phone.png"))
+        self.click("[data-tab=more]")
+        b.js("localStorage.setItem('pa.lang', 'de')")
+        b.call("Page.reload")
+        self.assertTrue(b.wait("document.querySelector('nav.bottom')?.innerText.includes('Geräte')"), "zurück auf Deutsch")
+        self.assertEqual(b.errors, [])
+
+    def test_mac_clone(self):
+        """Uplink with the MAC of a device in the own WLAN (hotel allows one device)."""
+        self.ports_page("desktop")
+        self.click(".pt[data-port='eth0']")
+        self.set_field("eth0", "macmode", "own")
+        self.assertIn("MAC-Adresse", self.bar())
+        self.assertTrue(self.apply_disabled())
+        self.assertTrue(self.b.wait("!!document.querySelector('[data-clonemac]')"), "keine Geräte zum Übernehmen")
+        mac = self.b.js("document.querySelector('[data-clonemac]').dataset.clonemac")
+        self.click("[data-clonemac]")
+        self.assertFalse(self.apply_disabled(), self.bar())
+        self.click("[data-act=saveRoles]")
+        self.assertTrue(self.b.wait("!document.querySelector('.savebar')"))
+        time.sleep(1.2)
+        self.assertEqual(self.d.s["ifaceRoles"]["eth0"], {"role": "wan", "mac": mac})
+        self.click(".pt[data-port='eth0']")
+        self.assertEqual(self.b.js("document.querySelector('[data-rolefield=\"eth0:macmode\"]').value"), "own")
         self.assertEqual(self.b.errors, [])
         self.reset_roles()
 

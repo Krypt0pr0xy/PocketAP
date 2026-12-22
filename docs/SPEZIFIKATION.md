@@ -125,6 +125,14 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
   Startet das eigene WLAN nicht, laufen LAN und USB trotzdem (neuer Versuch alle 2 Minuten).
   Schalter in Einstellungen; Fehler stehen im Log.
 
+### 2.8 Travel-Router (Linux)
+
+Login-Seiten fremder WLANs erkennen, Uhrzeit ohne Echtzeituhr, mehrere bekannte WLANs mit automatischem Wechsel,
+MAC-Klonen, VPN mit Kill-Switch, Tailscale/ZeroTier, Uplink-Vorrang Kabel > WLAN > Mobilfunk, Gäste-WLAN, Geräte-Regeln
+(Sperre, Zeitfenster, Tageslimit), DNS über TLS, Datenverbrauch, WPA3/verstecktes WLAN/Sendeleistung, HTTPS,
+Sicherung/Reset, LEDs und Taster, QoS, Port-Weiterleitung/UPnP, Tor, ntfy, englische Oberfläche. Details in
+[TRAVEL-ROUTER.md](TRAVEL-ROUTER.md).
+
 ## 3. Ports
 
 | Dienst | Android | Linux | Erreichbar von |
@@ -136,6 +144,8 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 | DNS/DHCP | – | 53, 67 (dnsmasq) | AP |
 | rtl_tcp | 1234 | 1234 | PocketAP-Netze |
 | Reticulum TCP | 4242 | 4242 | Android: AP-Adresse (ohne AP alle Netze); Linux: PocketAP-Netze (nftables) |
+| Web-GUI HTTPS | – | 8443 | PocketAP-Netze |
+| Gäste-WLAN | – | nur DHCP/DNS zu PocketAP | Gäste |
 | Reticulum intern | 127.0.0.1, zufällig, mit Token | 37438/37439 (Shared Instance) | nur lokal |
 
 ## 4. Sicherheitsanforderungen
@@ -146,6 +156,7 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 - Downloads immer als Anhang (`Content-Disposition: attachment`, Linux zusätzlich `CSP: sandbox`): hochgeladenes HTML läuft nie im Ursprung des GUI.
 - Content-Security-Policy `default-src 'self'` für das GUI; keine fremden Skripte.
 - Linux: Einstellungen werden typ- und inhaltsgeprüft (keine Steuerzeichen, gültige Benutzer- und Freigabenamen, keine Systemordner als Freigabe), damit sie nicht in Konfigurationsdateien eingeschleust werden können. Dateien mit Geheimnissen: Modus 0600.
+- VPN-Dateien werden bereinigt (keine Skripte), liegen mit Modus 0600 im Statusordner; Kill-Switch blockt Verkehr am VPN vorbei. HTTPS-Schlüssel entsteht auf dem Gerät (0600) und wird nie verteilt. Gäste erreichen nur DHCP/DNS von PocketAP.
 - Updates nur über HTTPS mit geprüfter SHA-256-Summe. Mitgelieferte Wheels (RNS, LXMF) sind per Hash festgelegt.
 
 ## 5. Nicht-Ziele und Grenzen

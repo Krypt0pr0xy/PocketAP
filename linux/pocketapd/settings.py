@@ -31,6 +31,45 @@ DEFAULTS = {
     "nat": True,                  # share the uplink (Ethernet, Wi-Fi, LTE stick) with NAT
     "serveUsb": True,             # USB gadget (BeagleBone usb0/usb1) and USB tethering interfaces
     "serveEthernet": False,
+    "apSecurity": "wpa2",         # wpa2 | mixed (WPA2 + WPA3) | wpa3
+    "apHidden": False,            # do not show the WLAN name
+    "apIsolate": False,           # devices in the own WLAN do not see each other
+    "txPower": 0,                 # dBm, 0 = driver decides
+    # guest WLAN: second network on the same radio, internet only
+    "guestEnabled": False,
+    "guestSsid": "PocketAP-Gast",
+    "guestPassphrase": "",
+    "guestIp": "192.168.50.1/24",
+    # VPN for all devices: wireguard | openvpn (config file in the state directory), kill switch
+    "vpnEnabled": False,
+    "vpnType": "wireguard",
+    "vpnKill": True,
+    "vpnUser": "",
+    "vpnPass": "",
+    # remote access
+    "tailscaleEnabled": False,
+    "tailscaleKey": "",
+    "zerotierNetwork": "",
+    # DNS: auto (from the uplink) | custom (dnsServers) | dot (DNS over TLS, dnsProvider)
+    "dnsMode": "auto",
+    "dnsServers": "",
+    "dnsProvider": "quad9",
+    "dnsForce": False,            # devices with their own DNS server are sent to PocketAP (filter cannot be bypassed)
+    # devices: [{"mac", "name", "block", "from", "to", "limitMb"}] – blocked, times without internet, daily limit
+    "deviceRules": [],
+    "usagePerDevice": False,      # data per device (counters; switches the fast path off)
+    "dataLimitMb": 0,             # warning when the uplink used more this month (0 = off)
+    "qosEnabled": False,          # SQM (cake): keeps calls smooth while others download
+    "qosDown": 0,                 # Mbit/s of the uplink (0 = no shaping in this direction)
+    "qosUp": 0,
+    "portForwards": [],           # [{"name", "proto" (tcp|udp|both), "port", "ip", "toPort"}]
+    "upnpEnabled": False,
+    "torEnabled": False,          # all devices through Tor
+    "uplinkPriority": True,       # Ethernet before WLAN before mobile (USB phone, LTE stick)
+    "httpsPort": 8443,            # web GUI also over HTTPS (own certificate, 0 = off)
+    "ledStatus": True,            # status on the board LEDs (BeagleBone USR0–3)
+    "buttonGpio": "",             # "chip:line" of a push button (short: rescue WLAN, 10 s: network back to automatic)
+    "ntfyUrl": "",                # notifications, e.g. https://ntfy.sh/my-topic
     # files
     "shareDir": "/srv/pocketap",
     "smbEnabled": True,
@@ -43,7 +82,10 @@ DEFAULTS = {
     "webAuth": True,
     "autoUpdate": True,           # install new versions by itself, at night (autoUpdateHour, local time)
     "autoUpdateHour": 3,
-    "rescueAp": True,             # own WLAN opens by itself when the client WLAN is not reachable (no lock-out)
+    "rescueAp": True,
+    "timezone": "",               # e.g. "Europe/Zurich"; "" = leave the system setting
+    # known WLANs for the client role, in order: [{"ssid", "psk"}]; PocketAP switches to the next one in range
+    "knownWifis": [],             # own WLAN opens by itself when the client WLAN is not reachable (no lock-out)
     "chatPort": 8081,             # own web GUI just for the Reticulum chat (0 = off)
     "chatSignup": True,           # people in the PocketAP network may create a chat account there
     "adminPassword": "",
@@ -118,6 +160,29 @@ def valid(k, v):
         "rnsConnect": lambda: re.fullmatch(r"[\w.:\[\], -]*", v) is not None,
         "rnsDisplayName": lambda: len(v) <= 40,
         "autoUpdateHour": lambda: 0 <= v <= 23,
+        "timezone": lambda: v == "" or re.fullmatch(r"[A-Za-z]+(?:[/_+-][A-Za-z0-9_+-]+)*", v) is not None and len(v) <= 40,
+        "knownWifis": lambda: valid_wifis(v),
+        "apSecurity": lambda: v in ("wpa2", "mixed", "wpa3"),
+        "txPower": lambda: 0 <= v <= 30,
+        "guestSsid": lambda: 1 <= len(v.encode()) <= 32,
+        "guestPassphrase": lambda: 8 <= len(v) <= 63,
+        "guestIp": lambda: _private_iface(v),
+        "vpnType": lambda: v in ("wireguard", "openvpn"),
+        "vpnUser": lambda: len(v) <= 100,
+        "vpnPass": lambda: len(v) <= 200,
+        "tailscaleKey": lambda: re.fullmatch(r"[\w-]{0,120}", v) is not None,
+        "zerotierNetwork": lambda: re.fullmatch(r"([0-9a-f]{16})?", v) is not None,
+        "dnsMode": lambda: v in ("auto", "custom", "dot"),
+        "dnsServers": lambda: all(_ip(x) for x in re.split(r"[ ,]+", v.strip()) if x),
+        "dnsProvider": lambda: v in DOT_PROVIDERS,
+        "deviceRules": lambda: valid_rules(v),
+        "dataLimitMb": lambda: 0 <= v <= 10_000_000,
+        "qosDown": lambda: 0 <= v <= 10000,
+        "qosUp": lambda: 0 <= v <= 10000,
+        "portForwards": lambda: valid_forwards(v),
+        "httpsPort": lambda: 0 <= v <= 65535,
+        "buttonGpio": lambda: re.fullmatch(r"(\d{1,2}:\d{1,3})?", v) is not None,
+        "ntfyUrl": lambda: v == "" or re.fullmatch(r"https?://[\w.:-]+(/[\w./-]*)?", v) is not None and len(v) <= 200,
         "rnodePort": lambda: v == "auto" or re.fullmatch(r"/dev/[\w/.-]+", v) is not None,
     }
     return checks.get(k, lambda: True)()
@@ -137,8 +202,13 @@ def valid_roles(v, ap_net=None):
         if not isinstance(name, str) or not re.fullmatch(r"[\w.-]{1,15}", name) or not isinstance(r, dict):
             return False
         role = r.get("role")
-        if role not in ROLES or set(r) - {"role", "ip", "ssid", "psk"}:
+        if role not in ROLES or set(r) - {"role", "ip", "ssid", "psk", "mac"}:
             return False
+        if "mac" in r:
+            m = r["mac"]
+            if role not in ("wan", "sta") or not isinstance(m, str) or m not in ("", "random") and \
+                    (not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", m) or int(m[:2], 16) & 1):
+                return False
         if role == "sta":
             ssid, psk = r.get("ssid", ""), r.get("psk", "")
             if not isinstance(ssid, str) or not isinstance(psk, str) or not 1 <= len(ssid.encode()) <= 32 \
@@ -162,6 +232,90 @@ def valid_roles(v, ap_net=None):
         elif "ip" in r:
             return False
     return aps <= 1
+
+
+# DNS over TLS: (address, TLS name)
+DOT_PROVIDERS = {
+    "quad9": [("9.9.9.9", "dns.quad9.net"), ("149.112.112.112", "dns.quad9.net")],
+    "cloudflare": [("1.1.1.1", "cloudflare-dns.com"), ("1.0.0.1", "cloudflare-dns.com")],
+    "mullvad": [("194.242.2.2", "dns.mullvad.net")],
+    "google": [("8.8.8.8", "dns.google"), ("8.8.4.4", "dns.google")],
+}
+_HM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+
+
+def _ip(v):
+    try:
+        ipaddress.ip_address(v)
+        return True
+    except ValueError:
+        return False
+
+
+def _private_iface(v):
+    try:
+        ifa = ipaddress.ip_interface(v)
+    except ValueError:
+        return False
+    return ifa.version == 4 and ifa.ip.is_private and 16 <= ifa.network.prefixlen <= 30 \
+        and ifa.ip not in (ifa.network.network_address, ifa.network.broadcast_address)
+
+
+def valid_rules(v):
+    if not isinstance(v, list) or len(v) > 200:
+        return False
+    for r in v:
+        if not isinstance(r, dict) or set(r) - {"mac", "name", "block", "from", "to", "limitMb"}:
+            return False
+        if not isinstance(r.get("mac"), str) or not _MAC.fullmatch(r["mac"]):
+            return False
+        if not isinstance(r.get("name", ""), str) or len(r.get("name", "")) > 40 or any(ord(c) < 32 for c in r.get("name", "")):
+            return False
+        if not isinstance(r.get("block", False), bool):
+            return False
+        f, t = r.get("from", ""), r.get("to", "")
+        if not isinstance(f, str) or not isinstance(t, str) or bool(f) != bool(t) or f and not (_HM.fullmatch(f) and _HM.fullmatch(t)):
+            return False
+        lim = r.get("limitMb", 0)
+        if not isinstance(lim, int) or isinstance(lim, bool) or not 0 <= lim <= 10_000_000:
+            return False
+    return len({r["mac"] for r in v}) == len(v)
+
+
+def valid_forwards(v):
+    if not isinstance(v, list) or len(v) > 50:
+        return False
+    for f in v:
+        if not isinstance(f, dict) or set(f) - {"name", "proto", "port", "ip", "toPort"}:
+            return False
+        if f.get("proto") not in ("tcp", "udp", "both") or not isinstance(f.get("name", ""), str) or len(f.get("name", "")) > 40 \
+                or any(ord(c) < 32 for c in f.get("name", "")):
+            return False
+        for k in ("port", "toPort"):
+            p = f.get(k, 0 if k == "toPort" else None)
+            if not isinstance(p, int) or isinstance(p, bool) or not (0 if k == "toPort" else 1) <= p <= 65535:
+                return False
+        try:
+            ip = ipaddress.ip_address(f.get("ip", ""))
+        except ValueError:
+            return False
+        if ip.version != 4 or not ip.is_private:
+            return False
+    return True
+
+
+def valid_wifis(v):
+    if not isinstance(v, list) or len(v) > 20:
+        return False
+    for w in v:
+        if not isinstance(w, dict) or set(w) - {"ssid", "psk"}:
+            return False
+        ssid, psk = w.get("ssid"), w.get("psk", "")
+        if not isinstance(ssid, str) or not isinstance(psk, str) or not 1 <= len(ssid.encode()) <= 32 \
+                or psk and not 8 <= len(psk) <= 63 or any(ord(c) < 32 for c in ssid + psk):
+            return False
+    return True
 
 
 def valid_sites(v, ap_net=None):
@@ -215,7 +369,7 @@ class Settings:
             except (OSError, ValueError):
                 pass
         changed = False
-        for k, n in (("passphrase", 12), ("smbPassword", 8), ("adminPassword", 10)):
+        for k, n in (("passphrase", 12), ("smbPassword", 8), ("adminPassword", 10), ("guestPassphrase", 10)):
             if not self.data.get(k):
                 self.data[k] = _pw(n)
                 changed = True
@@ -238,8 +392,16 @@ class Settings:
                     continue
                 d = DEFAULTS[k]
                 if isinstance(d, list):
-                    if k != "sites":
+                    if k == "users":
                         continue  # users: only through set_user / delete_user
+                    if k != "sites":
+                        if not valid(k, v):
+                            continue
+                        v = json.loads(json.dumps(v))
+                        if self.data.get(k) != v:
+                            self.data[k] = v
+                            changed.add(k)
+                        continue
                     net = ipaddress.ip_network(f"{self.data['apIp']}/{self.data['apPrefix']}", strict=False)
                     if not valid_sites(v, net):
                         continue
@@ -325,6 +487,22 @@ class Settings:
                 u["chatOnly"] = bool(chat_only)
             self.save()
             return new
+
+    def replace_users(self, users):
+        """All users from a backup (password hashes as they are)."""
+        with self._lock:
+            self.data["users"] = [dict(u) for u in users]
+            self.save()
+
+    def reset(self, keep):
+        """Factory settings: defaults with new passwords, [keep] stays (admin password, web port)."""
+        with self._lock:
+            self.data = copy.deepcopy(DEFAULTS)
+            self.data.update(keep)
+            for k, n in (("passphrase", 12), ("smbPassword", 8), ("adminPassword", 10), ("guestPassphrase", 10)):
+                if not self.data.get(k):
+                    self.data[k] = _pw(n)
+            self.save()
 
     def delete_user(self, name):
         with self._lock:

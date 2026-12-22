@@ -95,6 +95,8 @@ sequenceDiagram
 | `sta.py` | WLAN-Client (Rolle „Mit WLAN verbinden“) über NetworkManager oder wpa_supplicant + DHCP-Client |
 | `hwinfo.py` | Hardware-Seite (Board, CPU-Auslastung, Temperatur, Speicher, WLAN-Stick, Anschlüsse, Strom-Warnungen) und Internet-Speedtest |
 | `discover.py` | Geräte-Erkennung für die Netzkarte (ARP, mDNS, NetBIOS, UPnP, offene Ports) |
+| `travel.py` | Internet-/Captive-Portal-Check, Uhrzeit und Zeitzone, bekannte WLANs mit Wechsel, MAC-Klonen, Benachrichtigungen |
+| `extras.py` | VPN (WireGuard, OpenVPN), Tailscale/ZeroTier, DNS über TLS (stubby), Tor, UPnP, QoS (cake), Routen-Metriken, Datenverbrauch und Geräte-Regeln, LEDs/Taster, HTTPS-Zertifikat, Sicherung/Reset |
 | `netinfo.py`, `scan.py`, `blocklist.py`, `settings.py`, `runner.py` | Hilfsmodule; `runner.SimRunner` simuliert alle Systembefehle (Tests, Demo) |
 
 ```mermaid
@@ -108,6 +110,11 @@ stateDiagram-v2
     RUNNING --> STOPPED: stop – alles wird zurückgesetzt
     ERROR --> STARTING: erneut starten
 ```
+
+Die Firewall ist eine Tabelle `inet pocketap`; `ap.nft_ruleset` baut sie aus Netzen und Zusätzen (VPN-Kill-Switch,
+Gäste, gesperrte Geräte, Port-Weiterleitung, Tor, DNS-Zwang, Zähler) und `ap.reload_rules` tauscht sie atomar aus.
+Ein zweiter Thread (`net_loop`, alle 5 s) prüft das Internet und wechselt bei Bedarf das bekannte WLAN.
+Im Web-GUI liegen die Seiten Unterwegs/Regeln/System in `webui/router.js`, die englische Übersetzung in `webui/i18n.js`.
 
 Der Daemon prüft alle 2 s (`loop`): WLAN-Stick da oder weg (`watch_wifi`, auch umbenannte Sticks), Notfall-WLAN
 (`watch_rescue`) und automatisches Update (`auto_update`, alle 6 h suchen, nachts installieren). Startet das eigene WLAN

@@ -2,7 +2,7 @@
 
 Verglichen mit [RaspAP](https://github.com/RaspAP/raspap-webgui) (R), GL.iNet-Firmware (G, OpenWrt-basiert),
 OpenWrt [travelmate](https://github.com/openwrt/packages/tree/master/net/travelmate) (T) und
-[linux-router](https://github.com/garywill/linux-router) (L). Stand: Dezember 2026, Linux-Version 0.6.13.
+[linux-router](https://github.com/garywill/linux-router) (L). Stand: Dezember 2026, Linux-Version 0.7.0 – alle Punkte der Liste sind umgesetzt.
 
 ## Hat PocketAP schon
 
@@ -12,31 +12,38 @@ DNS-Werbeblocker mit eigener Liste · DNS-Log pro Gerät · Geräte-Netzkarte un
 Hardware-Status · Web-GUI mit Admin- und Benutzerrollen, 5 Designs · SMB- und Web-Dateiserver · RTL-SDR-Server ·
 Reticulum/LXMF mit Chat-Seite · Update im Web-GUI und automatisch · Android-App mit derselben Oberfläche.
 
-## Fehlt noch
+## Seit 0.7.0 (Mehr → Unterwegs / Regeln / System)
 
-| Prio | Funktion | Wozu unterwegs | Bei |
-|---|---|---|---|
-| 1 | **Captive-Portal-Hilfe** | Hotel- und Flughafen-WLAN mit Login-Seite: Portal erkennen, Login-Seite im Web-GUI öffnen, danach Internet für alle | R G T |
-| 1 | **VPN-Client WireGuard / OpenVPN** mit Kill-Switch | Sicher im fremden WLAN, `.conf`/`.ovpn` hochladen, ohne VPN kein Verkehr | R G |
-| 1 | **Mehrere gespeicherte Uplink-WLANs** mit Priorität und Internet-Check | Automatisch das beste bekannte WLAN nehmen, bei Ausfall wechseln (statt nur einem WLAN pro Standort) | T G |
-| 1 | **MAC-Klonen / zufällige MAC** am Uplink | Hotel erlaubt nur ein Gerät: MAC des Laptops übernehmen; Privatsphäre | R G L |
-| 1 | **Uhrzeit / NTP und Zeitzone** im Web-GUI | Boards ohne Echtzeituhr (BeagleBone): falsche Zeit lässt HTTPS, Updates und Logs scheitern | G R |
-| 2 | **Handy-Tethering / LTE-Stick als WAN** erkannt und bevorzugt | Mobilfunk als Uplink, wenn kein WLAN da ist (Rückfall-Reihenfolge) | G |
-| 2 | **Fernzugriff (Tailscale / ZeroTier)** | Daheim auf PocketAP oder durch PocketAP ins Heimnetz | R G |
-| 2 | **Gäste-WLAN / Client-Isolation** | Zweites WLAN ohne Zugriff auf Dateien und GUI, Geräte sehen sich nicht | G L R |
-| 2 | **Geräte sperren (MAC-Liste)**, Kindersicherung, Zeitpläne | Einzelne Geräte vom Internet trennen | G L |
-| 2 | **Verschlüsseltes DNS** (DoH/DoT) und eigene DNS-Server | Fremder Router sieht und fälscht keine DNS-Anfragen | G L |
-| 2 | **Datenverbrauch pro Tag und Gerät**, Limit | Begrenzte mobile Daten im Blick | G R |
-| 2 | **WPA3 (SAE)**, verstecktes WLAN, Sendeleistung | Moderne Sicherheit, weniger Funk in Nachbarschaft | L |
-| 2 | **HTTPS für das Web-GUI** | Passwort nicht im Klartext im eigenen WLAN | R G |
-| 2 | **Sicherung / Wiederherstellung** der Einstellungen, Werkseinstellung | Neues Gerät schnell einrichten, Reset bei Fehlkonfiguration | G |
-| 3 | **Status-LEDs und Taster** (BeagleBone USR-LEDs, GPIO-Knopf) | Zustand ohne Handy sehen; Knopf für Notfall-WLAN oder Reset | G |
-| 3 | **QoS / SQM** | Videocalls flüssig, wenn andere Geräte laden | G |
-| 3 | **Port-Weiterleitung, UPnP** | Spielkonsolen, Server hinter PocketAP | G R |
-| 3 | **Tor / transparenter Proxy** für alle Geräte | Anonym surfen (heute nur SOCKS-Kette auf Android) | G L |
-| 3 | **Benachrichtigungen** (Mail, ntfy) | Uplink gewechselt, Update installiert, USB-Strom fehlt | T |
-| 3 | **Englische Oberfläche** | Mitreisende ohne Deutsch | R G |
-| 3 | **Fertiges SD-Karten-Image** | Ohne Konsole: Image flashen, einstecken, fertig | R |
-| 3 | **Akku-Anzeige** (USB-Powerbank-HAT, UPS) | Restlaufzeit unterwegs | G |
+| Funktion | Umsetzung | Seite |
+|---|---|---|
+| Captive-Portal-Hilfe | Internet-Check alle 60 s (20 s während Login) über `generate_204`/`connecttest`; Banner mit „Login-Seite öffnen“; DNS kommt so lange vom fremden WLAN, Kill-Switch lässt den Login durch | Start, Netzwerk, Unterwegs |
+| Uhrzeit / Zeitzone | Zeit aus NTP, sonst aus dem `Date`-Header des Internet-Checks oder dem Browser (Abweichung > 2 min); Zeitzone per `timedatectl` | Unterwegs |
+| Mehrere bekannte WLANs | Liste mit Reihenfolge; wechselt nach 60 s ohne Verbindung oder 3 min ohne Internet zum nächsten WLAN in Reichweite; neue WLANs kommen von selbst dazu | Unterwegs |
+| MAC-Klonen | pro Uplink „Original / zufällig (fest pro WLAN) / eigene“, Geräte im eigenen WLAN als Vorschlag | Netzwerk → Anschluss |
+| WireGuard / OpenVPN + Kill-Switch | `.conf`/`.ovpn` hochladen (gefährliche Befehle werden entfernt), Kill-Switch in nftables | Unterwegs |
+| Tailscale / ZeroTier | `tailscale up --advertise-routes`, `zerotier-cli join` (Programme selbst installieren) | Unterwegs |
+| Handy / LTE als Uplink | Routen-Metrik Ethernet < WLAN < Mobilfunk (USB-Tethering, LTE-Stick) | Unterwegs |
+| Gäste-WLAN, Client-Isolation | zweite BSS `pa-guest` mit eigenem Netz, nur Internet; `ap_isolate` | Regeln |
+| Geräte sperren, Zeitpläne | pro MAC sperren, Zeitfenster (z. B. 20:00–07:00), Tageslimit | Regeln |
+| Verschlüsseltes DNS | DNS über TLS mit stubby (Cloudflare, Quad9, Google, Mullvad) oder eigene Server; DNS-Zwang | Regeln |
+| Datenverbrauch | Uplink-Summen heute/Monat, Warnung ab Monatslimit; pro Gerät per Firewall-Zähler | Regeln |
+| WPA3, verstecktes WLAN, Sendeleistung | WPA2 / WPA2+WPA3 / WPA3, `ignore_broadcast_ssid`, `iw txpower` | Start → Access Point |
+| HTTPS | eigener Port 8443, Zertifikat entsteht auf dem Gerät (nie im Git), Fingerabdruck im GUI | System |
+| Sicherung / Reset | Einstellungen + Benutzer + VPN als eine Datei; Werkseinstellung behält Admin-Passwort | System |
+| LEDs und Taster | BeagleBone USR1–3 = Internet, WLAN, VPN; Taster an GPIO: kurz = Notfall-WLAN, 10 s = Anschlüsse zurücksetzen | System |
+| QoS | `tc cake` auf dem Uplink (Download über IFB) | Regeln |
+| Port-Weiterleitung, UPnP | DNAT-Regeln, miniupnpd mit eigener nftables-Tabelle (nur aus den eigenen Netzen, Ports ab 1024) | Regeln |
+| Tor | transparenter Proxy für alle Geräte (TCP + DNS) | Regeln |
+| Benachrichtigungen | ntfy: Internet weg/da, Login-Seite, Datenlimit, Notfall-WLAN | System |
+| Englische Oberfläche | Umschalter Deutsch/English (pro Browser) | System |
+| SD-Karten-Image | `scripts/build-image.sh` (experimentell): legt das Paket in ein Debian-/Raspberry-Pi-OS-Image, Installation beim ersten Start mit Internet | – |
+| Akku-Anzeige | `power_supply` Typ Battery (Prozent, Restzeit) | Hardware |
 
-Empfohlene Reihenfolge: Captive-Portal-Hilfe, NTP/Zeitzone, mehrere Uplink-WLANs, MAC-Klonen, WireGuard-Client.
+Fehlende Programme (wireguard-tools, openvpn, tor, stubby, miniupnpd-nftables) installiert ein Knopf im GUI per apt.
+
+## Grenzen
+
+- DNS über HTTPS (DoH) gibt es nicht, nur DoT; Geräte mit eigenem DoH umgehen den Filter.
+- Datenverbrauch pro Gerät schaltet die Flowtable ab (Zähler sehen sonst nur das erste Paket).
+- Tailscale und ZeroTier kommen nicht aus Debian: Installation nach Anleitung der Anbieter.
+- Gäste-WLAN braucht einen Stick mit mehreren BSS (`iw phy` → „valid interface combinations“); sonst startet das WLAN ohne Gäste und das GUI zeigt den Grund.

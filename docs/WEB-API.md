@@ -91,17 +91,35 @@ Eigener Server mit eigener Sitzung (Cookie `pachat`). Er liefert `chat.html` und
 
 Chat-Konten (`chatOnly` in `GET /api/users`) werden im Haupt-GUI mit `403` abgewiesen und bekommen kein Samba-Konto.
 
+### Travel-Router (Linux, Rolle `admin`)
+
+| Methode | Pfad | Inhalt |
+|---|---|---|
+| GET | `/api/travel` | Internet-Zustand (`online`/`captive`/`offline`, Portal-URL), Uhrzeit/NTP, VPN, DNS, Tor, Verbrauch, Fernzugriff, Programme, HTTPS-Fingerabdruck |
+| POST | `/api/internet/check` | Internet sofort prüfen |
+| POST | `/api/time` | `{"epoch": …}` Uhrzeit setzen (nur ohne NTP-Abgleich) |
+| POST | `/api/vpn/config` | `{"type","config"}` WireGuard-/OpenVPN-Datei (bereinigt, 0600) |
+| POST | `/api/packages/install` | `{"package"}` aus fester Liste per apt |
+| GET | `/api/backup` | Sicherung als Datei (Anhang, enthält Passwörter) |
+| POST | `/api/restore` | Sicherung einspielen |
+| POST | `/api/reset` | `{"confirm":"RESET"}` Werkseinstellungen (Admin-Passwort und Web-Port bleiben) |
+| POST | `/api/notify/test` | Test-Nachricht an `ntfyUrl` |
+
 ## Einstellungen (Linux)
 
 | Gruppe | Schlüssel (Standard) |
 |---|---|
 | Access Point | `apEnabled` (true), `wifiIface` ("auto"), `ssid` ("PocketAP", 1–32 Byte), `passphrase` (zufällig, 8–63), `band5GHz` (false), `country` ("CH"), `apIp` ("192.168.49.1", privat), `apPrefix` (24, 16–30), `ipv6` (true), `nat` (true), `serveUsb` (true), `serveEthernet` (false), `rescueAp` (true, Notfall-WLAN) |
-| Anschlüsse | `ifaceRoles` ({}): pro Schnittstelle `{"role": "ap"\|"wan"\|"sta"\|"lan"\|"services"\|"off", "ip": "10.10.0.1/24", "ssid", "psk"}` (`ip` nur bei `lan`: privat, /16–/30, ohne Überschneidung; `ssid`/`psk` nur bei `sta`); höchstens ein `ap`; fehlende Schnittstelle = automatisch |
+| Anschlüsse | `ifaceRoles` ({}): pro Schnittstelle `{"role": "ap"\|"wan"\|"sta"\|"lan"\|"services"\|"off", "ip": "10.10.0.1/24", "ssid", "psk", "mac"}` (`mac` nur bei `wan`/`sta`: "", "random" oder Unicast-MAC) (`ip` nur bei `lan`: privat, /16–/30, ohne Überschneidung; `ssid`/`psk` nur bei `sta`); höchstens ein `ap`; fehlende Schnittstelle = automatisch |
 | Standorte | `sites` ([], max. 20: `{"name","roles","gatewayMac"}`), `site` (""), `setupDone` (false) |
 | Dateien | `shareDir` ("/srv/pocketap", kein Systemordner), `smbEnabled` (true), `smbUser` ("pocket"), `smbPassword` (zufällig, ≥ 4), `smbGuest` (false), `shareName` ("share"), `readOnly` (false), `webPort` (8080), `webAuth` (true), `adminPassword` (zufällig, ≥ 8) |
 | Sicherheit | `blocking` (true), `useDefaultBlocklist` (true), `customBlocklist` ("") |
 | Radio | `rtlEnabled` (false), `rtlPort` (1234) |
 | Reticulum | `rnsEnabled` (true), `rnsTransport` (true), `rnsAutoInterface` (true), `rnsTcpPort` (4242, 0 = aus), `rnsTestnet` (false), `rnsConnect` (""), `rnsDisplayName` ("PocketAP", ≤ 40), `rnsPropagation` (true), `rnodeEnabled` (false), `rnodePort` ("auto"), `rnodeFrequency`, `rnodeBandwidth`, `rnodeSpreadingFactor`, `rnodeCodingRate`, `rnodeTxPower` |
+| WLAN-Sicherheit | `apSecurity` ("wpa2" \| "mixed" \| "wpa3"), `apHidden` (false), `apIsolate` (false), `txPower` (0 = auto, 1–30 dBm), `guestEnabled` (false), `guestSsid`, `guestPassphrase` (zufällig), `guestIp` ("192.168.50.1") |
+| Unterwegs | `knownWifis` ([], max. 30: `{"ssid","psk"}`), `uplinkPriority` (true), `timezone` ("" = System), `vpnEnabled`, `vpnType` ("wireguard" \| "openvpn"), `vpnKill` (true), `vpnUser`, `vpnPass`, `tailscaleEnabled`, `tailscaleKey`, `zerotierNetwork` (16 Hex-Zeichen) |
+| Regeln | `deviceRules` ([]: `{"mac","block","from","to","limitMb"}`), `usagePerDevice` (false), `dataLimitMb` (0), `dnsMode` ("auto" \| "custom" \| "dot"), `dnsServers`, `dnsProvider`, `dnsForce`, `portForwards` ([]: `{"name","proto","port","ip","toPort"}`, Ziel privat), `upnpEnabled`, `qosEnabled`, `qosDown`, `qosUp` (Mbit/s), `torEnabled` |
+| System | `httpsPort` (8443, 0 = aus), `ledStatus` (true), `buttonGpio` ("chip:line"), `ntfyUrl` |
 | Allgemein | `autostart`, `theme`, `themeMode`, `autoUpdate` (true), `autoUpdateHour` (3, 0–23), `chatPort` (8081, 0 = aus), `chatSignup` (true) |
 
 Benutzer (`users`) nur über `/api/users`; in `settings.json` stehen nur PBKDF2-Hashes. Gespeichert in

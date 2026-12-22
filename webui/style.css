@@ -417,3 +417,17 @@ body.chatapp { margin: 0; }
   .chatmain .chathead .back { display: inline-flex; }
 }
 .chatlists .badge { position: static; display: inline-block; margin-top: 4px; }
+
+/* travel-router pages (Unterwegs, Regeln, System) */
+.row.warnbox { border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); border-radius: var(--rS); padding: 8px 10px; margin: 6px 0; }
+.chip.tiny.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 50%, transparent); }
+.meter i.warn { background: var(--warn); }
+.meter i.bad { background: var(--bad); }
+.devrule { padding: 10px 0; border-bottom: 1px solid var(--outlineV); }
+.devrule:last-child { border-bottom: 0; }
+.devrule .row.wrap { gap: 6px; margin-top: 6px; }
+.in.tiny { width: auto; min-width: 0; max-width: 110px; padding: 6px 8px; }
+.fwdform { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 8px; }
+.banner.warn { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+.banner.warn .pico { color: var(--warn); }
+label.btn input[type=file] { display: none; }

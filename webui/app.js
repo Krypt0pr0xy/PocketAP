@@ -3,6 +3,8 @@
 import { PALETTES } from "./themes.js";
 import { svg } from "./icons.js";
 import { Graph, guessType, devName, TYPES, groupColor } from "./netmap.js";
+import { initRouter, travelView, rulesView, systemView, routerAct, routerChange, routerSubmit, netBanner } from "./router.js";
+import { lang, setLang, translate } from "./i18n.js";
 
 // ------------------------------------------------------------------ state, helpers
 const S = {
@@ -130,6 +132,7 @@ function overview() {
     ${st.error ? `<div class="bad small" style="margin-top:8px">${esc(st.error)}</div>` : ""}
     ${st.upstream === "offline" ? `<div class="dim" style="margin-top:6px">Offline-Modus: Dateiaustausch und Mesh funktionieren trotzdem.</div>` : ""}
     ${st.restartPending ? `<div class="warn small">Neustart läuft …</div>` : ""}</section>`;
+  if (feat("travel")) h = netBanner() + h;
   const tiles = [
     ["graph", "Geräte im WLAN", clients, "map"],
     ["ports", "Anschlüsse", (st.endpoints || []).filter(e => !e.v6).length + " aktiv", "ports"],
@@ -212,6 +215,13 @@ function apSettings(s) {
     b += sw("band5GHz", "5 GHz verwenden", "Schneller, aber nicht jedes Gerät unterstützt es", s.band5GHz);
     b += sw("nat", "Internet teilen (NAT)", "Uplink: Ethernet, WLAN-Client oder LTE-Stick", s.nat);
     b += sw("ipv6", "IPv6 im WLAN", "Eigenes IPv6-Netz mit Router Advertisements und NAT66", s.ipv6);
+    if ("apSecurity" in s) {
+      b += `<label class="field"><span>Verschlüsselung</span><select class="in" data-set="apSecurity">
+        ${[["wpa2", "WPA2 (alle Geräte)"], ["mixed", "WPA2 + WPA3 (empfohlen, falls der Stick WPA3 kann)"], ["wpa3", "Nur WPA3 (modern, alte Geräte draussen)"]]
+          .map(([v, l]) => `<option value="${v}" ${v === s.apSecurity ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+      b += sw("apHidden", "WLAN-Name verstecken", "Geräte müssen den Namen kennen (QR-Code geht weiter)", s.apHidden);
+      b += field("txPower", "Sendeleistung in dBm (0 = automatisch, weniger = reicht nur bis zur Zimmertür)", s.txPower, "number", 'min="0" max="30"');
+    }
   }
   if ("rescueAp" in s) b += sw("rescueAp", "Notfall-WLAN", "Ist das fremde WLAN 3 Minuten nicht erreichbar und läuft kein eigenes WLAN, öffnet der WLAN-Stick das eigene WLAN – so bleibt PocketAP immer erreichbar", s.rescueAp);
   return card("Access-Point-Einstellungen", b, { icon: "wifi" });
@@ -248,7 +258,10 @@ const ROLES = {
   auto: { t: "Automatisch", d: "PocketAP entscheidet", icon: "radar", c: "#6b7685", side: "off" },
 };
 const portIcon = p => p.wireless || p.kind === "WIFI" ? "wifi" : p.kind === "USB" ? "usb" : p.kind === "MOBILE" ? "cell" : p.kind === "VPN" ? "key" : "ethernet";
-const eff = p => S.roleDraft[p.name] || { role: p.role, ip: p.roleIp || "", ssid: p.ssid || "", psk: p.psk || "" };
+const eff = p => S.roleDraft[p.name] || { role: p.role, ip: p.roleIp || "", ssid: p.ssid || "", psk: p.psk || "", mac: p.cloneMac || "" };
+// role object as stored on the device (MAC only for uplinks and only when set)
+const roleObj = e => { const m = ["wan", "sta"].includes(e.role) && e.mac ? { mac: e.mac } : {};
+  return e.role === "lan" ? { role: "lan", ip: (e.ip || "").trim() } : e.role === "sta" ? { role: "sta", ssid: e.ssid, psk: e.psk, ...m } : { role: e.role, ...m }; };
 const roleOk = (p, r) => r === "auto" || (!ROLES[r]?.wifi || isWifi(p)) && (ROLES[r]?.wifi || !isWifi(p) || ["services", "off"].includes(r)) &&
   (!ROLES[r]?.ap || p.apCapable !== false) && (!ROLES[r]?.feat || feat(ROLES[r].feat));
 const plabel = p => isGadget(p) ? "USB-Direkt (Micro-USB zum PC)" : isWifi(p) ? (p.bus === "usb" ? "WLAN-Stick" : "WLAN") : p.label;
@@ -272,6 +285,8 @@ function roleProblems() {
   // ports being changed are checked last, so a clash is reported at the port the user just edited
   for (const p of [...ports].sort((a, b) => !!S.roleDraft[a.name] - !!S.roleDraft[b.name])) {
     const e = eff(p);
+    if (["wan", "sta"].includes(e.role) && e.mac && e.mac !== "random" && !/^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$/.test(e.mac))
+      out.push({ port: p.name, msg: `${p.name}: MAC-Adresse im Format aa:bb:cc:dd:ee:ff angeben (keine Gruppenadresse)` });
     if (e.role === "sta") {
       if (!e.ssid?.trim()) out.push({ port: p.name, msg: `${p.name}: WLAN-Name fehlt – mit welchem WLAN soll er sich verbinden?` });
       else if (e.psk && (e.psk.length < 8 || e.psk.length > 63)) out.push({ port: p.name, msg: `${p.name}: WLAN-Passwort braucht 8–63 Zeichen (oder leer für offenes WLAN)` });
@@ -293,7 +308,7 @@ function allPorts() {
   const ports = S.ifaces?.ports || [];
   const gone = Object.entries(S.settings?.ifaceRoles || {}).filter(([n]) => !ports.some(p => p.name === n))
     .map(([n, r]) => ({ name: n, missing: true, up: false, wireless: ["ap", "sta"].includes(r.role), kind: ["ap", "sta"].includes(r.role) ? "WIFI" : "ETHERNET",
-      label: "nicht eingesteckt", role: r.role, roleIp: r.ip || "", ssid: r.ssid || "", psk: r.psk || "" }));
+      label: "nicht eingesteckt", role: r.role, roleIp: r.ip || "", ssid: r.ssid || "", psk: r.psk || "", cloneMac: r.mac || "" }));
   return [...ports, ...gone];
 }
 
@@ -332,7 +347,7 @@ function ports() {
   const sel = S.portSel && list.find(p => p.name === S.portSel);  // also not plugged-in ports
   const st = S.status, running = st?.state === "RUNNING";
   const empty = t => `<div class="pt empty"><span class="dim">${t}</span></div>`;
-  let h = sitesCard() + setupBanner(true);
+  let h = (feat("travel") ? netBanner() : "") + sitesCard() + setupBanner(true);
   if (d.usbWarning) h += `<section class="card banner warnbox"><div class="row">${svg("bolt")}<div class="grow"><b>USB: zu wenig Strom</b>
     <div class="dim">${esc(d.usbWarning)}</div></div></div></section>`;
   const D = S.dev, scanning = S.netBusy || D?.progress >= 0;
@@ -380,6 +395,17 @@ function portSheet(p) {
       ${nets?.length ? `<div class="wlist">${nets.map(n => `<button class="witem ${n.ssid === e.ssid ? "on" : ""}" data-pickssid="${esc(n.ssid)}" data-name="${esc(p.name)}">
         ${bars(n.signal)}<span class="grow">${esc(n.ssid)}</span>${n.secure ? svg("lock", "sm") : ""}<span class="dim">${n.freq > 4000 ? "5 GHz" : "2,4 GHz"}</span></button>`).join("")}</div>` : ""}`;
   }
+  if (["wan", "sta"].includes(e.role) && feat("travel")) {
+    const cl = (S.status?.ap?.clientList || []).filter(c => c.mac);
+    const mode = !e.mac ? "" : e.mac === "random" ? "random" : "own";
+    b += `<label class="field"><span>MAC-Adresse am Uplink</span><select class="in" data-rolefield="${esc(p.name)}:macmode">
+        <option value="" ${mode === "" ? "selected" : ""}>Original (${esc(p.mac || "–")})</option>
+        <option value="random" ${mode === "random" ? "selected" : ""}>Zufällig, fest pro WLAN (Privatsphäre)</option>
+        <option value="own" ${mode === "own" ? "selected" : ""}>Eigene / von einem Gerät übernehmen</option></select></label>
+      ${mode === "own" ? `<input class="in mono" data-rolefield="${esc(p.name)}:mac" value="${esc(e.mac === "own" ? "" : e.mac)}" placeholder="aa:bb:cc:dd:ee:ff" maxlength="17">
+        ${cl.length ? `<div class="chips">${cl.map(c => `<button class="chip" data-clonemac="${esc(c.mac.toLowerCase())}" data-name="${esc(p.name)}">${esc(c.name || c.ip || c.mac)}</button>`).join("")}</div>` : ""}
+        <div class="dim small">Hotel erlaubt nur ein Gerät? MAC des Laptops übernehmen, der schon angemeldet ist.</div>` : ""}`;
+  }
   const pr = roleProblems().filter(x => x.port === p.name);
   if (pr.length) b += `<div class="badtxt small">${pr.map(x => esc(x.msg)).join("<br>")}</div>`;
   b += `<details class="tech"><summary>Technische Details${roleOk(p, "services") && e.role !== "services" ? " · Nur Dienste" : ""}</summary><div class="kvs">
@@ -414,7 +440,7 @@ function assignRole(name, role) {
   }
   if (role === "ap") for (const o of allPorts()) if (o.name !== name && eff(o).role === "ap") S.roleDraft[o.name] = { ...eff(o), role: "auto" };
   S.roleDraft[name] = next;
-  const orig = { role: p.role, ip: p.roleIp || "", ssid: p.ssid || "", psk: p.psk || "" };
+  const orig = { role: p.role, ip: p.roleIp || "", ssid: p.ssid || "", psk: p.psk || "", mac: p.cloneMac || "" };
   if (JSON.stringify(orig) === JSON.stringify({ ...orig, ...next })) delete S.roleDraft[name];
   render();
 }
@@ -912,8 +938,11 @@ const TABS = [
   ["mesh", "Mesh", "hub", "admin user", "mesh", "Reticulum und LXMF-Chat", false, true],
   ["speed", "Speedtest", "bolt", "admin", "speedtest", "Wie schnell ist WLAN, Kabel und Internet", false, true],
   ["hw", "Hardware", "server", "admin", "hardware", "Prozessor, Temperatur, Speicher, WLAN-Stick, Strom", false, true],
+  ["travel", "Unterwegs", "globe", "admin", "travel", "Login-Seite, Uhrzeit, bekannte WLANs, VPN, Fernzugriff", false, true],
+  ["rules", "Regeln", "key", "admin", "travel", "Gäste-WLAN, Geräte sperren, Daten, DNS, Ports, Tor", false, true],
+  ["system", "System", "cube", "admin", "travel", "HTTPS, Sicherung, LEDs, Knopf, Benachrichtigungen, Sprache", false, true],
   ["log", "Log", "list", "admin", null, "DNS-Anfragen und Ereignisse", false, true],
-  ["more", "Mehr", "more", "admin", null, "Dateien, Sicherheit, Speedtest, Hardware und Log"],
+  ["more", "Mehr", "more", "admin", null, "Dateien, Sicherheit, Unterwegs, Regeln, System und Log"],
 ];
 const SHORT = {};
 const allowedTabs = () => TABS.filter(t => t[3].split(" ").includes(S.me.role) && (!t[4] || feat(t[4])));
@@ -1070,7 +1099,8 @@ function render() {
   const tabs = visibleTabs();
   if (!allowedTabs().find(t => t[0] === S.tab) || S.tab === "setup" && !feat("sites")) S.tab = tabs[0][0];
   const cur = allowedTabs().find(t => t[0] === S.tab);
-  const view = { overview, setup: setupView, ports, map: mapView, files, security, mesh, log: logs, more: moreView, speed: speedView, hw: hwView }[S.tab]();
+  const view = { overview, setup: setupView, ports, map: mapView, files, security, mesh, log: logs, more: moreView, speed: speedView, hw: hwView,
+    travel: travelView, rules: rulesView, system: systemView }[S.tab]();
   const unread = (S.conv || []).reduce((n, c) => n + c.unread, 0);
   const [stTxt, stCls] = STATE[S.status?.state] || ["", "dim"];
   const y = window.scrollY;
@@ -1097,6 +1127,7 @@ function render() {
     shown.add(k);
   }
   S.animShown = shown;
+  if (lang() !== "de") translate(app);
   window.scrollTo(0, y);
   if (S.tab === "map") mountMap();
 }
@@ -1106,7 +1137,7 @@ async function refresh(full) {
   if (!S.me?.role) return;
   try {
     if (S.me.role === "admin") {
-      const jobs = [api("GET", "/api/status").then(x => S.status = x)];
+      const jobs = [api("GET", "/api/status").then(x => { S.status = x; clockCheck(x.time); })];
       if (full || !S.settings) jobs.push(api("GET", "/api/settings").then(x => S.settings = x));
       S.tick = (S.tick || 0) + 1;
       if (S.tab === "ports" && (full || !S.ifaces || S.tick % 4 === 0) || S.tab === "overview" && (!S.ifaces || S.tick % 4 === 0))
@@ -1120,6 +1151,9 @@ async function refresh(full) {
       if (S.tab === "log" || S.tab === "map") jobs.push(api("GET", "/api/logs").then(x => S.logs = x));
       if (S.tab === "security") jobs.push(api("GET", "/api/users").then(x => S.users = x.users));
       if (S.tab === "hw" && feat("hardware") && (full || !S.hw || S.tick % 2 === 0)) jobs.push(api("GET", "/api/hardware").then(x => { S.hwPrev = S.hw; S.hw = x; }));
+      if (["travel", "rules", "system"].includes(S.tab) && feat("travel") && (full || !S.travel || S.tick % 4 === 0))
+        jobs.push(api("GET", "/api/travel").then(x => S.travel = x));
+      if (S.tab === "rules" && feat("devmap") && (!S.dev || S.tick % 8 === 0)) jobs.push(api("GET", "/api/devices").then(x => S.dev = x));
       await Promise.all(jobs);
     }
     if ((isAdmin() || S.me.role === "user") && feat("mesh")) {
@@ -1190,12 +1224,12 @@ async function saveRoles() {
   for (const [n, r] of Object.entries(S.settings?.ifaceRoles || {})) {
     if (known.has(n)) continue;
     const dr = S.roleDraft[n];  // "Automatisch" for a port that is not plugged in = forget it
-    if (!dr) roles[n] = r; else if (dr.role !== "auto") roles[n] = dr.role === "lan" ? { role: "lan", ip: dr.ip } : dr.role === "sta" ? { role: "sta", ssid: dr.ssid, psk: dr.psk } : { role: dr.role };
+    if (!dr) roles[n] = r; else if (dr.role !== "auto") roles[n] = roleObj(dr);
   }
   for (const p of S.ifaces?.ports || []) {
     const e = eff(p);
     if (e.role === "auto") continue;
-    roles[p.name] = e.role === "lan" ? { role: "lan", ip: e.ip.trim() } : e.role === "sta" ? { role: "sta", ssid: e.ssid, psk: e.psk } : { role: e.role };
+    roles[p.name] = roleObj(e);
   }
   try {
     const r = await api("POST", "/api/settings", { ifaceRoles: roles });
@@ -1214,7 +1248,7 @@ async function saveRoles() {
 
 // ------------------------------------------------------------------ events
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-wizset],[data-wizclearwan],[data-wizssid],[data-site],[data-quick],[data-act],[data-tab],[data-copy],[data-path],[data-del],[data-style],[data-mode],[data-logtab],[data-chat],[data-confirm],[data-port],[data-setrole],[data-dev],[data-scannet],[data-pickssid]");
+  const t = ev.target.closest("[data-wizset],[data-wizclearwan],[data-wizssid],[data-site],[data-quick],[data-act],[data-tab],[data-copy],[data-path],[data-del],[data-style],[data-mode],[data-logtab],[data-chat],[data-confirm],[data-port],[data-setrole],[data-dev],[data-scannet],[data-pickssid],[data-clonemac]");
   if (!t) return;
   if (t.dataset.act === "closeDialog" && ev.target.closest("[data-stop]") && !ev.target.closest('button[data-act="closeDialog"]')) return;
   if (t.tagName === "A" && t.dataset.path === undefined) return;
@@ -1237,6 +1271,7 @@ document.addEventListener("click", async ev => {
   }
   if (d.port) { S.portSel = S.portSel === d.port ? null : d.port; render(); if (S.portSel) document.getElementById("sheet")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); return; }
   if (d.setrole) { const [n, r] = d.setrole.split(":"); assignRole(n, r); return; }
+  if (d.clonemac) { const p = allPorts().find(x => x.name === d.name); S.roleDraft[d.name] = { ...eff(p), mac: d.clonemac }; render(); return; }
   if (d.dev) { S.sel = S.sel === d.dev ? null : d.dev; S.graph?.select(S.sel); render(); return; }
   if (d.scannet) { S.scanNets.has(d.scannet) ? S.scanNets.delete(d.scannet) : S.scanNets.add(d.scannet); render(); return; }
   if (d.pickssid !== undefined) { S.roleDraft[d.name] = { ...eff(allPorts().find(p => p.name === d.name)), ssid: d.pickssid }; render(); return; }
@@ -1346,6 +1381,7 @@ document.addEventListener("click", async ev => {
       } catch (e) { toast(e.message); }
       t.disabled = false; refresh(); break;
     }
+    default: await routerAct(d.act, t);
   }
 });
 
@@ -1369,9 +1405,11 @@ document.addEventListener("change", ev => {
     const [n, f] = t.dataset.rolefield.split(":");
     if (f === "role") { t.blur(); assignRole(n, t.value); return; }
     const p = allPorts().find(x => x.name === n);
-    S.roleDraft[n] = { ...eff(p), [f]: t.value };
+    if (f === "macmode") { S.roleDraft[n] = { ...eff(p), mac: t.value === "own" ? "own" : t.value }; t.blur(); render(); return; }
+    S.roleDraft[n] = { ...eff(p), [f]: f === "mac" ? t.value.trim().toLowerCase() : t.value };
     t.blur(); render(); return;
   }
+  if (t.dataset.rule || t.dataset.vpnfile !== undefined || t.dataset.restore !== undefined) { routerChange(t); return; }
   const key = t.dataset.set;
   if (!key) return;
   const v = t.type === "checkbox" ? t.checked : t.type === "number" ? Number(t.value) : t.value;
@@ -1387,6 +1425,7 @@ document.addEventListener("keydown", ev => {
 });
 
 document.addEventListener("submit", async ev => {
+  if (["rWifiAdd", "rFwdAdd"].includes(ev.target.id)) { await routerSubmit(ev); return; }
   if (ev.target.id === "addUser") {
     ev.preventDefault();
     const f = new FormData(ev.target);
@@ -1415,6 +1454,17 @@ document.addEventListener("submit", async ev => {
 // drag & drop upload in the file manager
 document.addEventListener("dragover", ev => { if (S.tab === "files") ev.preventDefault(); });
 document.addEventListener("drop", ev => { if (S.tab === "files" && !S.files?.readOnly) { ev.preventDefault(); upload([...ev.dataTransfer.files]); } });
+
+// boards without real-time clock: if NTP did not work, take the time of this browser (once per page)
+function clockCheck(t) {
+  if (!t || t.ntp || S.clockSent || Math.abs(Date.now() / 1000 - t.now) < 120) return;
+  S.clockSent = true;
+  api("POST", "/api/time", { epoch: Date.now() / 1000 }).then(r => r.set && toast("Uhrzeit von PocketAP gestellt")).catch(() => { });
+}
+
+initRouter({ S, api, card, sw, field, esc, toast, render, svg, kv, copyRow, confirmDialog, refresh, fmtSize, lang,
+  devLabel: mac => { const h = (S.dev?.hosts || []).find(x => (x.mac || "").toLowerCase() === mac); return h ? devName(h) : ""; },
+  setLang: l => { setLang(l); render(); } });
 
 // ------------------------------------------------------------------ start
 (async () => {

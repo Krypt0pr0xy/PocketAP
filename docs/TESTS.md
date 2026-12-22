@@ -60,6 +60,10 @@ Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft
 | `test_wizard_save_once` | Erster Start: Assistent öffnet einmal, Speichern → `setupDone`, öffnet danach nicht wieder. |
 | `test_speedtest` | Speedtest im Browser: Messwerte für Download, Upload, Antwortzeit; Internet-Test zeigt Ergebnis (Handy und Desktop). |
 | `test_hardware_page` | Hardware-Seite mit Gerät, Prozessor, Speicher, Anschlüssen; zweite Messung zeigt Verkehr in Mbit/s. |
+| `test_travel_page` | Unterwegs: bekannte WLANs hinzufügen (zu kurzes Passwort abgewiesen), nach oben schieben, löschen; Login-Seite des Hotels → Banner mit Link auf Unterwegs und Start. |
+| `test_rules_page` | Regeln: Gerät sperren (landet in der Firewall), Zeitfenster mit Ende 07:00, Tageslimit, Regel löschen; Port-Weiterleitung anlegen, öffentliche Ziel-IP abgewiesen, löschen. |
+| `test_system_page_and_english` | System: Sicherungs-Link; Sprache English → Menüs und Netzwerk-Seite englisch; zurück auf Deutsch. |
+| `test_mac_clone` | Netzwerk → `eth0` → MAC „eigene“: leer gesperrt, Gerät aus dem WLAN antippen → übernommen, gespeichert als `{"role":"wan","mac":…}`. |
 | `test_android_app_mode` | Mit der App-Brücke (`window.PocketAndroid`): DNS-Filter-Schalter ruft die App, kein „Abmelden“, „App beenden“ ruft die App. |
 
 Auf **jeder** Seite gilt:
@@ -77,6 +81,15 @@ python3 ../scripts/make-web-docs.py      # docs/screens.png, docs/webui.png
 ```
 
 Die Bilder werden bei jeder Änderung am Web-GUI angesehen (Review), bevor sie eingecheckt werden.
+
+### 1.3b Travel-Router (`linux/tests/test_travel.py`, 42 Tests)
+
+Internet-/Login-Check (204, Weiterleitung, falsche Seite, kein Netz, Uhrzeit aus `Date`), bekannte WLANs (Reihenfolge,
+Wechsel nach 60 s bzw. 3 min, MAC pro WLAN fest), MAC-Validierung, Firewall-Varianten mit echtem `nft -c` (Kill-Switch,
+Gäste, Sperren, Weiterleitung, Tor, DNS-Zwang, Zähler, UPnP-Tabelle), hostapd mit WPA3/verstecktem WLAN/Gäste-BSS,
+VPN-Dateien bereinigt (PostUp, `up`, `script-security` entfernt; 0600), DoT/eigene DNS, Geräte-Regeln und Verbrauch,
+Tor/UPnP/QoS-Befehle, Routen-Metriken, LEDs und Taster, ntfy, Sicherung/Wiederherstellung/Reset (Admin-Passwort bleibt),
+alle neuen API-Endpunkte inkl. echtem HTTPS mit `openssl`.
 
 ### 1.3a Mesh mit echtem Reticulum (`linux/tests/test_mesh.py`)
 
@@ -111,6 +124,14 @@ IPv6, Web-Server (Sitzungen, Rollen, Pfade), Proxy, rtl_tcp, Sperrliste.
 | 10 | Netzwerk-Seite öffnen | Suche startet, Geräteanzahl pro Anschluss, Netzkarte gefüllt |
 | 10a | Update über Einstellungen → „Nach Updates suchen“ → installieren | Dienst startet mit neuer Version neu (getestet 0.6.9 → 0.6.10 auf dem BeagleBone) |
 | 11 | Stoppen | NAT, Firewall, Adressen und networkd-Einstellungen zurückgesetzt |
+| 12 | Hotel-WLAN mit Login als Uplink | Banner „verlangt eine Anmeldung“, Login-Seite öffnet, danach „online“ für alle Geräte |
+| 13 | Zwei bekannte WLANs, das erste ausschalten | nach etwa 1 min verbunden mit dem zweiten |
+| 14 | WireGuard-Datei hochladen, VPN an, Kill-Switch | Geräte surfen mit VPN-IP; VPN-Server weg → kein Internet |
+| 15 | Gäste-WLAN | Gast hat Internet, erreicht 192.168.49.1:8080 nicht |
+| 16 | Gerät sperren / Zeitfenster | Gerät bleibt im WLAN, hat aber kein Internet |
+| 17 | HTTPS-Port 8443 | Browser zeigt den Fingerabdruck wie im GUI |
+| 18 | LEDs / Taster | USR1–3 zeigen Internet, WLAN, VPN; kurzer Druck öffnet das Notfall-WLAN |
+| 19 | Sicherung herunterladen, Werkseinstellung, Sicherung einspielen | alles wieder wie vorher |
 
 Bekannt: Der USB-Port des BeagleBone liefert wenig Strom. WLAN-Sticks (z. B. RTL8812BU) und mehrere Adapter
 brauchen einen USB-Hub mit eigenem Netzteil; sonst schaltet der Port ab (`VBUS_ERROR`) und die Geräte erscheinen nicht.

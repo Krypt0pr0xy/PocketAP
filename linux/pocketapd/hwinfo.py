@@ -108,6 +108,14 @@ def power(root=""):
         uv = _read(f"{p}/voltage_now").strip()
         if uv.isdigit():
             item["volt"] = round(int(uv) / 1e6, 2)
+        if _read(f"{p}/type").strip() == "Battery":
+            # battery (UPS HAT, power bank with fuel gauge): charge, state and remaining time if the driver knows it
+            cap = _read(f"{p}/capacity").strip()
+            item["battery"] = {"percent": int(cap) if cap.isdigit() else None, "status": _read(f"{p}/status").strip()}
+            for k, f in (("minutesEmpty", "time_to_empty_now"), ("minutesFull", "time_to_full_now")):
+                v = _read(f"{p}/{f}").strip()
+                if v.isdigit():
+                    item["battery"][k] = int(v) // 60
         out.append(item)
     return out
 
