@@ -89,9 +89,12 @@ sequenceDiagram
 | `rtl.py` | `rtl_tcp` starten und Ausgabe auswerten |
 | `mesh.py` | Reticulum-Konfiguration, LXMF-Router, Nachrichtenspeicher (JSON Lines); auch in der App benutzt |
 | `web.py` | HTTP-Server (IPv4/IPv6), Sitzungen, Rollen, API, statische Dateien |
-| `ap.py` | AP (hostapd), LAN-Anschlüsse, dnsmasq für alle PocketAP-Netze, nftables (NAT zum WAN, Weiterleitung zwischen den Netzen) |
-| `mesh.py` | Reticulum + LXMF; ein LXMRouter pro Konto (Knoten + je Benutzer, LXMF erlaubt eine Identität pro Router) |
-| `smb.py` | Samba; Benutzerkonten als Systemkonten `pa_<name>` mit `username map` |
+| `ap.py` (Details) | LAN-Anschlüsse, dnsmasq für alle PocketAP-Netze, nftables mit Flowtable (schnelle Weiterleitung), breite Kanäle aus `iw phy` mit Rückfall auf 20 MHz |
+| `mesh.py` (Details) | Ein LXMRouter pro Konto (Knoten + je Benutzer, LXMF erlaubt eine Identität pro Router); Konten auf demselben Gerät werden direkt zugestellt |
+| `smb.py` (Details) | Benutzerkonten als Systemkonten `pa_<name>` mit `username map` |
+| `sta.py` | WLAN-Client (Rolle „Mit WLAN verbinden“) über NetworkManager oder wpa_supplicant + DHCP-Client |
+| `hwinfo.py` | Hardware-Seite (Board, CPU-Auslastung, Temperatur, Speicher, WLAN-Stick, Anschlüsse, Strom-Warnungen) und Internet-Speedtest |
+| `discover.py` | Geräte-Erkennung für die Netzkarte (ARP, mDNS, NetBIOS, UPnP, offene Ports) |
 | `netinfo.py`, `scan.py`, `blocklist.py`, `settings.py`, `runner.py` | Hilfsmodule; `runner.SimRunner` simuliert alle Systembefehle (Tests, Demo) |
 
 ```mermaid
@@ -101,9 +104,15 @@ stateDiagram-v2
     STARTING --> RUNNING: AP, DHCP/DNS, NAT, SMB, rtl_tcp aktiv
     STARTING --> ERROR: z. B. keine AP-fähige WLAN-Karte
     RUNNING --> STARTING: AP-/SMB-/RTL-Einstellung geändert
+    RUNNING --> RUNNING: Notfall-WLAN (fremdes WLAN 3 min weg) / zurück nach 15 min
     RUNNING --> STOPPED: stop – alles wird zurückgesetzt
     ERROR --> STARTING: erneut starten
 ```
+
+Der Daemon prüft alle 2 s (`loop`): WLAN-Stick da oder weg (`watch_wifi`, auch umbenannte Sticks), Notfall-WLAN
+(`watch_rescue`) und automatisches Update (`auto_update`, alle 6 h suchen, nachts installieren). Startet das eigene WLAN
+nicht, laufen LAN und USB ohne es weiter, damit das Gerät erreichbar bleibt. Der Chat hat einen eigenen Web-Server
+(Port `chatPort`, eigenes Cookie, nur Chat-Endpunkte).
 
 Reticulum startet beim Dienststart aus dem Hauptthread (Signal-Handler). Geänderte Reticulum-Einstellungen
 starten den ganzen Dienst neu (`os.execv`, unter systemd zusätzlich `Restart=always`).

@@ -49,6 +49,7 @@ Benutzerkonten sehen nur Dateien und Mesh, Freigabe-Benutzer nur Dateien – ohn
 - **Fluss**: links „Internet kommt von“ (WAN, WLAN-Client), Mitte PocketAP, rechts „Geräte hängen an“ (eigenes WLAN, eigene Netze, Nur Dienste), darunter „Nicht zugeordnet“. Jede Kachel: Zustand, Adresse, Anzahl Geräte.
 - **„wofür?“** (Kachel antippen): kabelgebunden *Internet holen / Eigenes Netz / Aus / Automatisch*, WLAN *Eigenes WLAN / Mit WLAN verbinden / Aus / Automatisch*. Beim eigenen Netz die Adresse, beim WLAN-Client WLAN-Name, Passwort und Suche. „Technische Details“: Treiber, Bus, MAC, Geschwindigkeit, „Nur Dienste“.
 - **Übernehmen** (Leiste unten) startet PocketAP mit den neuen Rollen neu; „Verwerfen“ nimmt alles zurück.
+- **Notfall-WLAN** (Schalter bei den Access-Point-Einstellungen, Standard an): Ist das fremde WLAN 3 Minuten nicht erreichbar und läuft kein eigenes WLAN, öffnet der Stick das eigene WLAN; der Status oben erklärt es. Alle 15 Minuten neuer Versuch, wenn niemand verbunden ist.
 - **USB**: Warnung „zu wenig Strom“, wenn der Kernel einen abgeschalteten USB-Anschluss oder ein unterversorgtes Gerät meldet; Liste der angeschlossenen USB-Geräte (steht ein Gerät dort, aber nicht oben, fehlt Treiber/Firmware).
 - Android: das System legt die Rollen fest; die Seite zeigt Schnittstellen und USB-Geräte.
 

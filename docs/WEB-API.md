@@ -95,14 +95,14 @@ Chat-Konten (`chatOnly` in `GET /api/users`) werden im Haupt-GUI mit `403` abgew
 
 | Gruppe | Schlüssel (Standard) |
 |---|---|
-| Access Point | `apEnabled` (true), `wifiIface` ("auto"), `ssid` ("PocketAP", 1–32 Byte), `passphrase` (zufällig, 8–63), `band5GHz` (false), `country` ("CH"), `apIp` ("192.168.49.1", privat), `apPrefix` (24, 16–30), `ipv6` (true), `nat` (true), `serveUsb` (true), `serveEthernet` (false) |
+| Access Point | `apEnabled` (true), `wifiIface` ("auto"), `ssid` ("PocketAP", 1–32 Byte), `passphrase` (zufällig, 8–63), `band5GHz` (false), `country` ("CH"), `apIp` ("192.168.49.1", privat), `apPrefix` (24, 16–30), `ipv6` (true), `nat` (true), `serveUsb` (true), `serveEthernet` (false), `rescueAp` (true, Notfall-WLAN) |
 | Anschlüsse | `ifaceRoles` ({}): pro Schnittstelle `{"role": "ap"\|"wan"\|"sta"\|"lan"\|"services"\|"off", "ip": "10.10.0.1/24", "ssid", "psk"}` (`ip` nur bei `lan`: privat, /16–/30, ohne Überschneidung; `ssid`/`psk` nur bei `sta`); höchstens ein `ap`; fehlende Schnittstelle = automatisch |
 | Standorte | `sites` ([], max. 20: `{"name","roles","gatewayMac"}`), `site` (""), `setupDone` (false) |
 | Dateien | `shareDir` ("/srv/pocketap", kein Systemordner), `smbEnabled` (true), `smbUser` ("pocket"), `smbPassword` (zufällig, ≥ 4), `smbGuest` (false), `shareName` ("share"), `readOnly` (false), `webPort` (8080), `webAuth` (true), `adminPassword` (zufällig, ≥ 8) |
 | Sicherheit | `blocking` (true), `useDefaultBlocklist` (true), `customBlocklist` ("") |
 | Radio | `rtlEnabled` (false), `rtlPort` (1234) |
 | Reticulum | `rnsEnabled` (true), `rnsTransport` (true), `rnsAutoInterface` (true), `rnsTcpPort` (4242, 0 = aus), `rnsTestnet` (false), `rnsConnect` (""), `rnsDisplayName` ("PocketAP", ≤ 40), `rnsPropagation` (true), `rnodeEnabled` (false), `rnodePort` ("auto"), `rnodeFrequency`, `rnodeBandwidth`, `rnodeSpreadingFactor`, `rnodeCodingRate`, `rnodeTxPower` |
-| Allgemein | `autostart`, `theme`, `themeMode` |
+| Allgemein | `autostart`, `theme`, `themeMode`, `autoUpdate` (true), `autoUpdateHour` (3, 0–23), `chatPort` (8081, 0 = aus), `chatSignup` (true) |
 
 Benutzer (`users`) nur über `/api/users`; in `settings.json` stehen nur PBKDF2-Hashes. Gespeichert in
 `/etc/pocketap/settings.json` (Modus 0600). `sudo pocketapd --info` zeigt die Zugangsdaten.

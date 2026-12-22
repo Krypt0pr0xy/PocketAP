@@ -21,7 +21,7 @@ Ein einziges Web-GUI (`webui/`, HTML/JS ohne Build) für App, Browser und Linux:
 ### 2.1 Access Point
 | | Android | Linux |
 |---|---|---|
-| Technik | Wi-Fi-Direct-Gruppe (eigener Name `DIRECT-PA-…`, Passwort) oder Local-Only-Hotspot; Modus „Ohne AP“ | hostapd (2,4 oder 5 GHz, Ländercode), dnsmasq für DHCP; bei WLAN-Uplink virtuelle Schnittstelle `uap0` |
+| Technik | Wi-Fi-Direct-Gruppe (eigener Name `DIRECT-PA-…`, Passwort) oder Local-Only-Hotspot; Modus „Ohne AP“ | hostapd (2,4 oder 5 GHz, Ländercode; breite Kanäle 40 MHz auf 2,4 GHz und 80 MHz auf 5 GHz je nach Chip, sonst 20 MHz), dnsmasq für DHCP; bei WLAN-Uplink virtuelle Schnittstelle `uap0`; Notfall-WLAN, wenn das fremde WLAN fehlt |
 | Adresse | vom System, meist `192.168.49.1` | einstellbar, Standard `192.168.49.1/24` |
 | IPv6 | Link-Local und System-Adressen | eigenes ULA-Präfix mit Router Advertisements |
 | Internet teilen | HTTP/HTTPS-Proxy mit PAC-Datei (kein NAT ohne Root) | NAT für IPv4 und IPv6 (nftables) |

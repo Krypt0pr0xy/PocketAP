@@ -86,7 +86,13 @@ so aussieht wie die App. Als Systemdienst gibt es dort keine Grenzen wie auf dem
 | 🔀 **Netzwerk-Anschlüsse** | Pro Schnittstelle wählen: z. B. `wlan0` als Access Point, `wlan1` als Internet-Uplink (WAN), `eth1` als eigenes Netz mit DHCP und NAT, oder nur Dienste |
 | 👥 **Benutzer** | Admin und beliebig viele Benutzer mit gemeinsamer Freigabe (Web und SMB) und eigener LXMF-Adresse mit eigenen Chats |
 | 🔒 **Sicher** | Web-GUI mit Admin-Passwort, Freigabe-Benutzer sieht nur die Dateien. rtl_tcp und Reticulum-TCP sind nur aus den PocketAP-Netzen erreichbar. Beim Stoppen wird alles zurückgesetzt |
-| ⬆️ **Update im Web-GUI** | *Einstellungen → Nach Updates suchen* installiert die neue Version (SHA-256 geprüft) |
+| 🚀 **Schnell** | Breite Kanäle (40 MHz auf 2,4 GHz, 80 MHz auf 5 GHz) je nach Chip, Weiterleitung per nftables-Flowtable |
+| 🛟 **Notfall-WLAN** | Ist das fremde WLAN nicht erreichbar, öffnet der Stick nach 3 Minuten das eigene WLAN: PocketAP bleibt immer erreichbar. Startet das WLAN nicht, laufen LAN und USB weiter |
+| 🧭 **Standorte** | Assistent erkennt Hotel, Büro oder Zuhause am Router und lädt die passenden Anschluss-Rollen |
+| 🗺️ **Netzkarte** | Alle Geräte im PocketAP-Netz und im Uplink mit Hersteller, Namen und offenen Ports |
+| ⏱️ **Speedtest & Hardware** | Unter *Mehr*: Geschwindigkeit Gerät ↔ PocketAP und Internet; Board, CPU, Temperatur, Speicher, WLAN-Stick, Strom-Warnungen |
+| 💬 **Chat-Seite** | Eigene Reticulum-Chat-Seite auf Port 8081; Gäste im PocketAP-Netz können sich selbst ein Chat-Konto anlegen |
+| ⬆️ **Update im Web-GUI** | *Einstellungen → Nach Updates suchen* installiert die neue Version (SHA-256 geprüft); automatisch: alle 6 Stunden suchen, nachts um 3 Uhr installieren |
 
 **Installation**
 
@@ -127,6 +133,7 @@ Ohne Root gibt es Grenzen:
 | [Web-API](docs/WEB-API.md) | Alle Endpunkte und Einstellungen |
 | [Tests](docs/TESTS.md) | Testplan: Unit-Tests, Oberflächen-Test aller Menüs, Hardware-Checkliste |
 | [Code-Review](docs/CODE-REVIEW.md) | Befunde, Korrekturen, bewusste Entscheidungen |
+| [Travel-Router-Vergleich](docs/TRAVEL-ROUTER.md) | Was RaspAP, GL.iNet, travelmate und linux-router bieten und was PocketAP noch fehlt |
 
 ## Für Entwickler
 
