@@ -60,6 +60,7 @@ Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft
 | `test_wizard_save_once` | Erster Start: Assistent öffnet einmal, Speichern → `setupDone`, öffnet danach nicht wieder. |
 | `test_speedtest` | Speedtest im Browser: Messwerte für Download, Upload, Antwortzeit; Internet-Test zeigt Ergebnis (Handy und Desktop). |
 | `test_hardware_page` | Hardware-Seite mit Gerät, Prozessor, Speicher, Anschlüssen; zweite Messung zeigt Verkehr in Mbit/s. |
+| `test_details_stay_open` | Aufgeklappte „Angeschlossene USB-Geräte“ und „Technische Details“ bleiben nach der Aktualisierung (2,5 s) offen, zugeklappte zu (Fehler aus 0.7.0). |
 | `test_travel_page` | Unterwegs: bekannte WLANs hinzufügen (zu kurzes Passwort abgewiesen), nach oben schieben, löschen; Login-Seite des Hotels → Banner mit Link auf Unterwegs und Start. |
 | `test_rules_page` | Regeln: Gerät sperren (landet in der Firewall), Zeitfenster mit Ende 07:00, Tageslimit, Regel löschen; Port-Weiterleitung anlegen, öffentliche Ziel-IP abgewiesen, löschen. |
 | `test_system_page_and_english` | System: Sicherungs-Link; Sprache English → Menüs und Netzwerk-Seite englisch; zurück auf Deutsch. |

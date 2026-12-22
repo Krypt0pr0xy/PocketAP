@@ -434,6 +434,27 @@ class WebGuiTest(unittest.TestCase):
         self.assertEqual(b.errors, [])
         self.reset_roles()
 
+    def test_details_stay_open(self):
+        """'Angeschlossene USB-Geräte' and 'Technische Details' stay open across refreshes."""
+        self.ports_page("phone")
+        b = self.b
+        self.click("details.usbs summary")
+        self.assertTrue(b.js("document.querySelector('details.usbs').open"))
+        b.js("document.querySelector('details.usbs').__old = 1")
+        self.assertTrue(b.wait("!document.querySelector('details.usbs').__old", 10), "keine Aktualisierung")
+        self.assertTrue(b.js("document.querySelector('details.usbs').open"), "USB-Liste klappt wieder zu")
+        self.click(".pt[data-port='eth0']")
+        self.click("#sheet details.tech summary")
+        b.js("document.querySelector('#sheet').__old = 1")
+        self.assertTrue(b.wait("!document.querySelector('#sheet').__old", 10), "keine Aktualisierung")
+        self.assertTrue(b.js("document.querySelector('#sheet details.tech').open"), "Technische Details klappen zu")
+        self.click(".pt[data-port='eth0']")
+        self.click("details.usbs summary")
+        b.js("document.querySelector('details.usbs').__old = 1")
+        self.assertTrue(b.wait("!document.querySelector('details.usbs').__old", 10))
+        self.assertFalse(b.js("document.querySelector('details.usbs').open"), "zugeklappt bleibt zu")
+        self.assertEqual(b.errors, [])
+
     def test_roles_move_ap(self):
         """Own WLAN on another stick: the old one is released automatically, no conflict."""
         self.ports_page()

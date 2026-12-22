@@ -1118,6 +1118,9 @@ function render() {
     </header><main class="${mainCls}">${view}</main></div>
     ${tabs.length > 1 ? `<nav class="bottom"><div class="wrap">${navItems("bn")}</div></nav>` : ""}</div>
     ${typeof S.dialog === "function" ? S.dialog() : S.dialog || ""}`;
+  // keep opened <details> (USB devices, technical details) open across the refresh
+  const dkey = el => S.tab + "|" + (S.portSel || "") + "|" + el.className + "|" + (el.querySelector("summary")?.textContent || "").replace(/[\d()·]/g, "").trim();
+  const open = new Set([...app.querySelectorAll("details[open]")].map(dkey));
   app.innerHTML = html;
   // play the fade-in only when a sheet / savebar first appears, not on every refresh
   const shown = new Set();
@@ -1128,6 +1131,7 @@ function render() {
   }
   S.animShown = shown;
   if (lang() !== "de") translate(app);
+  for (const el of app.querySelectorAll("details")) if (open.has(dkey(el))) el.open = true;
   window.scrollTo(0, y);
   if (S.tab === "map") mountMap();
 }
