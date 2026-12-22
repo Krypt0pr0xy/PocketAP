@@ -119,6 +119,10 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 - Android: Update vom Branch `apk` (`version.json`, SHA-256). Linux: Update im Web-GUI (`linux-version.json`, SHA-256, Installation mit `apt-get`).
 - Linux: automatisches Update (`autoUpdate`, Standard an): sucht 10 min nach dem Start und dann alle 6 Stunden, installiert
   eine neue Version in der Stunde `autoUpdateHour` (Standard 3 Uhr, Ortszeit), damit der kurze Neustart nicht stört.
+- Linux: Notfall-WLAN (`rescueAp`, Standard an): Ist kein eigenes WLAN aktiv und das fremde WLAN (Rolle „Mit WLAN
+  verbinden“) 3 Minuten nicht erreichbar, öffnet dieser Stick vorübergehend das eigene WLAN (gespeicherte Rollen bleiben).
+  Alle 15 Minuten neuer Versuch mit dem fremden WLAN, wenn niemand verbunden ist; neue Rollen beenden es sofort.
+  Startet das eigene WLAN nicht, laufen LAN und USB trotzdem (neuer Versuch alle 2 Minuten).
   Schalter in Einstellungen; Fehler stehen im Log.
 
 ## 3. Ports

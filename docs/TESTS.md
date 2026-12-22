@@ -23,6 +23,7 @@ cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-A
 | USB-Strom | `VBUS_ERROR` → „Anschluss abgeschaltet“, `mac power on failed`/`-71` → „zu wenig Strom“, nach Neu-Einstecken keine Warnung mehr |
 | Standort behält Änderungen | Rollen von der Netzwerk-Seite landen im aktiven Standort und bleiben nach dem Neustart (Router erkannt) |
 | Umbenannter WLAN-Stick | Stick meldet sich neu als `wlan12` statt `wlan0` → Rolle „Eigenes WLAN“ wandert mit (Start und laufend), Standort aktualisiert; kein Wechsel, wenn der alte Name da ist, kein freier Stick oder nur ein WLAN-Client-Stick; Status nennt den fehlenden Stick |
+| Notfall-WLAN | Fremdes WLAN 3 min weg → Stick öffnet das eigene WLAN, Rollen bleiben gespeichert; mit verbundenem Gerät kein Rückwechsel, sonst nach 15 min neuer Versuch; verbunden / ausgeschaltet / eigenes WLAN läuft → nichts; neue Rollen beenden es; eigenes WLAN scheitert → LAN und USB laufen weiter |
 | Automatisches Update | Erste Suche 10 min nach dem Start, dann alle 6 h; tagsüber gefunden → nachts um 3 Uhr installiert, nicht doppelt; ausgeschaltet → nichts; Suche ohne Internet nur geloggt; Stunde 0–23 geprüft |
 | Schnelle Weiterleitung | Flowtable mit allen PocketAP- und Uplink-Anschlüssen, Regel vor dem Accept; nicht ohne NAT oder ohne Uplink; Syntax mit `nft -c` geprüft |
 | CPU-Auslastung | Durchschnitt zwischen zwei Abfragen (12,5 %, 100 %) statt kurzer Stichprobe während der Anfrage |

@@ -19,7 +19,7 @@ from .settings import RNS_KEYS, Settings
 
 UPDATE_URL = "https://raw.githubusercontent.com/Krypt0pr0xy/PocketAP/apk/linux-version.json"
 AP_KEYS = {"apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "apIp", "apPrefix", "ipv6", "nat",
-           "serveUsb", "serveEthernet", "ifaceRoles"}
+           "serveUsb", "serveEthernet", "ifaceRoles", "rescueAp"}
 SMB_KEYS = {"smbEnabled", "smbUser", "smbPassword", "smbGuest", "shareName", "readOnly", "shareDir"}
 RTL_KEYS = {"rtlEnabled", "rtlPort"}
 BLOCK_KEYS = {"blocking", "useDefaultBlocklist", "customBlocklist"}
@@ -82,7 +82,7 @@ class Daemon:
                 self.adopt_renamed_wifi()
             except Exception as e:
                 self.log(f"Standort: {e}")
-            s = self.s.get()
+            s = self.run_settings()
             self.log("Starte PocketAP …")
             protect = ({p for p, on in ((s["rtlPort"], s["rtlEnabled"]), (s["rnsTcpPort"], s["rnsEnabled"] and s["rnsTcpPort"])) if on}, [])
             _ap, lans, _wan, _svc, _off = ap.roles_of(s)
@@ -91,6 +91,13 @@ class Daemon:
                 self.sta.start(stas, self.ap._nm())
             if s["apEnabled"] or lans:
                 ok = self.ap.start(s, protect=(protect[0], self.service_ifaces(s)), seed=self._seed())
+                if not ok and s["apEnabled"]:
+                    # the own WLAN cannot start: LAN and USB still run, so PocketAP stays reachable
+                    err = self.ap.error
+                    self.log(f"Eigenes WLAN: {err} – LAN und USB laufen ohne")
+                    s2 = dict(s, apEnabled=False, ifaceRoles={n: x for n, x in s["ifaceRoles"].items() if x.get("role") != "ap"})
+                    ok = self.ap.start(s2, protect=(protect[0], self.service_ifaces(s2)), seed=self._seed())
+                    self.ap.ap_failed, self.ap.error = ok, f"WLAN-Access-Point: {err}"
                 if not ok:
                     self.sta.stop()
                     self.state, self.error = "ERROR", self.ap.error
@@ -107,7 +114,69 @@ class Daemon:
             self.state = "RUNNING"
             self._wifi_check = time.time()
             self.error = self.wifi_wait_text() if self.ap.waiting_wifi else self.ap.error if self.ap.ap_failed else None
+            if self.rescue:
+                self.error = self.rescue_text()
+            self._sta_seen = time.time()
             self.log("PocketAP aktiv")
+
+    # ------------------------------------------------------------ rescue WLAN
+    rescue = None        # Wi-Fi client interface that runs the own WLAN instead (client WLAN not reachable)
+    _sta_seen = 0.0      # last time a client WLAN was connected (or the start)
+    _rescue_since = 0.0
+    RESCUE_AFTER = 180   # s without client WLAN (and no own WLAN) until the rescue WLAN opens
+    RESCUE_RETRY = 900   # s in the rescue WLAN until the client WLAN is tried again (only if nobody is connected)
+
+    def run_settings(self):
+        """Settings for the start: with the rescue WLAN, the client port runs the own WLAN instead."""
+        s = self.s.get()
+        if not self.rescue:
+            return s
+        roles = {n: x for n, x in s["ifaceRoles"].items() if x.get("role") != "ap"}
+        roles[self.rescue] = {"role": "ap"}
+        return dict(s, apEnabled=True, ifaceRoles=roles)
+
+    def rescue_text(self):
+        st = dict((n, (ssid, psk)) for n, ssid, psk in ap.stas_of(self.s.get()))
+        ssid = st.get(self.rescue, ("",))[0]
+        return (f"Notfall-WLAN: „{ssid}“ ist nicht erreichbar – {self.rescue} öffnet solange das eigene WLAN "
+                f"„{self.s['ssid']}“. Neuer Versuch alle {self.RESCUE_RETRY // 60} Minuten, wenn niemand verbunden ist.")
+
+    def sta_connected(self, iface):
+        code, out = self.r.run(["iw", "dev", iface, "link"])
+        return code == 0 and "Connected to" in out
+
+    def watch_rescue(self, now=None):
+        """Plug and play without lock-out: if the client WLAN is not reachable and no own WLAN runs, the
+        client port opens the own WLAN for a while. Returns "on" / "retry" when it switched."""
+        now = time.time() if now is None else now
+        s = self.s.get()
+        if self.state != "RUNNING":
+            return None
+        if self.rescue:
+            if not s["rescueAp"] or self.rescue not in [n for n, *_ in ap.stas_of(s)]:
+                self.rescue = None
+                return None
+            if now - self._rescue_since < self.RESCUE_RETRY or self.ap.clients():
+                return None
+            self.log("Notfall-WLAN: neuer Versuch mit dem fremden WLAN")
+            self.rescue = None
+            self._restart_async()
+            return "retry"
+        stas = [n for n, ssid, _ in ap.stas_of(s) if ssid and self.ap.iface_exists(n)]
+        if not s["rescueAp"] or not stas or self.ap.iface:
+            return None
+        if any(self.sta_connected(n) for n in stas):
+            self._sta_seen = now
+            return None
+        if now - self._sta_seen < self.RESCUE_AFTER:
+            return None
+        self.rescue, self._rescue_since = stas[0], now
+        self.log(f"Notfall-WLAN: kein fremdes WLAN seit {self.RESCUE_AFTER // 60} Minuten – {stas[0]} öffnet das eigene WLAN „{s['ssid']}“")
+        self._restart_async()
+        return "on"
+
+    def _restart_async(self):
+        threading.Thread(target=lambda: (self.stop(), self.start()), daemon=True).start()
 
     # ------------------------------------------------------------ users
     def sync_users(self, changed_pw=None):
@@ -147,6 +216,8 @@ class Daemon:
             sites = [dict(x, roles=self.s["ifaceRoles"]) if x["name"] == self.s["site"] else x for x in self.s["sites"]]
             self.s.update({"sites": sites})
         running = self.state == "RUNNING"
+        if changed & {"ifaceRoles", "apEnabled", "rescueAp"}:
+            self.rescue = None   # new roles: try them as they are
         if running and changed & (AP_KEYS | SMB_KEYS | RTL_KEYS):
             self.log("Einstellungen geändert – Dienste werden neu gestartet")
             threading.Thread(target=lambda: (self.stop(), self.start()), daemon=True).start()
@@ -211,6 +282,7 @@ class Daemon:
             try:
                 self.poll()
                 self.watch_wifi()
+                self.watch_rescue()
                 self.auto_update()
             except Exception as e:
                 self.log(f"poll: {e}")
@@ -253,7 +325,7 @@ class Daemon:
     def watch_wifi(self):
         """USB Wi-Fi sticks come and go (late driver, re-connects): start the AP when the stick appears,
         restart it when hostapd ends because the stick vanished. At most every 15 s."""
-        s = self.s.get()
+        s = self.run_settings()
         wait = 120 if self.ap.ap_failed else 15
         if self.state != "RUNNING" or not s["apEnabled"] or time.time() - self._wifi_check < wait:
             return

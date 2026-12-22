@@ -213,6 +213,7 @@ function apSettings(s) {
     b += sw("nat", "Internet teilen (NAT)", "Uplink: Ethernet, WLAN-Client oder LTE-Stick", s.nat);
     b += sw("ipv6", "IPv6 im WLAN", "Eigenes IPv6-Netz mit Router Advertisements und NAT66", s.ipv6);
   }
+  if ("rescueAp" in s) b += sw("rescueAp", "Notfall-WLAN", "Ist das fremde WLAN 3 Minuten nicht erreichbar und läuft kein eigenes WLAN, öffnet der WLAN-Stick das eigene WLAN – so bleibt PocketAP immer erreichbar", s.rescueAp);
   return card("Access-Point-Einstellungen", b, { icon: "wifi" });
 }
 

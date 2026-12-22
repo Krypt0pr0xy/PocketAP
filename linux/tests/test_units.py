@@ -669,6 +669,90 @@ class HardwareTest(unittest.TestCase):
         self.assertIsNotNone(r["ping"])
 
 
+class RescueWifiTest(unittest.TestCase):
+    """Plug and play without lock-out: client WLAN not reachable -> the stick opens the own WLAN for a while;
+    the own WLAN failing does not take LAN/USB down."""
+
+    ROLES = {"wlan2": {"role": "sta", "ssid": "Nachbar", "psk": "geheim123"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"}}
+
+    def make(self, d, link="", **kw):
+        s = Settings(f"{d}/settings.json")
+        s.update(dict({"apEnabled": False, "ifaceRoles": self.ROLES, "smbEnabled": False, "rnsEnabled": False}, **kw))
+        r = SimRunner({"iw dev wlan2 link": (0, link)})
+        dm = daemon.Daemon(s, r, f"{d}/run", f"{d}/state", "")
+        dm._restart_async = lambda: (dm.stop(), dm.start())
+        dm.start()
+        self.assertEqual(dm.state, "RUNNING")
+        return dm, r
+
+    def hostapd_ifaces(self, r):
+        return [l.split("=", 1)[1] for l in r.read(f"{r.files and next(k for k in r.files if k.endswith('hostapd.conf'))}").splitlines()
+                if l.startswith("interface=")] if any(k.endswith("hostapd.conf") for k in r.files) else []
+
+    def test_opens_own_wifi_after_3_minutes_and_retries(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d)
+            t0 = dm._sta_seen
+            self.assertIsNone(dm.ap.iface)
+            self.assertIsNone(dm.watch_rescue(t0 + 60))           # not yet
+            self.assertEqual(dm.watch_rescue(t0 + 181), "on")
+            self.assertEqual((dm.state, dm.rescue, dm.ap.iface), ("RUNNING", "wlan2", "wlan2"))
+            self.assertIn("Notfall-WLAN", dm.error)
+            self.assertIn("Nachbar", dm.error)
+            self.assertEqual(self.hostapd_ifaces(r), ["wlan2"])
+            self.assertIn("usb0", dm.ap.lans)
+            self.assertEqual(dm.s["ifaceRoles"], self.ROLES)      # the saved roles stay as they are
+            self.assertFalse(dm.s["apEnabled"])
+            since = dm._rescue_since
+            dm.ap.clients = lambda: [{"mac": "aa:bb:cc:dd:ee:ff"}]
+            self.assertIsNone(dm.watch_rescue(since + 901))        # somebody is connected: stays
+            dm.ap.clients = lambda: []
+            self.assertEqual(dm.watch_rescue(since + 902), "retry")
+            self.assertIsNone(dm.rescue)
+            self.assertIsNone(dm.ap.iface)
+            self.assertEqual(dm.state, "RUNNING")
+
+    def test_connected_client_wifi_no_rescue(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d, link="Connected to 11:22:33:44:55:66 (on wlan2)\n")
+            t0 = dm._sta_seen
+            self.assertIsNone(dm.watch_rescue(t0 + 500))
+            self.assertIsNone(dm.rescue)
+            self.assertEqual(dm._sta_seen, t0 + 500)
+
+    def test_switch_off_and_role_change(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d, rescueAp=False)
+            self.assertIsNone(dm.watch_rescue(dm._sta_seen + 1000))
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d)
+            self.assertEqual(dm.watch_rescue(dm._sta_seen + 200), "on")
+            dm.apply_settings({"ifaceRoles": dict(self.ROLES, wlan2={"role": "sta", "ssid": "Anderes", "psk": "geheim123"})})
+            self.assertIsNone(dm.rescue)                           # new roles are tried as they are
+
+    def test_no_rescue_when_own_wifi_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d, apEnabled=True, ifaceRoles=dict(self.ROLES, wlan1={"role": "ap"}))
+            self.assertEqual(dm.ap.iface, "wlan1")
+            self.assertIsNone(dm.watch_rescue(dm._sta_seen + 1000))
+
+    def test_own_wifi_fails_lan_usb_keep_running(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Settings(f"{d}/settings.json")
+            s.update({"apEnabled": True, "ifaceRoles": {"wlan1": {"role": "ap"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"}},
+                      "smbEnabled": False, "rnsEnabled": False})
+            # Wi-Fi is uplink at the same time and the chip cannot run a second AP
+            r = SimRunner({"iw dev wlan1 link": (0, "Connected to x"), "iw dev wlan1 info": (0, "channel 6"),
+                           "iw dev wlan1 interface add": (1, "Operation not supported")})
+            dm = daemon.Daemon(s, r, f"{d}/run", f"{d}/state", "")
+            dm.start()
+            self.assertEqual(dm.state, "RUNNING")
+            self.assertIn("usb0", dm.ap.lans)
+            self.assertIsNone(dm.ap.iface)
+            self.assertTrue(dm.ap.ap_failed)                       # watch_wifi tries again later
+            self.assertIn("WLAN-Access-Point", dm.error)
+
+
 class AutoUpdateTest(unittest.TestCase):
     """Automatic update: check every 6 h, install only in the night hour, can be switched off."""
 

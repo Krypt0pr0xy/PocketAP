@@ -43,6 +43,7 @@ DEFAULTS = {
     "webAuth": True,
     "autoUpdate": True,           # install new versions by itself, at night (autoUpdateHour, local time)
     "autoUpdateHour": 3,
+    "rescueAp": True,             # own WLAN opens by itself when the client WLAN is not reachable (no lock-out)
     "chatPort": 8081,             # own web GUI just for the Reticulum chat (0 = off)
     "chatSignup": True,           # people in the PocketAP network may create a chat account there
     "adminPassword": "",
