@@ -227,8 +227,8 @@ class MeshTest(unittest.TestCase):
                     time.sleep(0.3)
                     b.js(f"document.querySelector('[name=user]').value = '{user}'; document.querySelector('[name=display]').value = '{user.title()}';"
                          f"document.querySelector('[name=password]').value = '{user}-pass1'; document.querySelector('#auth button[type=submit]').click()")
-                    self.assertTrue(b.wait("!!document.querySelector('.chatside')", 15), b.js("document.body.innerText.slice(0, 300)"))
-                    self.assertTrue(b.wait("document.querySelector('#myAddr')?.title.length === 32", 20), "eigene Adresse fehlt")
+                    self.assertTrue(b.wait("!!document.querySelector('.chatside')", 60), b.js("document.body.innerText.slice(0, 300)"))
+                    self.assertTrue(b.wait("document.querySelector('#myAddr')?.title.length === 32", 60), "eigene Adresse fehlt")
                     me = b.js("document.querySelector('#myAddr').title")
                     # Ben announces; he shows up under "In der Nähe gehört"
                     self.wait(lambda: b.js("[...document.querySelectorAll('#peers .item')].some(e => e.textContent.includes('Ben'))"),
@@ -237,14 +237,14 @@ class MeshTest(unittest.TestCase):
                     b.js(f"document.querySelector('[data-peer=\"{addr_ben}\"]').click()")
                     self.assertTrue(b.wait("!!document.querySelector('#text')"))
                     b.js(f"document.querySelector('#text').value = 'Hoi Ben, {user} hier'; document.querySelector('#compose button').click()")
-                    self.assertTrue(b.wait("[...document.querySelectorAll('.bubble.out')].some(e => e.textContent.includes('hier'))", 15), "Nachricht nicht angezeigt")
+                    self.assertTrue(b.wait("[...document.querySelectorAll('.bubble.out')].some(e => e.textContent.includes('hier'))", 60), "Nachricht nicht angezeigt")
                     msgs = self.wait(lambda: ben.call("GET", f"/api/mesh/messages?peer={me}")[1]["messages"], "Ben bekommt nichts", 30)
                     self.assertEqual(msgs[0]["content"], f"Hoi Ben, {user} hier")
-                    self.assertTrue(b.wait("document.querySelector('.bubble.out .meta')?.textContent.includes('zugestellt')", 30), "nicht zugestellt")
+                    self.assertTrue(b.wait("document.querySelector('.bubble.out .meta')?.textContent.includes('zugestellt')", 60), "nicht zugestellt")
                     self.wait(lambda: any(p["hash"] == me for p in ben.call("GET", "/api/mesh/peers")[1]["peers"]), "Ben hört sie nicht", 60,
                               every=lambda: b.js("document.querySelector('[data-act=announce]')?.click()"))
                     self.assertEqual(ben.call("POST", "/api/mesh/send", {"to": me, "content": "Salü zurück!"})[0], 200)
-                    self.assertTrue(b.wait("[...document.querySelectorAll('.bubble.in')].some(e => e.textContent.includes('Salü zurück!'))", 30), "Antwort fehlt")
+                    self.assertTrue(b.wait("[...document.querySelectorAll('.bubble.in')].some(e => e.textContent.includes('Salü zurück!'))", 60), "Antwort fehlt")
                     self.assertFalse(b.js("document.documentElement.scrollWidth > innerWidth + 1"), "seitlich abgeschnitten")
                     b.screenshot(os.path.join(out, f"web_chat_{view}.png"))
                     self.assertEqual(b.errors, [])

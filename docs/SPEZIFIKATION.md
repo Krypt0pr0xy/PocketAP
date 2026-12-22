@@ -108,6 +108,12 @@ und zurück zu. Android: ohne Root entscheidet das System über das Routing, dor
 - Treiber kommen aus dem Kernel; das Paket empfiehlt die Firmware-Pakete `firmware-realtek`, `firmware-mediatek`, `firmware-atheros`, `firmware-misc-nonfree`.
 - Meldet der Kernel einen abgeschalteten USB-Anschluss (`VBUS_ERROR`, Überstrom) oder ein unterversorgtes Gerät (`mac power on failed`, Fehler `-71`) nach dem letzten erfolgreich erkannten Gerät, zeigt die Netzwerk-Seite „USB: zu wenig Strom“. Die Seite listet alle USB-Geräte (Gerät gelistet, aber kein Anschluss = Treiber/Firmware fehlt).
 
+- Weiterleitung mit NAT nutzt eine nftables-Flowtable (`flowtable fast`, Software-Fast-Path): bestehende TCP/UDP-Verbindungen
+  zwischen PocketAP-Netzen und Uplink umgehen den Regelsatz – weniger CPU pro Paket. Kann der Kernel das nicht, gilt der normale Weg.
+- Hardware-Seite: Auslastung = Durchschnitt seit der letzten Abfrage (alle 5 s), Kernel-Log höchstens alle 30 s.
+  Temperatur aus `/sys/class/thermal` und `hwmon`; der AM335x des BeagleBone hat keinen vom Kernel unterstützten Sensor
+  (`ti-soc-thermal` kennt ihn nicht), externe I²C-Sensoren mit Kernel-Treiber (LM75, TMP102 …) erscheinen automatisch.
+
 ### 2.7 Designs und Updates
 - Fünf Designs (Standard, Kontrast, Feuilleton, Magazin, Terminal), je hell/dunkel/System – gleich in App und Web-GUI (`webui/themes.js` wird aus `Theme.kt` erzeugt).
 - Android: Update vom Branch `apk` (`version.json`, SHA-256). Linux: Update im Web-GUI (`linux-version.json`, SHA-256, Installation mit `apt-get`).

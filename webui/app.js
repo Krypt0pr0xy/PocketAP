@@ -1015,9 +1015,11 @@ function hwView() {
   out += card("Gerät", `${kv("Modell", esc(b.model || "–"))}${kv("System", esc(b.os || "–"))}${kv("Kernel", `<span class="mono">${esc(b.kernel)}</span>`)}
     ${kv("Läuft seit", esc(dur(b.uptime)))}${kv("Last (1/5/15 min)", esc((b.load || []).map(x => x.toFixed(2)).join(" · ")))}
     ${(h.power || []).map(x => kv(`Strom ${x.name}`, esc(`${x.online == null ? "" : x.online ? "angeschlossen" : "nicht angeschlossen"}${x.volt ? ` · ${x.volt} V` : ""}`))).join("")}`, { icon: "server" });
-  out += card("Prozessor", `<div class="kv"><span>Auslastung</span><b>${c.usage == null ? "–" : c.usage.toFixed(0) + " %"}</b></div>${c.usage != null ? pct(c.usage) : ""}
+  out += card("Prozessor", `<div class="kv"><span>Auslastung (seit letzter Messung)</span><b>${c.usage == null ? "–" : c.usage.toFixed(0) + " %"}</b></div>${c.usage != null ? pct(c.usage) : ""}
     ${kv("Typ", esc(`${c.model || "–"} · ${c.cores} Kern${c.cores > 1 ? "e" : ""}`))}${c.mhz ? kv("Takt", esc(`${c.mhz} MHz${c.maxMhz ? ` von ${c.maxMhz}` : ""}${c.governor ? ` (${c.governor})` : ""}`)) : ""}
-    ${(h.temps || []).map(t => kv(`Temperatur ${t.name}`, `<span class="${t.c >= 80 ? "badtxt" : ""}">${t.c.toFixed(1)} °C</span>`)).join("") || kv("Temperatur", "kein Sensor")}`, { icon: "cube" });
+    ${(h.temps || []).map(t => kv(`Temperatur ${t.name}`, `<span class="${t.c >= 80 ? "badtxt" : ""}">${t.c.toFixed(1)} °C</span>`)).join("") || kv("Temperatur", "kein Sensor") +
+      `<div class="dim small">${/BeagleBone|AM33/i.test(b.model || "") ? "Der Prozessor des BeagleBone (AM335x) hat keinen Temperatursensor, den Linux auslesen kann. Ein externer Sensor (z. B. LM75, TMP102 an I²C) erscheint hier, sobald der Kernel ihn kennt."
+        : "Der Kernel meldet keinen Temperatursensor."}</div>`}`, { icon: "cube" });
   out += card("Speicher", `<div class="kv"><span>Arbeitsspeicher</span><b>${fmtSize(m.total - m.available)} von ${fmtSize(m.total)}</b></div>${pct(memUsed, 80, 92)}
     ${m.swapTotal ? kv("Auslagerung", `${fmtSize(m.swapTotal - m.swapFree)} von ${fmtSize(m.swapTotal)}`) : ""}
     ${(h.disk || []).map(d => `<div class="kv"><span>${esc(d.label)} <span class="mono">${esc(d.path)}</span></span><b>${fmtSize(d.free)} frei von ${fmtSize(d.total)}</b></div>${pct(100 * d.used / d.total, 85, 95)}`).join("")}`, { icon: "nas" });
@@ -1034,7 +1036,7 @@ function hwView() {
   out += card("Anschlüsse", (h.net || []).map(n => {
     const rx = rate(n, "rx"), tx = rate(n, "tx");
     return kv(n.name, esc(`${n.up ? "aktiv" : "aus"}${n.speed ? ` · ${n.speed} Mbit/s` : ""}${rx != null ? ` · ↓ ${mbit(rx)} ↑ ${mbit(tx)} Mbit/s` : ""}${n.rxErrors || n.txErrors ? ` · ${(n.rxErrors || 0) + (n.txErrors || 0)} Fehler` : ""}`));
-  }).join("") + `<div class="dim small">↓/↑ = aktueller Verkehr, alle 2,5 s aktualisiert.</div>`, { icon: "ports" });
+  }).join("") + `<div class="dim small">↓/↑ = aktueller Verkehr, alle 5 s aktualisiert.</div>`, { icon: "ports" });
   return out;
 }
 
@@ -1106,7 +1108,7 @@ async function refresh(full) {
       }
       if (S.tab === "log" || S.tab === "map") jobs.push(api("GET", "/api/logs").then(x => S.logs = x));
       if (S.tab === "security") jobs.push(api("GET", "/api/users").then(x => S.users = x.users));
-      if (S.tab === "hw" && feat("hardware")) jobs.push(api("GET", "/api/hardware").then(x => { S.hwPrev = S.hw; S.hw = x; }));
+      if (S.tab === "hw" && feat("hardware") && (full || !S.hw || S.tick % 2 === 0)) jobs.push(api("GET", "/api/hardware").then(x => { S.hwPrev = S.hw; S.hw = x; }));
       await Promise.all(jobs);
     }
     if ((isAdmin() || S.me.role === "user") && feat("mesh")) {

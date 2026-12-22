@@ -92,7 +92,7 @@ Beim allerersten Start ohne Einstellungen wendet PocketAP den Vorschlag sofort a
 | ![](menus/web_speed_phone.png) | ![](menus/web_hw_phone.png) |
 
 - **Speedtest:** „Dieses Gerät ↔ PocketAP“ misst im Browser Antwortzeit, Download und Upload über WLAN/Kabel (je 7 s, 2 Verbindungen). „Internet von PocketAP“ misst den Internet-Anschluss des Geräts selbst. Mit beiden Werten sagt die Seite, ob WLAN oder Internet bremst.
-- **Hardware:** Modell, System, Laufzeit, Last; Prozessor-Auslastung, Takt, Temperaturen; Arbeitsspeicher und Speicherplatz; je WLAN-Stick Kanal, Breite, Sendeleistung, Treiber und verbundene Geräte (Signal, Bitrate); Anschlüsse mit aktuellem Verkehr; Warnungen bei USB-Strommangel, Hitze oder Unterspannung (Raspberry Pi). Aktualisiert alle 2,5 s.
+- **Hardware:** Modell, System, Laufzeit, Last; Prozessor-Auslastung, Takt, Temperaturen; Arbeitsspeicher und Speicherplatz; je WLAN-Stick Kanal, Breite, Sendeleistung, Treiber und verbundene Geräte (Signal, Bitrate); Anschlüsse mit aktuellem Verkehr; Warnungen bei USB-Strommangel, Hitze oder Unterspannung (Raspberry Pi). Aktualisiert alle 5 s; die Auslastung ist der Durchschnitt seit der letzten Messung. Der BeagleBone hat keinen auslesbaren Temperatursensor im Prozessor.
 
 Untermenüs haben oben links einen Zurück-Pfeil zu „Mehr“.
 

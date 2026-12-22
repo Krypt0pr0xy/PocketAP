@@ -90,6 +90,12 @@ class ApTest(unittest.TestCase):
                     self.assertEqual(r.returncode, 0, r.stderr + nft)
         self.assertIn('ip saddr 192.168.49.0/24 oifname != { "eth1", "wlan0" } masquerade', nft)
         self.assertIn('ip saddr 10.7.0.0/24 oifname { "wlan1" } masquerade', nft_wan)
+        fast = ap.nft_ruleset(nets, s, None, None, ["wlan0", "eth1", "eth0"])
+        self.assertIn('flowtable fast {', fast)
+        self.assertIn('devices = { "eth0", "eth1", "wlan0" }', fast)
+        self.assertLess(fast.index("flow add @fast"), fast.index('iifname { "eth1", "wlan0" } oifname != '))   # before the accept
+        self.assertNotIn("flowtable", nft)                                                                     # only when asked
+        self.assertNotIn("flowtable", ap.nft_ruleset(nets, settings(nat=False), None, None, ["wlan0", "eth0"]))  # no NAT: nothing to speed up
         self.assertIn('tcp dport { 1234, 4242 } iifname != { "lo", "usb0", "wlan0" } drop', nft)
         h = ap.hostapd_conf("wlan0", s)
         self.assertIn("wpa_passphrase=urlaub2026", h)
@@ -617,6 +623,20 @@ class HardwareTest(unittest.TestCase):
             self.assertEqual((net["eth0"]["speed"], net["eth0"]["rx"], net["eth0"]["wireless"]), (100, 1000, False))
             self.assertIsNone(net["wlan14"]["speed"])
             self.assertTrue(net["wlan14"]["wireless"])
+
+    def test_cpu_usage_between_calls(self):
+        """Busy share since the previous call (not a short sample that the request itself fills)."""
+        from pocketapd import hwinfo
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d)
+            hwinfo._last_cpu.pop(d, None)
+            hwinfo.cpu_usage(d, wait=0.01)                       # first call: baseline
+            with open(f"{d}/proc/stat", "w") as f:
+                f.write("cpu  130 0 120 1150 0 0 0 0 0 0\n")    # +50 busy, +350 idle
+            self.assertEqual(hwinfo.cpu_usage(d), 12.5)
+            with open(f"{d}/proc/stat", "w") as f:
+                f.write("cpu  230 0 120 1150 0 0 0 0 0 0\n")    # only busy since then
+            self.assertEqual(hwinfo.cpu_usage(d), 100.0)
 
     def test_iw_parsers(self):
         from pocketapd import hwinfo

@@ -133,15 +133,20 @@ def dnsmasq_conf(nets, rundir, block_file=None):
     return "\n".join(lines) + "\n"
 
 
-def nft_ruleset(nets, s, wan=None, protect=None):
+def nft_ruleset(nets, s, wan=None, protect=None, flow=None):
     """NAT of the PocketAP networks to the uplink: the WAN interfaces if set, otherwise every other
     interface. [protect] = (ports, allowed ifaces): those TCP ports are only reachable from the
     PocketAP interfaces, never from the uplink."""
     pocket = sorted({n.iface for n in nets})
     q = lambda names: "{ " + ", ".join(f'"{i}"' for i in sorted(names)) + " }"
     out = f"oifname {q(wan)}" if wan else f"oifname != {q(pocket)}" if pocket else ""
-    rules = ["table inet pocketap {",
-             "  chain postrouting {", "    type nat hook postrouting priority srcnat; policy accept;"]
+    rules = ["table inet pocketap {"]
+    flow = sorted(set(flow or [])) if s["nat"] and pocket else []
+    if flow:
+        # fast path: after the first packets a connection bypasses the rule set (much less CPU per packet,
+        # matters on single-core boards like the BeagleBone)
+        rules += ["  flowtable fast {", f"    hook ingress priority 0; devices = {q(flow)};", "  }"]
+    rules += ["  chain postrouting {", "    type nat hook postrouting priority srcnat; policy accept;"]
     if s["nat"] and pocket:
         for n in nets:
             rules.append(f"    ip saddr {n.network} {out} masquerade")
@@ -152,6 +157,8 @@ def nft_ruleset(nets, s, wan=None, protect=None):
         if len(pocket) > 1:
             rules.append(f"    iifname {q(pocket)} oifname {q(pocket)} accept")
         if s["nat"]:
+            if flow:
+                rules.append("    meta l4proto { tcp, udp } ct state established flow add @fast")
             rules.append(f"    iifname {q(pocket)} {out} accept")
             rules.append(f"    iifname {q(pocket)} drop")
             rules.append(f"    oifname {q(pocket)} ct state established,related accept")
@@ -350,10 +357,21 @@ class AccessPoint:
             self._sysctl("net.ipv6.conf.all.forwarding", 1)
         self.r.run(["nft", "delete", "table", "inet", "pocketap"])
         pocket = [n.iface for n in nets]
-        self.r.write(f"{self.rundir}/nat.nft", nft_ruleset(nets, s, wan, (protect[0], list(protect[1]) + pocket) if protect else None))
+        prot = (protect[0], list(protect[1]) + pocket) if protect else None
+        ups = [u for u in (wan or [netinfo.default_uplink(self.r)]) if u and u not in pocket]
+        flow = pocket + ups if ups else []
+        self.r.write(f"{self.rundir}/nat.nft", nft_ruleset(nets, s, wan, prot, flow))
         code, out = self.r.run(["nft", "-f", f"{self.rundir}/nat.nft"])
+        if code != 0 and flow:
+            # kernel without flow offload (nf_flow_table): the normal path
+            self.r.run(["nft", "delete", "table", "inet", "pocketap"])
+            self.r.write(f"{self.rundir}/nat.nft", nft_ruleset(nets, s, wan, prot))
+            code, out = self.r.run(["nft", "-f", f"{self.rundir}/nat.nft"])
+            flow = []
         if code != 0:
             self.log(f"nftables: {out.strip()[:200]}")
+        elif flow:
+            self.log(f"Schnelle Weiterleitung (Flowtable) für {', '.join(flow)}")
 
         if self.iface:
             hp = f"{self.rundir}/hostapd.conf"

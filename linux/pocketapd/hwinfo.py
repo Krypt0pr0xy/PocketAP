@@ -26,14 +26,26 @@ def _cpu_times(root):
     return sum(v), idle
 
 
-def cpu_usage(root="", wait=0.25):
-    """CPU busy in percent over [wait] seconds."""
-    a = _cpu_times(root)
-    time.sleep(wait)
-    b = _cpu_times(root)
+_last_cpu = {}   # root -> (monotonic time, total, idle) of the previous call
+
+
+def cpu_usage(root="", wait=0.5):
+    """CPU busy in percent since the previous call (the hardware page asks every few seconds); the first call
+    measures [wait] seconds. Not a short sample during the request: on one core the request itself and the
+    other requests of the page would show as 100 %."""
+    now, b = time.monotonic(), _cpu_times(root)
+    prev = _last_cpu.get(root)
+    if not prev or now - prev[0] > 60 or not b:
+        a = b
+        time.sleep(wait)
+        now, b = time.monotonic(), _cpu_times(root)
+    else:
+        a = prev[1:]
+    if b:
+        _last_cpu[root] = (now, *b)
     if not a or not b or b[0] == a[0]:
         return None
-    return round(100 * (1 - (b[1] - a[1]) / (b[0] - a[0])), 1)
+    return round(max(0.0, 100 * (1 - (b[1] - a[1]) / (b[0] - a[0]))), 1)
 
 
 def temperatures(root=""):
@@ -178,17 +190,23 @@ def disk(paths):
     return out
 
 
+_dmesg = (-1e9, "")
+
+
 def snapshot(runner, share_dir="", root=""):
     """Everything for the hardware page."""
     from . import netinfo
-    dmesg = runner.run(["dmesg"])[1] if not root else ""
+    global _dmesg
+    if not root and time.monotonic() - _dmesg[0] > 30:   # the kernel log is large, read it at most every 30 s
+        _dmesg = (time.monotonic(), netinfo.usb_power_warning(runner.run(["dmesg"])[1]))
+    usb = _dmesg[1] if not root else ""
     nets = net_counters(root)
     return {"board": board(root), "cpu": {**cpu_info(root), "usage": cpu_usage(root)}, "temps": temperatures(root),
             "mem": meminfo(root), "disk": [dict(x, path="/") if x["label"] == "System" else x
                      for x in disk([("System", root or "/")] + ([("Freigabe", share_dir)] if share_dir else []))],
             "power": power(root), "rpi": rpi_throttled(runner), "net": nets,
             "wifi": wifi(runner, [x["name"] for x in nets if x["wireless"]]),
-            "usbWarning": netinfo.usb_power_warning(dmesg), "time": time.time()}
+            "usbWarning": usb, "time": time.time()}
 
 
 # ------------------------------------------------------------ internet speed test (from PocketAP itself)
