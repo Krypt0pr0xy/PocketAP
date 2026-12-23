@@ -695,10 +695,15 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
 
     def install_update(self):
         j = self.update.get("info") or self.check_update().get("info")
+        arch = _is_arch()
+        if arch:  # Arch Linux: own package (.pkg.tar.zst) next to the .deb
+            j = dict(j, **(j.get("arch") or {}))
+            if not (j.get("arch") or {}).get("url"):
+                raise ValueError("kein Arch-Paket für dieses Update")
         url = j["url"]
         if not url.startswith("https://"):
             raise ValueError("unsichere URL")
-        path = f"{self.rundir}/update.deb"
+        path = f"{self.rundir}/update.pkg.tar.zst" if arch else f"{self.rundir}/update.deb"
         self.update = {"state": "loading", "version": j.get("version")}
         h = hashlib.sha256()
         with urllib.request.urlopen(url, timeout=60) as r, open(path, "wb") as f:
@@ -716,12 +721,20 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         self.update = {"state": "installing", "version": j.get("version")}
         # the package restarts the service: run the installer outside of this process.
         # apt-get also installs new dependencies, dpkg is the fallback.
-        cmd = ["apt-get", "install", "-y", "--allow-downgrades", path] if shutil.which("apt-get") else ["dpkg", "-i", path]
+        if arch:
+            cmd = ["pacman", "-U", "--noconfirm", path]
+        else:
+            cmd = ["apt-get", "install", "-y", "--allow-downgrades", path] if shutil.which("apt-get") else ["dpkg", "-i", path]
         if shutil.which("systemd-run"):
             self.r.run(["systemd-run", "--unit", f"pocketap-update-{int(time.time())}", "--collect",
                         "--setenv=DEBIAN_FRONTEND=noninteractive"] + cmd)
         else:
             self.r.spawn(cmd, f"{self.rundir}/update.log")
+
+
+def _is_arch():
+    """Arch Linux and derivatives (pacman, no apt)."""
+    return shutil.which("pacman") is not None and shutil.which("apt-get") is None and shutil.which("dpkg") is None
 
 
 def _vtuple(v):

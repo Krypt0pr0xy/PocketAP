@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk"><img src="https://img.shields.io/badge/Download-APK-2EA66F?style=for-the-badge&logo=android&logoColor=white" alt="APK herunterladen"></a>
   <a href="https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.deb"><img src="https://img.shields.io/badge/Download-.deb%20(Pi%20%2F%20BeagleBone)-C51A4A?style=for-the-badge&logo=raspberrypi&logoColor=white" alt="Linux-Paket herunterladen"></a>
+  <a href="https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.pkg.tar.zst"><img src="https://img.shields.io/badge/Download-Arch%20Linux-1793D1?style=for-the-badge&logo=archlinux&logoColor=white" alt="Arch-Paket herunterladen"></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 10+">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin">
   <img src="https://img.shields.io/badge/IPv4%20%2B%20IPv6-✓-2EC4B6?style=for-the-badge" alt="IPv4 und IPv6">
@@ -103,6 +104,14 @@ sudo apt install --no-install-recommends ./PocketAP.deb   # hostapd, dnsmasq, sa
 sudo pocketapd --info               # WLAN-Passwort und Zugang zum Web-GUI
 ```
 
+Arch Linux (auch Arch Linux ARM, Manjaro, EndeavourOS):
+
+```bash
+wget https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.pkg.tar.zst
+sudo pacman -U PocketAP.pkg.tar.zst  # holt hostapd, dnsmasq, samba, nftables …, startet den Dienst
+sudo pocketapd --info
+```
+
 `--no-install-recommends` spart auf kleinen Boards Platz und Zeit (sonst kommt mit Samba ein ganzer AD-Server mit).
 Ohne Echtzeituhr (BeagleBone) muss die Uhrzeit stimmen, sonst schlägt der Download per HTTPS fehl: `sudo date -s "…"`
 oder NTP. WLAN-Sticks dürfen später angesteckt werden: der Access Point startet, sobald der Stick da ist.
@@ -146,6 +155,7 @@ Ohne Root gibt es Grenzen:
 scripts/publish-apk.sh                # bauen und auf Branch apk veröffentlichen (version.json fürs Update)
 python3 scripts/make-docs.py          # Bilder dieser Seite aus den DocsTest-Screenshots
 scripts/build-deb.sh                  # Linux-Paket -> linux/build/pocketap_<version>_all.deb
+scripts/build-arch.sh                 # Arch-Paket -> linux/build/pocketap-<version>-1-any.pkg.tar.zst
 cd linux && python3 -m unittest discover -s tests -t .   # Linux-Tests inkl. Web-GUI im Chromium (Mesh-Test braucht rns + lxmf)
 cd linux && PA_SHOTS=../docs/menus python3 -m unittest tests.test_webui && python3 ../scripts/make-web-docs.py   # Doku-Bilder
 python3 scripts/make-web-themes.py    # webui/themes.js aus Theme.kt (gleiche Designs wie die App)

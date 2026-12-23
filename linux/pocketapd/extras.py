@@ -21,6 +21,7 @@ PACKAGES = {  # what can be installed from the web GUI: package -> binary that s
     "wireguard-tools": "wg-quick", "openvpn": "openvpn", "tor": "tor", "stubby": "stubby",
     "miniupnpd-nftables": "miniupnpd", "iproute2": "tc",
 }
+ARCH_NAMES = {"miniupnpd-nftables": "miniupnpd"}   # Debian package name -> Arch package name
 WG_KEEP = {"interface": {"address", "privatekey", "listenport", "mtu", "dns"},
            "peer": {"publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"}}
 OVPN_DROP = re.compile(r"\s*(script-security|up|down|route-up|route-pre-down|ipchange|client-connect|client-disconnect|"
@@ -166,7 +167,10 @@ class ExtrasMixin:
     def install_package(self, name):
         if name not in PACKAGES:
             raise ValueError("Paket nicht erlaubt")
-        cmd = ["apt-get", "install", "-y", "--no-install-recommends", name]
+        if shutil.which("pacman") and not shutil.which("apt-get"):   # Arch Linux
+            cmd = ["pacman", "-S", "--needed", "--noconfirm", ARCH_NAMES.get(name, name)]
+        else:
+            cmd = ["apt-get", "install", "-y", "--no-install-recommends", name]
         self.log(f"Installiere {name} …")
         self.tool_jobs[name] = time.time()
         if shutil.which("systemd-run") and not self.r.simulate:
