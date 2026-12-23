@@ -92,7 +92,7 @@ so aussieht wie die App. Als Systemdienst gibt es dort keine Grenzen wie auf dem
 | 🗺️ **Netzkarte** | Alle Geräte im PocketAP-Netz und im Uplink mit Hersteller, Namen und offenen Ports |
 | ⏱️ **Speedtest & Hardware** | Unter *Mehr*: Geschwindigkeit Gerät ↔ PocketAP und Internet; Board, CPU, Temperatur, Speicher, WLAN-Stick, Strom-Warnungen |
 | 💬 **Chat-Seite** | Eigene Reticulum-Chat-Seite auf Port 8081; Gäste im PocketAP-Netz können sich selbst ein Chat-Konto anlegen |
-| 🧳 **Travel-Router** | Hotel-Login-Seiten erkennen, mehrere bekannte WLANs, MAC-Klonen, WireGuard/OpenVPN mit Kill-Switch, Tailscale/ZeroTier, Gäste-WLAN, Geräte sperren mit Zeitplan und Limit, DNS über TLS, Datenverbrauch, Port-Weiterleitung/UPnP, QoS, Tor, HTTPS, Sicherung, LEDs/Taster, ntfy, Englisch – siehe [Travel-Router](docs/TRAVEL-ROUTER.md) |
+| 🧳 **Travel-Router** | Netzwerk-Sicherheit mit Risiko-Stufen (Fake-Hotspot, ARP-Spoofing, DNS- und HTTPS-Manipulation), Hotel-Login-Seiten erkennen, mehrere bekannte WLANs, MAC-Klonen, WireGuard/OpenVPN mit Kill-Switch, Tailscale/ZeroTier, Gäste-WLAN, Geräte sperren mit Zeitplan und Limit, DNS über TLS, Datenverbrauch, Port-Weiterleitung/UPnP, QoS, Tor, HTTPS, Sicherung, LEDs/Taster, ntfy, Englisch – siehe [Travel-Router](docs/TRAVEL-ROUTER.md) |
 | ⬆️ **Update im Web-GUI** | *Einstellungen → Nach Updates suchen* installiert die neue Version (SHA-256 geprüft); automatisch: alle 6 Stunden suchen, nachts um 3 Uhr installieren |
 
 **Installation**

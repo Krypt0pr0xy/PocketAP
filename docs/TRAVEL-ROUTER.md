@@ -41,6 +41,28 @@ Reticulum/LXMF mit Chat-Seite · Update im Web-GUI und automatisch · Android-Ap
 
 Fehlende Programme (wireguard-tools, openvpn, tor, stubby, miniupnpd-nftables) installiert ein Knopf im GUI per apt.
 
+## Netzwerk-Sicherheit (seit 0.7.2, Unterwegs)
+
+Prüft das verbundene fremde Netz bei jedem neuen Netz, alle 30 min und die Router-Adresse alle 30 s:
+
+| Prüfung | Erkennt |
+|---|---|
+| WLAN-Verschlüsselung (`iw scan dump`) | offen, WEP, WPA/TKIP, WPA2, WPA3, Enterprise |
+| Fake-Hotspot | zweites WLAN gleichen Namens mit schwächerer Sicherheit |
+| Router (ARP) | Router-MAC ändert sich oder gehört mehreren Adressen (ARP-Spoofing) |
+| DNS | falsche Antworten für `one.one.one.one`/`dns.google`, Umleitung nicht vorhandener Namen |
+| HTTPS | ungültige Zertifikate bei Google, Cloudflare, Wikipedia (Abfangen); falsche Uhr wird erkannt |
+| IPv6 | mehrere Router |
+| Erreichbarkeit | andere Geräte im Netz, PocketAP-Dienste vom Uplink aus |
+
+**Risiko-Stufen:** 1 Gering (bekanntes/gesichertes Netz) · 2 Mittel (fremdes verschlüsseltes Netz) · 3 Hoch (offen, schwach,
+auffällig) · 4 Sehr hoch (Angriffszeichen). Zu jeder Stufe: VPN, Kill-Switch, verschlüsseltes DNS, Sperre und Tor als
+„nötig / empfohlen / optional / nicht nötig / aktiv“, mit Knopf zum Einschalten. Tor ist nur für Anonymität nötig, gegen
+unsichere WLANs reicht ein VPN. Bei Stufe 3–4 Warnung auf Start, bei neuen Angriffszeichen Log und ntfy.
+
+**Sperre im fremden Netz** (`uplinkShield`): Web-GUI, HTTPS und SMB vom Uplink aus gesperrt – automatisch bei offenem
+WLAN, Login-Seite oder unbekanntem Standort (wenn Standorte gespeichert sind), oder immer/nie.
+
 ## Grenzen
 
 - DNS über HTTPS (DoH) gibt es nicht, nur DoT; Geräte mit eigenem DoH umgehen den Filter.

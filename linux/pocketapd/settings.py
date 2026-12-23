@@ -85,6 +85,7 @@ DEFAULTS = {
     "rescueAp": True,
     "timezone": "",               # e.g. "Europe/Zurich"; "" = leave the system setting
     # known WLANs for the client role, in order: [{"ssid", "psk"}]; PocketAP switches to the next one in range
+    "uplinkShield": "auto",       # web GUI, HTTPS, SMB from the uplink: "on" blocked, "off" open, "auto" blocked in foreign networks
     "knownWifis": [],             # own WLAN opens by itself when the client WLAN is not reachable (no lock-out)
     "chatPort": 8081,             # own web GUI just for the Reticulum chat (0 = off)
     "chatSignup": True,           # people in the PocketAP network may create a chat account there
@@ -162,6 +163,7 @@ def valid(k, v):
         "autoUpdateHour": lambda: 0 <= v <= 23,
         "timezone": lambda: v == "" or re.fullmatch(r"[A-Za-z]+(?:[/_+-][A-Za-z0-9_+-]+)*", v) is not None and len(v) <= 40,
         "knownWifis": lambda: valid_wifis(v),
+        "uplinkShield": lambda: v in ("auto", "on", "off"),
         "apSecurity": lambda: v in ("wpa2", "mixed", "wpa3"),
         "txPower": lambda: 0 <= v <= 30,
         "guestSsid": lambda: 1 <= len(v.encode()) <= 32,

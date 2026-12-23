@@ -97,6 +97,7 @@ sequenceDiagram
 | `discover.py` | Geräte-Erkennung für die Netzkarte (ARP, mDNS, NetBIOS, UPnP, offene Ports) |
 | `travel.py` | Internet-/Captive-Portal-Check, Uhrzeit und Zeitzone, bekannte WLANs mit Wechsel, MAC-Klonen, Benachrichtigungen |
 | `extras.py` | VPN (WireGuard, OpenVPN), Tailscale/ZeroTier, DNS über TLS (stubby), Tor, UPnP, QoS (cake), Routen-Metriken, Datenverbrauch und Geräte-Regeln, LEDs/Taster, HTTPS-Zertifikat, Sicherung/Reset |
+| `netcheck.py` | Netzwerk-Sicherheit des Uplinks (WLAN, Fake-Hotspot, ARP, DNS mit eigenem kleinen Resolver, HTTPS-Zertifikate, IPv6-Router), Risiko-Stufe, Sperre im fremden Netz |
 | `netinfo.py`, `scan.py`, `blocklist.py`, `settings.py`, `runner.py` | Hilfsmodule; `runner.SimRunner` simuliert alle Systembefehle (Tests, Demo) |
 
 ```mermaid

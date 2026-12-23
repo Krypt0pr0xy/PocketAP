@@ -113,6 +113,19 @@ const chips = (items, current, attr) => `<div class="chips">${items.map(([v, l])
 const feat = f => S.info?.features?.[f];
 /** Inside the Android app (WebView): native actions such as the DNS-filter VPN, update and quit. */
 const AND = window.PocketAndroid;
+// in the app the page draws under status and gesture bar: take their size from the app (never less than
+// 16 px at the bottom, so the gesture bar never sits on the menu labels)
+function appInsets() {
+  if (!AND) return;
+  let i = {};
+  try { i = JSON.parse(AND.insets?.() || "{}"); } catch { i = {}; }
+  const r = document.documentElement.style, cur = parseFloat(r.getPropertyValue("--sab")) || 0;
+  if (i.t) r.setProperty("--sat", i.t + "px");
+  r.setProperty("--sab", Math.max(16, i.b ?? cur) + "px");
+  if (i.l) r.setProperty("--sal", i.l + "px");
+  if (i.r) r.setProperty("--sar", i.r + "px");
+}
+if (AND) { appInsets(); addEventListener("resize", appInsets); [500, 1500, 4000].forEach(t => setTimeout(appInsets, t)); }
 const isRunning = () => ["RUNNING", "STARTING"].includes(S.status?.state);
 const STATE = { STOPPED: ["Gestoppt", "dim"], STARTING: ["Startet …", "warn"], RUNNING: ["Aktiv", "good"], ERROR: ["Fehler", "bad"] };
 

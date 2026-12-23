@@ -26,6 +26,12 @@ export function netBanner() {
       <div class="row wrap" style="margin-top:10px"><a class="btn" href="${C.esc(n.portal || "http://neverssl.com")}" target="_blank" rel="noopener">Login-Seite öffnen</a>
       <button class="btn text" data-act="rNetCheck">Neu prüfen</button></div></section>`;
   }
+  const nc = C.S.status?.netcheck;
+  if (nc?.stage >= 3 && C.S.tab !== "travel") {
+    return `<section class="card banner ${nc.stage >= 4 ? "bad" : "warn"}"><div class="row"><span class="pico">${C.svg("shield")}</span>
+      <div class="grow"><b>Unsicheres Netz – Risiko ${nc.stage >= 4 ? "sehr hoch" : "hoch"}</b><div class="small">Unter „Unterwegs“ steht, was passiert ist und was hilft (z. B. VPN).</div></div>
+      <button class="btn text" data-tab="travel">Ansehen</button></div></section>`;
+  }
   if (n.state === "offline" && C.S.status.upstream !== "offline") {
     return `<section class="card banner"><div class="row"><span class="pico">${C.svg("unlink")}</span><div class="grow"><b>Kein Internet</b>
       <div class="small dim">Verbunden, aber das Internet antwortet nicht${C.S.settings?.knownWifis?.length ? " – PocketAP versucht die bekannten WLANs" : ""}.</div></div>
@@ -46,11 +52,57 @@ export function travelView() {
     ${n.checked ? C.kv("Geprüft vor", ago(n.checked)) : ""}
     ${C.sw("uplinkPriority", "Kabel vor WLAN vor Mobilfunk", "Mehrere Uplinks: Ethernet zuerst, dann WLAN, dann Handy per USB oder LTE-Stick", s.uplinkPriority)}
     <button class="btn outline" data-act="rNetCheck">Jetzt prüfen</button>`, { icon: "globe" });
+  h += securityCard(s, T.netcheck || {}, T);
   h += clockCard(s, st.time || T.time);
   h += wifiListCard(s);
   h += vpnCard(s, st, T);
   h += remoteCard(s, T);
   return h;
+}
+
+// ------------------------------------------------------------------ network security + risk
+const LV = { ok: ["✓", "good"], info: ["i", "dim"], warn: ["!", "warn"], bad: ["✕", "bad"] };
+const STAGE_CLS = { 1: "good", 2: "warn", 3: "warn", 4: "bad" };
+const NEED_CLS = { "nötig": "bad", "empfohlen": "warn", "optional": "dim", "aktiv": "good", "nicht nötig": "dim" };
+const ADVICE = { vpn: "VPN", kill: "Kill-Switch", dot: "Verschlüsseltes DNS", shield: "Im fremden Netz sperren", tor: "Tor" };
+
+function securityCard(s, nc, T) {
+  const r = nc.risk, up = nc.uplink || {};
+  const running = nc.running || C.S.ncBusy;
+  let h = "";
+  if (!up.iface && !running) {
+    h += `<div class="dim small">Kein fremdes Netz verbunden – nichts zu prüfen.</div>`;
+  } else if (!r) {
+    h += `<div class="dim small">${running ? "Wird geprüft …" : "Noch nicht geprüft."}</div>`;
+  } else {
+    const bar = [1, 2, 3, 4].map(i => `<i class="${i <= r.stage ? STAGE_CLS[r.stage] : ""}"></i>`).join("");
+    h += `<div class="risk"><div class="riskbar">${bar}</div>
+      <div><b class="${STAGE_CLS[r.stage]}">Risiko: ${C.esc(r.label)}</b> <span class="dim small">(Stufe ${r.stage} von 4)</span></div>
+      <div class="small">${C.esc(r.text)}</div>
+      ${r.protected < r.stage ? `<div class="small good">Mit deinem Schutz: ${C.esc(r.protectedLabel)}</div>` : ""}</div>`;
+    h += C.kv("Netz", C.esc(up.ssid ? `„${up.ssid}“ (${up.iface})` : up.iface || "–") + (nc.known ? ` <span class="chip tiny">bekannt</span>` : ""));
+    h += `<div class="nclist">${nc.items.map(i => `<div class="ncitem"><span class="ncl ${LV[i.level][1]}">${LV[i.level][0]}</span>
+      <div class="grow"><b>${C.esc(i.title)}</b>${i.text ? `<div class="small dim">${C.esc(i.text)}</div>` : ""}</div></div>`).join("")}</div>`;
+    h += `<div class="colh" style="margin-top:12px">Was du brauchst</div><div class="nclist">${r.advice.map(a => {
+      const act = a.need !== "aktiv" && a.need !== "nicht nötig" ? adviceBtn(a.id, s, T) : "";
+      return `<div class="ncitem"><span class="chip tiny ${NEED_CLS[a.need]}">${C.esc(a.need)}</span>
+        <div class="grow"><b>${ADVICE[a.id]}</b><div class="small dim">${C.esc(a.text)}</div>${act ? `<div>${act}</div>` : ""}</div></div>`;
+    }).join("")}</div>`;
+    if (nc.checked) h += `<div class="small dim">Geprüft vor ${ago(nc.checked)} · wird alle 30 min und bei jedem neuen Netz wiederholt, die Router-Adresse alle 30 s.</div>`;
+  }
+  h += sel("uplinkShield", "PocketAP aus dem fremden Netz sperren (Web-GUI, HTTPS, Dateien)", s.uplinkShield, [
+    ["auto", "Automatisch (offenes WLAN, Login-Seite, unbekannter Standort)"], ["on", "Immer sperren"], ["off", "Nie sperren"]]);
+  h += `<button class="btn outline" data-act="rNcRun" ${running ? "disabled" : ""}>${running ? "Prüft …" : "Jetzt prüfen"}</button>`;
+  return C.card("Netzwerk-Sicherheit", h, { icon: "shield" });
+}
+
+function adviceBtn(id, s, T) {
+  const b = (v, l) => `<button class="btn text tiny" data-act="rAdvice" data-k="${id}" data-v="${v}">${l}</button>`;
+  if (id === "vpn") return T.vpnConfig?.[s.vpnType] ? b("on", "Einschalten") : `<span class="small dim">erst VPN-Datei hochladen</span>`;
+  if (id === "kill") return s.vpnEnabled ? b("on", "Einschalten") : "";
+  if (id === "dot") return b("on", "Einschalten");
+  if (id === "shield") return b("on", "Sperren");
+  return "";
 }
 
 function clockCard(s, t) {
@@ -261,6 +313,19 @@ export async function routerAct(act, t) {
   const S = C.S, s = S.settings;
   switch (act) {
     case "rNetCheck": C.toast("Prüfe Internet …"); try { S.status.net = await C.api("POST", "/api/internet/check"); } catch (e) { C.toast(e.message); } C.render(); return true;
+    case "rNcRun":
+      S.ncBusy = true; C.render();
+      try { await C.api("POST", "/api/netcheck"); } catch (e) { C.toast(e.message); }
+      for (let i = 0; i < 15; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        try { const nc = await C.api("GET", "/api/netcheck"); if (S.travel) S.travel.netcheck = nc; if (!nc.running) break; } catch { break; }
+      }
+      S.ncBusy = false; C.refresh(true); return true;
+    case "rAdvice": {
+      const v = { vpn: { vpnEnabled: true }, kill: { vpnKill: true }, dot: { dnsMode: "dot" }, shield: { uplinkShield: "on" } }[t.dataset.k];
+      if (v) { await save(v); C.toast("Eingeschaltet – neu prüfen, sobald es läuft"); }
+      return true;
+    }
     case "rTime": try { const r = await C.api("POST", "/api/time", { epoch: Date.now() / 1000 }); C.toast(r.set ? "Uhrzeit gestellt" : "Uhrzeit stimmt schon (oder NTP ist synchron)"); } catch (e) { C.toast(e.message); } C.refresh(true); return true;
     case "rWifiUp": { const l = [...s.knownWifis], i = +t.dataset.i; [l[i - 1], l[i]] = [l[i], l[i - 1]]; await save({ knownWifis: l }); return true; }
     case "rWifiDel": { const l = s.knownWifis.filter((_, i) => i !== +t.dataset.i); await save({ knownWifis: l }); return true; }

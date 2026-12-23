@@ -99,7 +99,7 @@ Beim allerersten Start ohne Einstellungen wendet PocketAP den Vorschlag sofort a
 |---|---|---|
 | ![](menus/web_travel_phone.png) | ![](menus/web_rules_phone.png) | ![](menus/web_system_phone.png) |
 
-- **Unterwegs:** Internet-Zustand mit Login-Banner, Uplink-Vorrang, Uhrzeit/Zeitzone, bekannte WLANs (Reihenfolge, löschen, hinzufügen), VPN (Datei hochladen, Kill-Switch), Fernzugriff.
+- **Unterwegs:** Netzwerk-Sicherheit mit Risiko-Stufe 1–4 und Empfehlungen (VPN, Kill-Switch, DNS, Sperre, Tor) – siehe ![](menus/web_netcheck_phone.png); Internet-Zustand mit Login-Banner, Uplink-Vorrang, Uhrzeit/Zeitzone, bekannte WLANs (Reihenfolge, löschen, hinzufügen), VPN (Datei hochladen, Kill-Switch), Fernzugriff.
 - **Regeln:** Gäste-WLAN und Isolation, Geräte sperren (Zeitfenster, Tageslimit), Datenverbrauch, DNS, Port-Weiterleitung und UPnP, QoS und Tor.
 - **System:** HTTPS, Sicherung/Wiederherstellung/Werkseinstellung, LEDs und Taster, Benachrichtigungen, Zusatzprogramme, Sprache.
 

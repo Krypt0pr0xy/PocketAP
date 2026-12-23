@@ -544,6 +544,9 @@ class ExtrasMixin:
             x["tor"] = (TOR_TRANS, TOR_DNS)
         if s["upnpEnabled"]:
             x["upnp"] = True
+        sh = self.shield_rule(s) if hasattr(self, "shield_rule") else None
+        if sh:
+            x["shield"] = sh
         if self.per_device(s):
             x["acct"] = sorted({c["ip"] for c in (clients or []) if c.get("ip")})
             x["noflow"] = True
@@ -564,8 +567,8 @@ class ExtrasMixin:
         if int(now) % 300 < 60:
             self._save_usage()
         x = self.firewall_extra(s, clients)
-        key = (tuple(x["blocked"]), tuple(x["acct"]), x.get("captive"))
-        changed = key != (self._blocked, self._acct, getattr(self, "_captive", None))
+        key = (tuple(x["blocked"]), tuple(x["acct"]), x.get("captive"), repr(x.get("shield")))
+        changed = key != (self._blocked, self._acct, getattr(self, "_captive", None), getattr(self, "_shield", None))
         if changed and self.ap.nets:
             new = set(x["blocked"]) - set(self._blocked or ())
             for m in new:
@@ -573,6 +576,7 @@ class ExtrasMixin:
                 self.log(f"Gerät {name}: Internet gesperrt (Regel, Zeit oder Limit)")
             self.ap.reload_rules(x)
         self._blocked, self._acct, self._captive = tuple(x["blocked"]), tuple(x["acct"]), x.get("captive")
+        self._shield = repr(x.get("shield"))
         lim = s["dataLimitMb"]
         if lim and self.usage["total"]["month"] >= lim * 1_000_000 and self._limit_warned != self.usage["month"]:
             self._limit_warned = self.usage["month"]

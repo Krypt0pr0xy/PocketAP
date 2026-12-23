@@ -103,6 +103,8 @@ Chat-Konten (`chatOnly` in `GET /api/users`) werden im Haupt-GUI mit `403` abgew
 | GET | `/api/backup` | Sicherung als Datei (Anhang, enthält Passwörter) |
 | POST | `/api/restore` | Sicherung einspielen |
 | POST | `/api/reset` | `{"confirm":"RESET"}` Werkseinstellungen (Admin-Passwort und Web-Port bleiben) |
+| GET | `/api/netcheck` | Netzwerk-Sicherheit: `level`, `items` (`id`, `level` ok/info/warn/bad, `title`, `text`), `risk` (`stage` 1–4, `advice`), `shield` |
+| POST | `/api/netcheck` | Prüfung jetzt starten (läuft im Hintergrund) |
 | POST | `/api/notify/test` | Test-Nachricht an `ntfyUrl` |
 
 ## Einstellungen (Linux)
@@ -119,7 +121,7 @@ Chat-Konten (`chatOnly` in `GET /api/users`) werden im Haupt-GUI mit `403` abgew
 | WLAN-Sicherheit | `apSecurity` ("wpa2" \| "mixed" \| "wpa3"), `apHidden` (false), `apIsolate` (false), `txPower` (0 = auto, 1–30 dBm), `guestEnabled` (false), `guestSsid`, `guestPassphrase` (zufällig), `guestIp` ("192.168.50.1") |
 | Unterwegs | `knownWifis` ([], max. 30: `{"ssid","psk"}`), `uplinkPriority` (true), `timezone` ("" = System), `vpnEnabled`, `vpnType` ("wireguard" \| "openvpn"), `vpnKill` (true), `vpnUser`, `vpnPass`, `tailscaleEnabled`, `tailscaleKey`, `zerotierNetwork` (16 Hex-Zeichen) |
 | Regeln | `deviceRules` ([]: `{"mac","block","from","to","limitMb"}`), `usagePerDevice` (false), `dataLimitMb` (0), `dnsMode` ("auto" \| "custom" \| "dot"), `dnsServers`, `dnsProvider`, `dnsForce`, `portForwards` ([]: `{"name","proto","port","ip","toPort"}`, Ziel privat), `upnpEnabled`, `qosEnabled`, `qosDown`, `qosUp` (Mbit/s), `torEnabled` |
-| System | `httpsPort` (8443, 0 = aus), `ledStatus` (true), `buttonGpio` ("chip:line"), `ntfyUrl` |
+| System | `uplinkShield` ("auto" \| "on" \| "off"), `httpsPort` (8443, 0 = aus), `ledStatus` (true), `buttonGpio` ("chip:line"), `ntfyUrl` |
 | Allgemein | `autostart`, `theme`, `themeMode`, `autoUpdate` (true), `autoUpdateHour` (3, 0–23), `chatPort` (8081, 0 = aus), `chatSignup` (true) |
 
 Benutzer (`users`) nur über `/api/users`; in `settings.json` stehen nur PBKDF2-Hashes. Gespeichert in

@@ -341,6 +341,37 @@ class WebGuiTest(unittest.TestCase):
         self.d.net = {"state": "online", "portal": "", "checked": time.time(), "since": time.time()}
         self.assertEqual(b.errors, [])
 
+    def test_network_security(self):
+        """Unterwegs: risk stage, findings, what is needed (VPN, DNS, shield, Tor); check again; shield via advice."""
+        self.view = "phone"
+        self.open("phone")
+        b = self.b
+        self.d.s.update({"uplinkShield": "auto"})
+        r = self.d.run_netcheck()
+        self.assertTrue(r.get("risk"), r)
+        self.tab("travel")
+        self.assertTrue(b.wait("document.querySelector('main').innerText.includes('Risiko:')"), "Risiko fehlt")
+        txt = b.js("document.querySelector('main').innerText").lower()
+        for want in ("netzwerk-sicherheit", "stufe", "was du brauchst", "vpn", "tor", "router unverändert"):
+            self.assertIn(want, txt)
+        self.assertEqual(b.js("document.querySelectorAll('.riskbar i').length"), 4)
+        b.screenshot(os.path.join(self.out, "web_netcheck_phone.png"))
+        self.click("[data-act=rNcRun]")
+        self.assertTrue(b.wait("!document.querySelector('[data-act=rNcRun]').disabled", 20), "Prüfung endet nicht")
+        if b.js("!!document.querySelector('[data-act=rAdvice][data-k=shield]')"):
+            self.click("[data-act=rAdvice][data-k=shield]")
+            time.sleep(0.6)
+            self.assertEqual(self.d.s["uplinkShield"], "on")
+        self.d.s.update({"uplinkShield": "auto"})
+        # stage 3+ -> banner on Start
+        self.d.netcheck = dict(self.d.netcheck, risk=dict(self.d.netcheck["risk"], stage=4))
+        self.tab("overview")
+        self.assertTrue(b.wait("document.querySelector('main').innerText.includes('Unsicheres Netz')"), "Banner fehlt")
+        self.click(".banner [data-tab=travel]")
+        self.assertTrue(b.wait("document.querySelector('header.top h1')?.textContent === 'Unterwegs'"))
+        self.d.run_netcheck()
+        self.assertEqual(b.errors, [])
+
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""
         self.view = "desktop"

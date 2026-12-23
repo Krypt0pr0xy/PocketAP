@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.request
 
-from . import VERSION, ap, discover, extras, netinfo, rtl, scan, setup, smb, sta, travel, web
+from . import VERSION, ap, discover, extras, netcheck, netinfo, rtl, scan, setup, smb, sta, travel, web
 from .mesh import Mesh
 from .runner import Runner, SimRunner
 from .settings import RNS_KEYS, Settings
@@ -22,13 +22,13 @@ AP_KEYS = {"apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country"
            "serveUsb", "serveEthernet", "ifaceRoles", "rescueAp", "apSecurity", "apHidden", "apIsolate", "txPower",
            "guestEnabled", "guestSsid", "guestPassphrase", "guestIp", "vpnEnabled", "vpnType", "vpnKill", "vpnUser", "vpnPass",
            "dnsMode", "dnsServers", "dnsProvider", "dnsForce", "torEnabled", "upnpEnabled", "qosEnabled", "qosDown", "qosUp"}
-RULE_KEYS = {"deviceRules", "portForwards", "usagePerDevice"}
+RULE_KEYS = {"deviceRules", "portForwards", "usagePerDevice", "uplinkShield"}
 SMB_KEYS = {"smbEnabled", "smbUser", "smbPassword", "smbGuest", "shareName", "readOnly", "shareDir"}
 RTL_KEYS = {"rtlEnabled", "rtlPort"}
 BLOCK_KEYS = {"blocking", "useDefaultBlocklist", "customBlocklist"}
 
 
-class Daemon(travel.TravelMixin, extras.ExtrasMixin):
+class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
     def __init__(self, settings, runner, rundir, statedir, webui, restart=None):
         self.s = settings
         self.r = runner
@@ -53,6 +53,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin):
         self._stop = threading.Event()
         self.travel_init()
         self.extras_init()
+        self.netcheck_init()
 
     # ------------------------------------------------------------ log
     def log(self, msg):
@@ -338,6 +339,8 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin):
             "dns": self._dns_mode,
             "tor": self.tor_status(),
             "usage": self.usage["total"],
+            "netcheck": {k: self.netcheck.get(k) for k in ("level", "checked", "running", "shield")}
+                        | {"stage": (self.netcheck.get("risk") or {}).get("stage", 0)},
         }
         return st
 
@@ -365,6 +368,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin):
             try:
                 self.watch_internet()
                 self.watch_uplink()
+                self.watch_security()
             except Exception as e:
                 self.log(f"Netz-Prüfung: {e}")
 

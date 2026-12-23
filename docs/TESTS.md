@@ -61,6 +61,7 @@ Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft
 | `test_speedtest` | Speedtest im Browser: Messwerte für Download, Upload, Antwortzeit; Internet-Test zeigt Ergebnis (Handy und Desktop). |
 | `test_hardware_page` | Hardware-Seite mit Gerät, Prozessor, Speicher, Anschlüssen; zweite Messung zeigt Verkehr in Mbit/s. |
 | `test_details_stay_open` | Aufgeklappte „Angeschlossene USB-Geräte“ und „Technische Details“ bleiben nach der Aktualisierung (2,5 s) offen, zugeklappte zu (Fehler aus 0.7.0). |
+| `test_network_security` | Unterwegs: Risiko-Stufe, Prüfungen, „Was du brauchst“ (VPN, Tor …), erneut prüfen, Sperre per Knopf; Stufe 4 → Warnung auf Start mit Sprung zu Unterwegs. |
 | `test_travel_page` | Unterwegs: bekannte WLANs hinzufügen (zu kurzes Passwort abgewiesen), nach oben schieben, löschen; Login-Seite des Hotels → Banner mit Link auf Unterwegs und Start. |
 | `test_rules_page` | Regeln: Gerät sperren (landet in der Firewall), Zeitfenster mit Ende 07:00, Tageslimit, Regel löschen; Port-Weiterleitung anlegen, öffentliche Ziel-IP abgewiesen, löschen. |
 | `test_system_page_and_english` | System: Sicherungs-Link; Sprache English → Menüs und Netzwerk-Seite englisch; zurück auf Deutsch. |
@@ -91,6 +92,13 @@ Gäste, Sperren, Weiterleitung, Tor, DNS-Zwang, Zähler, UPnP-Tabelle), hostapd 
 VPN-Dateien bereinigt (PostUp, `up`, `script-security` entfernt; 0600), DoT/eigene DNS, Geräte-Regeln und Verbrauch,
 Tor/UPnP/QoS-Befehle, Routen-Metriken, LEDs und Taster, ntfy, Sicherung/Wiederherstellung/Reset (Admin-Passwort bleibt),
 alle neuen API-Endpunkte inkl. echtem HTTPS mit `openssl`.
+
+### 1.3c Netzwerk-Sicherheit (`linux/tests/test_netcheck.py`, 19 Tests)
+
+WLAN-Sicherheit aus `iw`-Ausgabe (offen/WEP/WPA2/WPA3/Enterprise/TKIP), Fake-Hotspot, DNS-Pakete und echter UDP-Resolver
+gegen einen lügenden DNS-Server, HTTPS-Abfangen mit echtem selbst signiertem Zertifikat, falsche Uhr, Risiko-Stufen 1–4
+mit Empfehlungen, ARP-Spoofing (Router-MAC wechselt → Alarm einmal, ntfy), doppelte Router-MAC, mehrere IPv6-Router,
+DoT schützt trotz lügendem DNS, Login-Seite, Kabel, Sperre (auto/on/off, Standort) bis in die Firewall (mit `nft -c`), API.
 
 ### 1.3a Mesh mit echtem Reticulum (`linux/tests/test_mesh.py`)
 
@@ -132,6 +140,7 @@ IPv6, Web-Server (Sitzungen, Rollen, Pfade), Proxy, rtl_tcp, Sperrliste.
 | 16 | Gerät sperren / Zeitfenster | Gerät bleibt im WLAN, hat aber kein Internet |
 | 17 | HTTPS-Port 8443 | Browser zeigt den Fingerabdruck wie im GUI |
 | 18 | LEDs / Taster | USR1–3 zeigen Internet, WLAN, VPN; kurzer Druck öffnet das Notfall-WLAN |
+| 18a | Offenes WLAN als Uplink, Unterwegs → Netzwerk-Sicherheit | Stufe 3–4, VPN „nötig“, Web-GUI aus dem fremden Netz gesperrt |
 | 19 | Sicherung herunterladen, Werkseinstellung, Sicherung einspielen | alles wieder wie vorher |
 
 Bekannt: Der USB-Port des BeagleBone liefert wenig Strom. WLAN-Sticks (z. B. RTL8812BU) und mehrere Adapter

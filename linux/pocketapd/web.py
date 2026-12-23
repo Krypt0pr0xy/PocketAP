@@ -616,6 +616,18 @@ class Handler(BaseHTTPRequestHandler):
         self.d.watch_internet()
         return self.d.net
 
+    def api_get_netcheck(self):
+        self._need("admin")
+        return self.d.netcheck
+
+    def api_post_netcheck(self):
+        """Check the uplink network now (takes up to ~20 s, runs in the background)."""
+        self._need("admin")
+        if not self.d.netcheck.get("running"):
+            self.d.netcheck["running"] = True
+            threading.Thread(target=self.d.run_netcheck, daemon=True).start()
+        return {"running": True}
+
     def api_get_travel(self):
         """Everything for the pages Unterwegs, Regeln and System that is too slow for the status poll."""
         self._need("admin")
@@ -624,7 +636,7 @@ class Handler(BaseHTTPRequestHandler):
         return {"tools": d.tools(), "remote": d.remote_status(), "vpnConfig": {k: d.vpn_config_present(k) for k in ("wireguard", "openvpn")},
                 "usage": {"total": d.usage["total"], "devices": sorted(devs, key=lambda x: -x["month"])[:100]},
                 "blocked": sorted(d.blocked_macs(d.s.get())), "https": {"port": d.s["httpsPort"], "fingerprint": d.tls_fingerprint() if d.s["httpsPort"] else ""},
-                "leds": d.led_names(), "time": d.time_status(), "net": d.net, "jobs": d.tool_jobs, "dotMissing": getattr(d, "_dot_missing", False)}
+                "leds": d.led_names(), "time": d.time_status(), "net": d.net, "netcheck": d.netcheck, "jobs": d.tool_jobs, "dotMissing": getattr(d, "_dot_missing", False)}
 
     def api_post_vpn_config(self):
         self._need("admin")

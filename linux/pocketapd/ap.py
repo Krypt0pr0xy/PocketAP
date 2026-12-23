@@ -248,6 +248,10 @@ def nft_ruleset(nets, s, wan=None, protect=None, flow=None, x=None):
             rules.append(f'    {fam} daddr {ip} counter comment "down {ip}"')
         rules.append("  }")
     inp = []
+    sh = x.get("shield")
+    if sh and sh[0] and sh[1]:
+        # PocketAP in a foreign network: web GUI, HTTPS and files not reachable from the uplink
+        inp.append(f"    iifname {q(sh[1])} tcp dport {{ {', '.join(str(int(p)) for p in sh[0])} }} drop")
     if protect and protect[0]:
         ports = ", ".join(str(p) for p in sorted(protect[0]))
         allowed = ", ".join(f'"{i}"' for i in sorted(set(protect[1]) | {"lo"}))

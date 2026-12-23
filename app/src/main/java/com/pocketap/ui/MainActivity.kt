@@ -48,6 +48,20 @@ class MainActivity : ComponentActivity() {
     private var fileCb: ValueCallback<Array<Uri>>? = null
     private var updateReq by mutableIntStateOf(0)
     private var insetsJs = ""
+    @Volatile private var insetsJson = "{}"
+
+    /** Status bar, gesture bar and cutouts in CSS px, for the page (also read by the page itself via the bridge). */
+    private fun takeInsets(ins: androidx.core.view.WindowInsetsCompat) {
+        val t = androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+        val a = ins.getInsets(t)
+        val b = ins.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+        val g = ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.mandatorySystemGestures())
+        val d = resources.displayMetrics.density
+        val bottom = maxOf(a.bottom, b.bottom, g.bottom) / d
+        insetsJson = "{\"t\":${a.top / d},\"b\":$bottom,\"l\":${a.left / d},\"r\":${a.right / d}}"
+        insetsJs = "(function(s){s.setProperty('--sat','${a.top / d}px');s.setProperty('--sab','${bottom}px');" +
+            "s.setProperty('--sal','${a.left / d}px');s.setProperty('--sar','${a.right / d}px')})(document.documentElement.style)"
+    }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         fileCb?.onReceiveValue(uris.toTypedArray()); fileCb = null
@@ -113,7 +127,12 @@ class MainActivity : ComponentActivity() {
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
         webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView, url: String?) { view.evaluateJavascript(insetsJs, null) }
+            override fun onPageFinished(view: WebView, url: String?) {
+                view.post {
+                    androidx.core.view.ViewCompat.getRootWindowInsets(view)?.let { takeInsets(it) }
+                    view.evaluateJavascript(insetsJs, null)
+                }
+            }
             override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest): Boolean {
                 if (req.url.host == "127.0.0.1") return false
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }  // external links in the browser
@@ -142,10 +161,7 @@ class MainActivity : ComponentActivity() {
         // The page draws edge to edge; status bar, gesture bar and cutouts go to it as CSS variables
         // (--sat/--sab/--sal/--sar), so the top bar and the bottom navigation stay fully visible.
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { v, ins ->
-            val i = ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
-            val d = resources.displayMetrics.density
-            insetsJs = "(function(s){s.setProperty('--sat','${i.top / d}px');s.setProperty('--sab','${i.bottom / d}px');" +
-                "s.setProperty('--sal','${i.left / d}px');s.setProperty('--sar','${i.right / d}px')})(document.documentElement.style)"
+            takeInsets(ins)
             (v as WebView).evaluateJavascript(insetsJs, null)
             ins
         }
@@ -157,6 +173,7 @@ class MainActivity : ComponentActivity() {
     inner class Bridge {
         @JavascriptInterface fun vpn(on: Boolean) = runOnUiThread { if (on) startVpn() else DnsVpnService.stop(this@MainActivity) }
         @JavascriptInterface fun checkUpdate() = runOnUiThread { updateReq++ }
+        @JavascriptInterface fun insets(): String = insetsJson
         @JavascriptInterface fun quit() = runOnUiThread { this@MainActivity.quit() }
         @JavascriptInterface fun tetherSettings() = runOnUiThread {
             runCatching { startActivity(Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings")) }

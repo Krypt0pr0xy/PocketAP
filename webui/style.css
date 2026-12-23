@@ -431,3 +431,17 @@ body.chatapp { margin: 0; }
 .banner.warn { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
 .banner.warn .pico { color: var(--warn); }
 label.btn input[type=file] { display: none; }
+
+/* network security card */
+.risk { display: grid; gap: 4px; margin-bottom: 10px; }
+.riskbar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 4px; }
+.riskbar i { height: 8px; border-radius: 4px; background: var(--outlineV); }
+.riskbar i.good { background: var(--good); } .riskbar i.warn { background: var(--warn); } .riskbar i.bad { background: var(--bad); }
+.nclist { display: grid; gap: 8px; margin: 8px 0; }
+.ncitem { display: flex; gap: 10px; align-items: flex-start; }
+.ncitem .chip.tiny { flex: none; min-width: 74px; text-align: center; margin-top: 2px; }
+.ncl { flex: none; width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 12px;
+  background: color-mix(in srgb, currentColor 16%, transparent); }
+.chip.tiny.good { color: var(--good); } .chip.tiny.warn { color: var(--warn); } .chip.tiny.dim { color: var(--dim); }
+.banner.bad { border-color: var(--bad); }
+.ncitem .btn.tiny { padding: 4px 0; min-height: 0; }
