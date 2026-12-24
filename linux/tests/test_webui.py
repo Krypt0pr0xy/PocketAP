@@ -89,7 +89,7 @@ class WebGuiTest(unittest.TestCase):
         if b.js("!!document.querySelector('#login')"):
             b.js("document.querySelector('input[name=user]').value = 'admin';"
                  "document.querySelector('input[name=password]').value = 'admin12345';"
-                 "document.querySelector('#login button').click()")
+                 "document.querySelector('#login button:not(.eye)').click()")
         self.assertTrue(b.wait("!!document.querySelector('header.top h1')"),
                         f"Login fehlgeschlagen: {b.js('document.body.innerText.slice(0, 300)')!r} {b.errors}")
         b.errors.clear()
@@ -428,6 +428,48 @@ class WebGuiTest(unittest.TestCase):
         finally:
             cls._wifi_scan = orig
             self.reset_roles()
+
+    def test_show_password(self):
+        """Eye button in password fields: shows and hides, keeps focus and text, stays open across the refresh."""
+        b = self.b
+        for view in ("desktop", "phone"):
+            self.ports_page(view)
+            self.click(".pt[data-port='wlan1']")
+            self.click("[data-setrole='wlan1:sta']")
+            sel = "[data-rolefield='wlan1:psk']"
+            typ = lambda: b.js(f"document.querySelector(\"{sel}\").type")
+            self.assertEqual(typ(), "password")
+            self.assertEqual(b.js("[...document.querySelectorAll('input[type=password]')].filter(i => !i.closest('.pw')).length"), 0)
+            self.set_field("wlan1", "psk", "geheim123")
+            self.click(f".pw:has({sel}) .eye")
+            self.assertEqual(typ(), "text")
+            self.assertEqual(b.js("document.querySelector('.eye').title"), "Passwort verbergen")
+            self.assertEqual(b.js(f"document.querySelector(\"{sel}\").value"), "geheim123")
+            b.js("document.querySelector('#sheet').__old = 1")
+            self.assertTrue(b.wait("!document.querySelector('#sheet').__old", 10), "keine Aktualisierung")
+            self.assertEqual(typ(), "text", "nach der Aktualisierung wieder verdeckt")
+            b.screenshot(os.path.join(self.out, f"web_password_{view}.png"))
+            # a real click keeps the typed text and the focus
+            r = b.js(f"(() => {{ const i = document.querySelector(\"{sel}\"); i.scrollIntoView({{block: 'center'}}); i.focus({{preventScroll: true}}); const q = i.parentElement.querySelector('.eye').getBoundingClientRect();"
+                     " const f = i.getBoundingClientRect(); return [q.x + q.width / 2, q.y + q.height / 2, q.width, q.right <= f.right + 1]; })()")
+            self.assertGreaterEqual(r[2], 40, "Knopf zu klein zum Tippen")
+            self.assertTrue(r[3], "Knopf ausserhalb des Feldes")
+            for t in ("mousePressed", "mouseReleased"):
+                b.call("Input.dispatchMouseEvent", type=t, x=r[0], y=r[1], button="left", clickCount=1)
+            self.assertEqual(typ(), "password")
+            self.assertTrue(b.js(f"document.activeElement === document.querySelector(\"{sel}\")"), "Fokus verloren")
+            b.js("document.activeElement.blur()")
+            self.click("[data-act=dropRoles]")
+        self.assertEqual(b.errors, [])
+        self.reset_roles()
+        # login: Enter in the password field logs in (and does not press the eye)
+        b.js("fetch('/api/logout', {method: 'POST', headers: {'X-PocketAP': '1'}}).then(() => 1)")
+        b.call("Page.reload")
+        self.assertTrue(b.wait("!!document.querySelector('#login .pw .eye')"), "kein Auge beim Anmelden")
+        b.js("document.querySelector('input[name=user]').value = 'admin'; const p = document.querySelector('input[name=password]'); p.value = 'admin12345'; p.focus(); 1")
+        for t in ("keyDown", "keyUp"):
+            b.call("Input.dispatchKeyEvent", type=t, key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r" if t == "keyDown" else "")
+        self.assertTrue(b.wait("!!document.querySelector('header.top h1')"), "Enter meldet nicht an")
 
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""

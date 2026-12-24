@@ -1043,10 +1043,12 @@ async function speedLocal() {
     // upload: 4 MB blocks of random data, back to back
     const blk = new Uint8Array(4 << 20);
     for (let i = 0; i < blk.length; i += 65536) crypto.getRandomValues(blk.subarray(i, i + 65536));
+    // as a Blob: every request sends the same memory (an array would be copied each time, > 1 GB on fast links)
+    const body = new Blob([blk]);
     bytes = 0; t0 = performance.now();
     const up = async () => {
       while (performance.now() - t0 < DUR) {
-        const r = await fetch("/api/speed/up", { method: "POST", body: blk, credentials: "same-origin", headers: { "X-PocketAP": "1", "Content-Type": "application/octet-stream" } });
+        const r = await fetch("/api/speed/up", { method: "POST", body, credentials: "same-origin", headers: { "X-PocketAP": "1", "Content-Type": "application/octet-stream" } });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         bytes += blk.length; L.up = bytes * 8 / ((performance.now() - t0) / 1000) / 1e6; upd();
       }

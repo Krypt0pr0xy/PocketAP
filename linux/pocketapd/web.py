@@ -28,7 +28,7 @@ _SPEED_BUF = os.urandom(1024 * 1024)
 CHAT_API = {"api_get_info", "api_get_me", "api_post_login", "api_post_logout", "api_post_chat_signup", "api_post_me_password",
             "api_get_mesh_status", "api_get_mesh_conversations", "api_get_mesh_messages", "api_get_mesh_peers",
             "api_post_mesh_send", "api_post_mesh_announce"}
-CHAT_FILES = {"chat.html", "chat.js", "style.css", "themes.js", "icons.js", "icon.svg", "chat.webmanifest",
+CHAT_FILES = {"chat.html", "chat.js", "style.css", "themes.js", "icons.js", "password.js", "icon.svg", "chat.webmanifest",
               "img/apple-touch-icon.png", "img/icon-192.png", "img/icon-512.png", "img/maskable-512.png"}
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 _SPEED_LOCK = threading.Lock()

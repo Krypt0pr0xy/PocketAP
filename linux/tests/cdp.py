@@ -50,6 +50,7 @@ class Browser:
         self.errors = []  # uncaught JavaScript exceptions of the page
         self.call("Runtime.enable")
         self.call("Page.enable")
+        self.call("Inspector.enable")
 
     def _read(self, n):
         while len(self.buf) < n:
@@ -87,6 +88,8 @@ class Browser:
             if time.time() > end:
                 raise AssertionError(f"Browser antwortet nicht auf {method} ({str(params)[:120]})")
             r = self._recv()
+            if r.get("method") in ("Inspector.targetCrashed", "Inspector.detached"):
+                raise AssertionError(f"Browser-Seite abgestürzt ({r['method']}) bei {method}")
             if r.get("method") == "Page.javascriptDialogOpening":
                 # a native dialog blocks the page: note it and close it, so the test fails instead of hanging
                 self.errors.append("Dialog: " + r["params"].get("message", ""))
