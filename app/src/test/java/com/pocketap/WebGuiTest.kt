@@ -106,21 +106,21 @@ class WebGuiTest {
             assertEquals("Ferien", com.pocketap.core.Homelab.settings.value.networkName)
             // users
             assertEquals(400, call(b, "POST", "/api/users", json("""{"name":"admin","password":"langgenug1"}"""), a).code)
-            assertEquals(400, call(b, "POST", "/api/users", json("""{"name":"anna","password":"kurz"}"""), a).code)
-            val u = JSONObject(call(b, "POST", "/api/users", json("""{"name":"anna","password":"anna-pass1","display":"Anna"}"""), a).body)
-            assertEquals("Anna", u.getJSONArray("users").getJSONObject(0).getString("display"))
+            assertEquals(400, call(b, "POST", "/api/users", json("""{"name":"max","password":"kurz"}"""), a).code)
+            val u = JSONObject(call(b, "POST", "/api/users", json("""{"name":"max","password":"max-pass1","display":"Max Mustermann"}"""), a).body)
+            assertEquals("Max Mustermann", u.getJSONArray("users").getJSONObject(0).getString("display"))
             assertFalse(call(b, "GET", "/api/settings", cookie = a).body.contains("pbkdf2"))
-            val ua = call(b, "POST", "/api/login", json("""{"user":"anna","password":"anna-pass1"}"""))
+            val ua = call(b, "POST", "/api/login", json("""{"user":"max","password":"max-pass1"}"""))
             assertEquals("user", JSONObject(ua.body).getString("role"))
             val uc = ua.cookie!!
             assertEquals(200, call(b, "GET", "/api/files", cookie = uc).code)
             assertEquals(401, call(b, "GET", "/api/status", cookie = uc).code)
             assertEquals(409, call(b, "GET", "/api/mesh/conversations", cookie = uc).code)  // Reticulum off
             assertEquals(403, call(b, "POST", "/api/me/password", json("""{"old":"falsch","password":"neues-pass2"}"""), uc).code)
-            assertEquals(200, call(b, "POST", "/api/me/password", json("""{"old":"anna-pass1","password":"neues-pass2"}"""), uc).code)
+            assertEquals(200, call(b, "POST", "/api/me/password", json("""{"old":"max-pass1","password":"neues-pass2"}"""), uc).code)
             assertEquals(401, call(b, "GET", "/api/files", cookie = uc).code)
-            val uc2 = call(b, "POST", "/api/login", json("""{"user":"anna","password":"neues-pass2"}""")).cookie!!
-            assertEquals(200, call(b, "DELETE", "/api/users?name=anna", cookie = a).code)
+            val uc2 = call(b, "POST", "/api/login", json("""{"user":"max","password":"neues-pass2"}""")).cookie!!
+            assertEquals(200, call(b, "DELETE", "/api/users?name=max", cookie = a).code)
             assertEquals(401, call(b, "GET", "/api/files", cookie = uc2).code)
             // share user: files only
             val f = call(b, "POST", "/api/login", json("""{"user":"pocket","password":"foto1234"}""")).cookie!!

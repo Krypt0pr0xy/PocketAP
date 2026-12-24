@@ -586,7 +586,7 @@ class NotifyBackupTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             dm, r = make(d, ssid="Reise", deviceRules=[{"mac": "aa:bb:cc:00:00:01", "block": True}])
             dm._delayed_restart = lambda: None
-            dm.s.set_user("anna", "anna12345", "Anna")
+            dm.s.set_user("max", "max12345", "Max Mustermann")
             dm.save_vpn_config("wireguard", WG)
             b = json.loads(json.dumps(dm.backup()))
             admin = dm.s["adminPassword"]
@@ -596,7 +596,7 @@ class NotifyBackupTest(unittest.TestCase):
             changed = dm2.restore(b)
             self.assertIn("ssid", changed)
             self.assertEqual(dm2.s["ssid"], "Reise")
-            self.assertTrue(dm2.s.check_user("anna", "anna12345"))
+            self.assertTrue(dm2.s.check_user("max", "max12345"))
             self.assertIn("PrivateKey", r2.files[f"{d2}/state/vpn/pa-wg.conf"])
             self.assertEqual(dm2.s["adminPassword"], admin)
             for bad in ({}, {"pocketap": 2, "settings": {}}, {"pocketap": 1, "settings": {"users": [{"name": "x", "pw": "klartext"}]}}):

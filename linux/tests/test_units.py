@@ -236,8 +236,8 @@ class MeshConfigTest(unittest.TestCase):
             st.add({"id": "1", "peer": "aa", "dir": "in", "time": 1, "content": "Hallo", "title": "", "state": "delivered", "read": False})
             st.add({"id": "2", "peer": "aa", "dir": "out", "time": 2, "content": "Hoi", "title": "", "state": "sending", "read": True})
             st.update("2", state="delivered")
-            c = st.conversations({"aa": "Anna"})
-            self.assertEqual((c[0]["name"], c[0]["unread"], c[0]["last"]), ("Anna", 1, "Hoi"))
+            c = st.conversations({"aa": "Max Mustermann"})
+            self.assertEqual((c[0]["name"], c[0]["unread"], c[0]["last"]), ("Max Mustermann", 1, "Hoi"))
             self.assertEqual(len(st.with_peer("aa")), 2)
             self.assertEqual(len(mesh.MessageStore(f"{d}/m.jsonl").msgs), 2)
             self.assertEqual(st.conversations({})[0]["unread"], 0)  # read now

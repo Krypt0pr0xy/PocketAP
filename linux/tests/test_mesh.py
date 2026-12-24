@@ -109,10 +109,10 @@ class MeshTest(unittest.TestCase):
         self.assertEqual(convs[0]["peer"], addr_a)
         self.assertEqual(a.call("POST", "/api/mesh/send", {"to": "zz", "content": "x"})[0], 400)
         # a user on B gets an own LXMF address and own chats
-        code, j = b.call("POST", "/api/users", {"name": "anna", "password": "anna-pass1"})
+        code, j = b.call("POST", "/api/users", {"name": "max", "password": "max-pass1"})
         self.assertEqual(code, 200, j)
         u = Client(b.base)
-        self.assertEqual(u.call("POST", "/api/login", {"user": "anna", "password": "anna-pass1"})[0], 200)
+        self.assertEqual(u.call("POST", "/api/login", {"user": "max", "password": "max-pass1"})[0], 200)
         for _ in range(50):
             st = u.call("GET", "/api/mesh/status")
             if st[0] == 200:
@@ -128,14 +128,14 @@ class MeshTest(unittest.TestCase):
             time.sleep(0.5)
             if int(deadline - time.time()) % 10 == 0:
                 u.call("POST", "/api/mesh/announce", {})
-        self.assertEqual(a.call("POST", "/api/mesh/send", {"to": addr_u, "content": "Hallo Anna"})[0], 200)
+        self.assertEqual(a.call("POST", "/api/mesh/send", {"to": addr_u, "content": "Hallo Max"})[0], 200)
         deadline = time.time() + 30
         while time.time() < deadline:
             msgs = u.call("GET", f"/api/mesh/messages?peer={addr_a}")[1]["messages"]
             if msgs:
                 break
             time.sleep(0.5)
-        self.assertEqual([m["content"] for m in msgs], ["Hallo Anna"])
+        self.assertEqual([m["content"] for m in msgs], ["Hallo Max"])
         # not in the admin's (node) chat of B
         self.assertEqual([m["content"] for m in b.call("GET", f"/api/mesh/messages?peer={addr_a}")[1]["messages"]],
                          ["Grüezi vom Alpha"])
@@ -167,50 +167,50 @@ class MeshTest(unittest.TestCase):
         port_a = free_port()
         a, _ = self.node("Alpha", port_a)
         b, _ = self.node("Beta", free_port(), connect=f"127.0.0.1:{port_a}")
-        anna, addr_anna = self.chat_user("Alpha", "anna", "Anna")
-        ben, addr_ben = self.chat_user("Beta", "ben", "Ben")
-        carl, addr_carl = self.chat_user("Alpha", "carl", "Carl")
-        page = ben.call("GET", "/")[1]
+        max, addr_max = self.chat_user("Alpha", "max", "Max Mustermann")
+        erika, addr_erika = self.chat_user("Beta", "erika", "Erika Musterfrau")
+        moritz, addr_moritz = self.chat_user("Alpha", "moritz", "Moritz Mustermann")
+        page = erika.call("GET", "/")[1]
         self.assertIn(b"PocketAP Chat", page)                                     # the chat page, not the admin GUI
-        self.assertEqual(ben.call("GET", "/api/status")[0], 404)                  # nothing else on the chat port
+        self.assertEqual(erika.call("GET", "/api/status")[0], 404)                  # nothing else on the chat port
         # the main GUI does not let chat accounts in
-        self.assertEqual(Client(b.base).call("POST", "/api/login", {"user": "ben", "password": "ben-pass1"})[0], 403)
-        self.assertTrue([u for u in b.call("GET", "/api/users")[1]["users"] if u["name"] == "ben" and u["chatOnly"]])
-        # Ben announces, Anna hears him by name
-        self.wait(lambda: any(p["hash"] == addr_ben and p["name"] == "Ben" for p in anna.call("GET", "/api/mesh/peers")[1]["peers"]),
-                  "Anna hört Ben nicht", every=lambda: ben.call("POST", "/api/mesh/announce", {}))
-        code, j = anna.call("POST", "/api/mesh/send", {"to": addr_ben, "content": "Hoi Ben, hier Anna"})
+        self.assertEqual(Client(b.base).call("POST", "/api/login", {"user": "erika", "password": "erika-pass1"})[0], 403)
+        self.assertTrue([u for u in b.call("GET", "/api/users")[1]["users"] if u["name"] == "erika" and u["chatOnly"]])
+        # Erika announces, Max hears her by name
+        self.wait(lambda: any(p["hash"] == addr_erika and p["name"] == "Erika Musterfrau" for p in max.call("GET", "/api/mesh/peers")[1]["peers"]),
+                  "Max hört Erika nicht", every=lambda: erika.call("POST", "/api/mesh/announce", {}))
+        code, j = max.call("POST", "/api/mesh/send", {"to": addr_erika, "content": "Hoi Erika, hier Max"})
         self.assertEqual(code, 200, j)
-        msgs = self.wait(lambda: ben.call("GET", f"/api/mesh/messages?peer={addr_anna}")[1]["messages"], "Ben bekommt nichts", 30)
-        self.assertEqual([(m["dir"], m["content"]) for m in msgs], [("in", "Hoi Ben, hier Anna")])
-        self.wait(lambda: anna.call("GET", f"/api/mesh/messages?peer={addr_ben}")[1]["messages"][0]["state"] == "delivered",
+        msgs = self.wait(lambda: erika.call("GET", f"/api/mesh/messages?peer={addr_max}")[1]["messages"], "Erika bekommt nichts", 30)
+        self.assertEqual([(m["dir"], m["content"]) for m in msgs], [("in", "Hoi Erika, hier Max")])
+        self.wait(lambda: max.call("GET", f"/api/mesh/messages?peer={addr_erika}")[1]["messages"][0]["state"] == "delivered",
                   "nicht als zugestellt markiert", 30)
-        # reply (Ben knows Anna from her message)
-        self.wait(lambda: any(p["hash"] == addr_anna for p in ben.call("GET", "/api/mesh/peers")[1]["peers"]),
-                  "Ben hört Anna nicht", every=lambda: anna.call("POST", "/api/mesh/announce", {}))
-        self.assertEqual(ben.call("POST", "/api/mesh/send", {"to": addr_anna, "content": "Salü Anna!"})[0], 200)
-        msgs = self.wait(lambda: [m for m in anna.call("GET", f"/api/mesh/messages?peer={addr_ben}")[1]["messages"] if m["dir"] == "in"],
+        # reply (Erika knows Max from his message)
+        self.wait(lambda: any(p["hash"] == addr_max for p in erika.call("GET", "/api/mesh/peers")[1]["peers"]),
+                  "Erika hört Max nicht", every=lambda: max.call("POST", "/api/mesh/announce", {}))
+        self.assertEqual(erika.call("POST", "/api/mesh/send", {"to": addr_max, "content": "Salü Max!"})[0], 200)
+        msgs = self.wait(lambda: [m for m in max.call("GET", f"/api/mesh/messages?peer={addr_erika}")[1]["messages"] if m["dir"] == "in"],
                          "Antwort fehlt", 30)
-        self.assertEqual(msgs[0]["content"], "Salü Anna!")
-        conv = anna.call("GET", "/api/mesh/conversations")[1]["conversations"]
-        self.assertEqual((conv[0]["peer"], conv[0]["name"]), (addr_ben, "Ben"))
+        self.assertEqual(msgs[0]["content"], "Salü Max!")
+        conv = max.call("GET", "/api/mesh/conversations")[1]["conversations"]
+        self.assertEqual((conv[0]["peer"], conv[0]["name"]), (addr_erika, "Erika Musterfrau"))
         # two people on the same PocketAP
-        self.wait(lambda: any(p["hash"] == addr_carl for p in anna.call("GET", "/api/mesh/peers")[1]["peers"]),
-                  "Carl nicht gehört", every=lambda: carl.call("POST", "/api/mesh/announce", {}))
-        self.assertEqual(anna.call("POST", "/api/mesh/send", {"to": addr_carl, "content": "Carl, gleich hier?"})[0], 200)
-        msgs = self.wait(lambda: carl.call("GET", f"/api/mesh/messages?peer={addr_anna}")[1]["messages"], "Carl bekommt nichts", 30)
-        self.assertEqual(msgs[0]["content"], "Carl, gleich hier?")
-        # Anna sees only her own chats, not Carl's or the node's
-        self.assertEqual({c["peer"] for c in anna.call("GET", "/api/mesh/conversations")[1]["conversations"]}, {addr_ben, addr_carl})
-        self.assertEqual(carl.call("GET", f"/api/mesh/messages?peer={addr_ben}")[1]["messages"], [])
+        self.wait(lambda: any(p["hash"] == addr_moritz for p in max.call("GET", "/api/mesh/peers")[1]["peers"]),
+                  "Moritz nicht gehört", every=lambda: moritz.call("POST", "/api/mesh/announce", {}))
+        self.assertEqual(max.call("POST", "/api/mesh/send", {"to": addr_moritz, "content": "Moritz, gleich hier?"})[0], 200)
+        msgs = self.wait(lambda: moritz.call("GET", f"/api/mesh/messages?peer={addr_max}")[1]["messages"], "Moritz bekommt nichts", 30)
+        self.assertEqual(msgs[0]["content"], "Moritz, gleich hier?")
+        # Max sees only his own chats, not Moritz's or the node's
+        self.assertEqual({c["peer"] for c in max.call("GET", "/api/mesh/conversations")[1]["conversations"]}, {addr_erika, addr_moritz})
+        self.assertEqual(moritz.call("GET", f"/api/mesh/messages?peer={addr_erika}")[1]["messages"], [])
 
     @unittest.skipUnless(chromium(), "Chromium fehlt")
     def test_chat_page_in_browser(self):
-        """The chat page like a phone in the PocketAP WLAN uses it: create account, find Ben, write, get the answer."""
+        """The chat page like a phone in the PocketAP WLAN uses it: create account, find Erika, write, get the answer."""
         port_a = free_port()
         self.node("Alpha", port_a)
         self.node("Beta", free_port(), connect=f"127.0.0.1:{port_a}")
-        ben, addr_ben = self.chat_user("Beta", "ben", "Ben")
+        erika, addr_erika = self.chat_user("Beta", "erika", "Erika Musterfrau")
         out = os.environ.get("PA_SHOTS") or os.path.join(self.tmp.name, "shots")
         os.makedirs(out, exist_ok=True)
         b = Browser()
@@ -222,28 +222,28 @@ class MeshTest(unittest.TestCase):
                     b.call("Page.navigate", url=f"http://127.0.0.1:{self.chat['Alpha']}/")
                     self.assertTrue(b.wait("!!document.querySelector('#auth')"), "Anmeldung fehlt")
                     b.errors.clear()
-                    user = "anna" if view == "phone" else "dora"
+                    user, display = ("max", "Max Mustermann") if view == "phone" else ("maria", "Maria Musterfrau")
                     b.js("document.querySelector('[data-mode=signup]').click()")
                     time.sleep(0.3)
-                    b.js(f"document.querySelector('[name=user]').value = '{user}'; document.querySelector('[name=display]').value = '{user.title()}';"
+                    b.js(f"document.querySelector('[name=user]').value = '{user}'; document.querySelector('[name=display]').value = '{display}';"
                          f"document.querySelector('[name=password]').value = '{user}-pass1'; document.querySelector('#auth button[type=submit]').click()")
                     self.assertTrue(b.wait("!!document.querySelector('.chatside')", 60), b.js("document.body.innerText.slice(0, 300)"))
                     self.assertTrue(b.wait("document.querySelector('#myAddr')?.title.length === 32", 60), "eigene Adresse fehlt")
                     me = b.js("document.querySelector('#myAddr').title")
-                    # Ben announces; he shows up under "In der Nähe gehört"
-                    self.wait(lambda: b.js("[...document.querySelectorAll('#peers .item')].some(e => e.textContent.includes('Ben'))"),
-                              "Ben nicht in der Liste", every=lambda: ben.call("POST", "/api/mesh/announce", {}))
+                    # Erika announces; she shows up under "In der Nähe gehört"
+                    self.wait(lambda: b.js("[...document.querySelectorAll('#peers .item')].some(e => e.textContent.includes('Erika'))"),
+                              "Erika nicht in der Liste", every=lambda: erika.call("POST", "/api/mesh/announce", {}))
                     b.screenshot(os.path.join(out, f"web_chat_list_{view}.png"))
-                    b.js(f"document.querySelector('[data-peer=\"{addr_ben}\"]').click()")
+                    b.js(f"document.querySelector('[data-peer=\"{addr_erika}\"]').click()")
                     self.assertTrue(b.wait("!!document.querySelector('#text')"))
-                    b.js(f"document.querySelector('#text').value = 'Hoi Ben, {user} hier'; document.querySelector('#compose button').click()")
+                    b.js(f"document.querySelector('#text').value = 'Hoi Erika, {display} hier'; document.querySelector('#compose button').click()")
                     self.assertTrue(b.wait("[...document.querySelectorAll('.bubble.out')].some(e => e.textContent.includes('hier'))", 60), "Nachricht nicht angezeigt")
-                    msgs = self.wait(lambda: ben.call("GET", f"/api/mesh/messages?peer={me}")[1]["messages"], "Ben bekommt nichts", 30)
-                    self.assertEqual(msgs[0]["content"], f"Hoi Ben, {user} hier")
+                    msgs = self.wait(lambda: erika.call("GET", f"/api/mesh/messages?peer={me}")[1]["messages"], "Erika bekommt nichts", 30)
+                    self.assertEqual(msgs[0]["content"], f"Hoi Erika, {display} hier")
                     self.assertTrue(b.wait("document.querySelector('.bubble.out .meta')?.textContent.includes('zugestellt')", 60), "nicht zugestellt")
-                    self.wait(lambda: any(p["hash"] == me for p in ben.call("GET", "/api/mesh/peers")[1]["peers"]), "Ben hört sie nicht", 60,
+                    self.wait(lambda: any(p["hash"] == me for p in erika.call("GET", "/api/mesh/peers")[1]["peers"]), "Erika hört das Konto nicht", 60,
                               every=lambda: b.js("document.querySelector('[data-act=announce]')?.click()"))
-                    self.assertEqual(ben.call("POST", "/api/mesh/send", {"to": me, "content": "Salü zurück!"})[0], 200)
+                    self.assertEqual(erika.call("POST", "/api/mesh/send", {"to": me, "content": "Salü zurück!"})[0], 200)
                     self.assertTrue(b.wait("[...document.querySelectorAll('.bubble.in')].some(e => e.textContent.includes('Salü zurück!'))", 60), "Antwort fehlt")
                     self.assertFalse(b.js("document.documentElement.scrollWidth > innerWidth + 1"), "seitlich abgeschnitten")
                     b.screenshot(os.path.join(out, f"web_chat_{view}.png"))

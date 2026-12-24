@@ -117,8 +117,8 @@ Startet zwei `pocketapd` (Alpha, Beta), Beta verbindet sich per TCP mit Alpha.
 | Test | Ablauf und Erwartung |
 |---|---|
 | `test_lxmf_between_two_nodes` | Announce mit Namen, Nachricht Knoten → Knoten „zugestellt“, Benutzerkonto mit eigener Adresse und eigenen Chats. |
-| `test_chat_page_between_two_nodes` | Konten auf den Chat-Seiten beider Knoten; Anna ↔ Ben hin und zurück; Carl auf demselben PocketAP erscheint mit „hier“ und bekommt Nachrichten; jeder sieht nur die eigenen Chats; Chat-Port liefert nur den Chat; Chat-Konto im Haupt-GUI abgewiesen. |
-| `test_chat_page_in_browser` | Chromium, Handy und Desktop: „Neues Konto“, eigene Adresse erscheint, Ben unter „In der Nähe gehört“, Nachricht senden → „zugestellt“, Antwort erscheint, nichts abgeschnitten, Abmelden. Screenshots `web_chat_*`. |
+| `test_chat_page_between_two_nodes` | Konten auf den Chat-Seiten beider Knoten; Max ↔ Erika hin und zurück; Moritz auf demselben PocketAP erscheint mit „hier“ und bekommt Nachrichten; jeder sieht nur die eigenen Chats; Chat-Port liefert nur den Chat; Chat-Konto im Haupt-GUI abgewiesen. |
+| `test_chat_page_in_browser` | Chromium, Handy und Desktop: „Neues Konto“, eigene Adresse erscheint, Erika unter „In der Nähe gehört“, Nachricht senden → „zugestellt“, Antwort erscheint, nichts abgeschnitten, Abmelden. Screenshots `web_chat_*`. |
 
 ### 1.4 Android (`app/src/test`)
 Logik (Einstellungen, Benutzer, QR-Code, Beenden über die App-Brücke stoppt Dienst und VPN), SMB-Server mit `smbclient`,

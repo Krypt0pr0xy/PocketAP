@@ -53,7 +53,7 @@ function loginView() {
         <button type="button" class="chip ${su ? "on" : ""}" data-mode="signup">Neues Konto</button></div>` : ""}
       <label class="field"><span>Benutzername</span><input class="in" name="user" autocomplete="username" maxlength="24" required
         ${su ? 'pattern="[a-z0-9_-]+" title="Kleinbuchstaben, Ziffern, _ und -"' : ""} autocapitalize="none"></label>
-      ${su ? `<label class="field"><span>Anzeigename (sehen die anderen)</span><input class="in" name="display" maxlength="40" placeholder="z. B. Anna"></label>` : ""}
+      ${su ? `<label class="field"><span>Anzeigename (sehen die anderen)</span><input class="in" name="display" maxlength="40" placeholder="z. B. Max Mustermann"></label>` : ""}
       <label class="field"><span>Passwort${su ? " (mindestens 8 Zeichen)" : ""}</span><input class="in" name="password" type="password"
         autocomplete="${su ? "new-password" : "current-password"}" ${su ? 'minlength="8"' : ""} required></label>
       <div id="authErr" class="badtxt small"></div>
