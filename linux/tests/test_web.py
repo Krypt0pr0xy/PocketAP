@@ -1,4 +1,5 @@
 import http.cookiejar
+import io
 import json
 import os
 import tempfile
@@ -74,6 +75,44 @@ class WebTest(unittest.TestCase):
         self.assertIn(b"<!DOCTYPE html>", c.call("GET", "/../../etc/passwd")[1])
         self.assertEqual(c.call("GET", "/api/info")[1]["platform"], "linux")
         self.assertIsNone(c.call("GET", "/api/me")[1]["role"])
+
+    def test_home_screen_app(self):
+        """iPhone/Android home screen: manifest and icons without login, right types; the chat port has its own."""
+        import urllib.request
+        from PIL import Image
+
+        def get(base, path):
+            with urllib.request.urlopen(base + path) as r:
+                return r.headers["Content-Type"], r.read()
+        html = get(self.base, "/")[1].decode()
+        for tag in ('rel="manifest" href="manifest.webmanifest"', 'rel="apple-touch-icon" href="img/apple-touch-icon.png"',
+                    'name="apple-mobile-web-app-capable" content="yes"', 'apple-mobile-web-app-status-bar-style', 'name="theme-color"'):
+            self.assertIn(tag, html)
+        ct, body = get(self.base, "/manifest.webmanifest")
+        self.assertTrue(ct.startswith("application/manifest+json"), ct)
+        m = json.loads(body)
+        self.assertEqual((m["name"], m["display"], m["start_url"]), ("PocketAP", "standalone", "/"))
+        for ic in m["icons"]:
+            ct, body = get(self.base, "/" + ic["src"])
+            self.assertTrue(ct.startswith("image/"), (ic["src"], ct))
+            if ic["type"] == "image/png":
+                im = Image.open(io.BytesIO(body))
+                self.assertEqual(f"{im.width}x{im.height}", ic["sizes"])
+        ct, body = get(self.base, "/img/apple-touch-icon.png")
+        im = Image.open(io.BytesIO(body))
+        self.assertEqual((ct, im.size, im.mode), ("image/png", (180, 180), "RGB"), "iOS: quadratisch, ohne Transparenz")
+        chat = web.serve(self.d, 0, "::1", chat=True)
+        try:
+            cb = f"http://[::1]:{chat.server_port}"
+            self.assertIn('href="chat.webmanifest"', get(cb, "/")[1].decode())
+            m = json.loads(get(cb, "/chat.webmanifest")[1])
+            self.assertEqual(m["name"], "PocketAP Chat")
+            for ic in m["icons"]:
+                self.assertTrue(get(cb, "/" + ic["src"])[0].startswith("image/"), ic["src"])
+            self.assertIn(b"PocketAP Chat", get(cb, "/manifest.webmanifest")[1], "Haupt-Manifest nicht auf dem Chat-Port")
+        finally:
+            chat.shutdown()
+            chat.server_close()
 
     def test_roles(self):
         c = Client(self.base)

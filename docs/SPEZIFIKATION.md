@@ -133,6 +133,13 @@ MAC-Klonen, VPN mit Kill-Switch, Tailscale/ZeroTier, Uplink-Vorrang Kabel > WLAN
 Sicherung/Reset, LEDs und Taster, QoS, Port-Weiterleitung/UPnP, Tor, ntfy, englische Oberfläche. Details in
 [TRAVEL-ROUTER.md](TRAVEL-ROUTER.md).
 
+### 2.9 Home-Bildschirm-App (iPhone, iPad, Android-Browser)
+
+Web-GUI und Chat-Seite haben je ein Web-App-Manifest (`manifest.webmanifest`, `chat.webmanifest`), Icons ohne Transparenz
+(`img/apple-touch-icon.png` 180 px, 192/512 px, maskierbar) und laufen vom Home-Bildschirm im Vollbild mit Abstand zu Notch
+und Gestenleiste. Auf iPhone/iPad in Safari zeigt die Start-Seite einmal den Hinweis „Teilen → Zum Home-Bildschirm“.
+Die Statusleiste übernimmt die Farbe des Designs. Kein Service Worker: Updates kommen ohne Zwischenspeicher sofort an.
+
 ## 3. Ports
 
 | Dienst | Android | Linux | Erreichbar von |

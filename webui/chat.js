@@ -40,6 +40,7 @@ function applyTheme(style, mode) {
   set("--good", p.good); set("--warn", p.warn); set("--bad", p.bad);
   set("--rS", `${p.radiusS}px`); set("--rM", `${p.radiusM}px`); set("--rL", `${p.radiusL}px`);
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", p.bg);
 }
 
 // ------------------------------------------------------------------ login / new account

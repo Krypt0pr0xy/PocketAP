@@ -59,6 +59,18 @@ Alle Adressen zeigt die App zum Kopieren an, auch die IPv6-Adressen.
   <img src="docs/themes.png" alt="Die fünf Designs in hell und dunkel">
 </p>
 
+## iPhone und iPad
+
+Eine eigene iPhone-App gibt es nicht: iOS erlaubt Apps keinen eigenen Hotspot, keine WLAN-Verwaltung und keine Server
+im Hintergrund. Das iPhone steuert ein Linux-PocketAP (Raspberry Pi, BeagleBone) aber vollständig über das Web-GUI; bei der
+Android-App kommt es aus dem WLAN an die Dateien (verwalten lässt sich die Android-App nur auf dem Handy selbst):
+
+1. iPhone ins WLAN „PocketAP“ (QR-Code auf der Start-Seite)
+2. Safari: `http://192.168.49.1:8080` öffnen, anmelden
+3. **Teilen → Zum Home-Bildschirm**: PocketAP öffnet dann wie eine App im Vollbild mit eigenem Symbol (auch der Chat auf Port 8081)
+
+Dateien: in der Dateien-App „Mit Server verbinden“ → `smb://192.168.49.1`.
+
 ## Installation
 
 1. [**PocketAP.apk**](https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP.apk) auf dem Handy herunterladen und öffnen.

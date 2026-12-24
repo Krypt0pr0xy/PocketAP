@@ -344,7 +344,7 @@ class HttpFileServer(
 
     private fun staticMime(n: String) = when (n.substringAfterLast('.')) {
         "html" -> "text/html; charset=utf-8"; "js" -> "application/javascript; charset=utf-8"; "css" -> "text/css; charset=utf-8"
-        "svg" -> "image/svg+xml"; "png" -> "image/png"; "json" -> "application/json"; else -> "application/octet-stream"
+        "svg" -> "image/svg+xml"; "png" -> "image/png"; "json" -> "application/json"; "webmanifest" -> "application/manifest+json"; else -> "application/octet-stream"
     }
 
     private fun drain(r: Req, inp: InputStream) {

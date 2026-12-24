@@ -38,7 +38,7 @@ class Browser:
         url = [t for t in tabs if t["type"] == "page"][0]["webSocketDebuggerUrl"]
         host, rest = url[5:].split("/", 1)
         h_, p_ = host.rsplit(":", 1)
-        self.s = socket.create_connection((h_, int(p_)), timeout=30)
+        self.s = socket.create_connection((h_, int(p_)), timeout=120)
         key = base64.b64encode(os.urandom(16)).decode()
         self.s.sendall(f"GET /{rest} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                        f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
@@ -78,15 +78,24 @@ class Browser:
             if b1 & 0x80:
                 return json.loads(out)
 
-    def call(self, method, **params):
+    def call(self, method, timeout=60, **params):
         self.id += 1
-        self._send({"id": self.id, "method": method, "params": params})
+        cid = self.id
+        self._send({"id": cid, "method": method, "params": params})
+        end = time.time() + timeout
         while True:
+            if time.time() > end:
+                raise AssertionError(f"Browser antwortet nicht auf {method} ({str(params)[:120]})")
             r = self._recv()
+            if r.get("method") == "Page.javascriptDialogOpening":
+                # a native dialog blocks the page: note it and close it, so the test fails instead of hanging
+                self.errors.append("Dialog: " + r["params"].get("message", ""))
+                self.id += 1
+                self._send({"id": self.id, "method": "Page.handleJavaScriptDialog", "params": {"accept": False}})
             if r.get("method") == "Runtime.exceptionThrown":
                 d = r["params"]["exceptionDetails"]
                 self.errors.append(d.get("exception", {}).get("description") or d.get("text"))
-            if r.get("id") == self.id:
+            if r.get("id") == cid:
                 return r.get("result", r)
 
     def js(self, code):

@@ -87,6 +87,7 @@ function applyTheme() {
   document.querySelector('meta[name="color-scheme"]').content = dark ? "dark" : "light";
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
   document.documentElement.dataset.dark = dark ? "1" : "0";
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", p.bg);
 }
 function setTheme(style, mode) {
   if (style && STYLES.some(x => x[0] === style)) theme.style = style;
@@ -130,6 +131,17 @@ const isRunning = () => ["RUNNING", "STARTING"].includes(S.status?.state);
 const STATE = { STOPPED: ["Gestoppt", "dim"], STARTING: ["Startet …", "warn"], RUNNING: ["Aktiv", "good"], ERROR: ["Fehler", "bad"] };
 
 // ------------------------------------------------------------------ overview
+// iPhone/iPad in Safari (not yet on the home screen): how to add PocketAP as an app
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+const STANDALONE = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+function homeScreenHint() {
+  if (AND || !IOS || STANDALONE || localStorage.getItem("pa.a2hs")) return "";
+  return `<section class="card banner"><div class="row"><span class="pico">${svg("down")}</span>
+    <div class="grow"><b>PocketAP als App aufs iPhone</b><div class="small dim">In Safari unten auf <b>Teilen</b> (Quadrat mit Pfeil) → <b>Zum Home-Bildschirm</b>.
+    Dann öffnet PocketAP im Vollbild mit eigenem Symbol – solange das iPhone im PocketAP-WLAN ist.</div></div>
+    <button class="btn text" data-act="a2hsHide">Ok</button></div></section>`;
+}
+
 function overview() {
   const st = S.status, s = S.settings;
   if (!st || !s) return card("", `<div class="dim">Lade …</div>`);
@@ -146,6 +158,7 @@ function overview() {
     ${st.upstream === "offline" ? `<div class="dim" style="margin-top:6px">Offline-Modus: Dateiaustausch und Mesh funktionieren trotzdem.</div>` : ""}
     ${st.restartPending ? `<div class="warn small">Neustart läuft …</div>` : ""}</section>`;
   if (feat("travel")) h = netBanner() + h;
+  h = homeScreenHint() + h;
   const tiles = [
     ["graph", "Geräte im WLAN", clients, "map"],
     ["ports", "Anschlüsse", (st.endpoints || []).filter(e => !e.v6).length + " aktiv", "ports"],
@@ -1315,6 +1328,7 @@ document.addEventListener("click", async ev => {
     case "stop": await api("POST", "/api/stop").catch(e => toast(e.message)); setTimeout(() => refresh(true), 800); break;
     case "settings": S.dialog = settingsDialog; render(); break;
     case "closeDialog": S.dialog = null; render(); break;
+    case "a2hsHide": localStorage.setItem("pa.a2hs", "1"); render(); break;
     case "logout": await api("POST", "/api/logout").catch(() => { }); S.dialog = null; S.me.role = null; render(); break;
     case "checkUpdate":
       try { S.update = await api("POST", "/api/update/check"); } catch (e) { S.update = { state: "failed", error: e.message }; }

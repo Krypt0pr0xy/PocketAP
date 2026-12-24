@@ -39,6 +39,8 @@ Chat-Port: liefert nur die Chat-Seite und die Chat-API (Status, Dateien → 404)
 nur aus den PocketAP-Netzen (IPv4, IPv6-ULA, nicht der Uplink).
 Speedtest und Hardware nur für Admin, Datenmengen stimmen, Fehler ohne Internet in Klartext; ein nicht gelesener Anfrage-Inhalt verdirbt nicht die nächste Anfrage auf derselben Verbindung.
 
+Web-API zusätzlich: `test_home_screen_app` – Manifest, Icons (Grössen, iOS-Icon ohne Transparenz) und Meta-Tags ohne Anmeldung, eigenes Manifest auf dem Chat-Port.
+
 ### 1.3 Oberflächen-Test (`linux/tests/test_webui.py`)
 
 Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft am **Desktop (1440×900)** und am **Handy (412×900)**.
@@ -62,6 +64,7 @@ Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft
 | `test_hardware_page` | Hardware-Seite mit Gerät, Prozessor, Speicher, Anschlüssen; zweite Messung zeigt Verkehr in Mbit/s. |
 | `test_details_stay_open` | Aufgeklappte „Angeschlossene USB-Geräte“ und „Technische Details“ bleiben nach der Aktualisierung (2,5 s) offen, zugeklappte zu (Fehler aus 0.7.0). |
 | `test_network_security` | Unterwegs: Risiko-Stufe, Prüfungen, „Was du brauchst“ (VPN, Tor …), erneut prüfen, Sperre per Knopf; Stufe 4 → Warnung auf Start mit Sprung zu Unterwegs. |
+| `test_iphone_home_screen_hint` | iPhone-Safari: Hinweis „Zum Home-Bildschirm“ auf Start, nach „Ok“ weg (auch nach Neuladen); Statusleisten-Farbe = Design. |
 | `test_travel_page` | Unterwegs: bekannte WLANs hinzufügen (zu kurzes Passwort abgewiesen), nach oben schieben, löschen; Login-Seite des Hotels → Banner mit Link auf Unterwegs und Start. |
 | `test_rules_page` | Regeln: Gerät sperren (landet in der Firewall), Zeitfenster mit Ende 07:00, Tageslimit, Regel löschen; Port-Weiterleitung anlegen, öffentliche Ziel-IP abgewiesen, löschen. |
 | `test_system_page_and_english` | System: Sicherungs-Link; Sprache English → Menüs und Netzwerk-Seite englisch; zurück auf Deutsch. |

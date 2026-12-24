@@ -28,7 +28,9 @@ _SPEED_BUF = os.urandom(1024 * 1024)
 CHAT_API = {"api_get_info", "api_get_me", "api_post_login", "api_post_logout", "api_post_chat_signup", "api_post_me_password",
             "api_get_mesh_status", "api_get_mesh_conversations", "api_get_mesh_messages", "api_get_mesh_peers",
             "api_post_mesh_send", "api_post_mesh_announce"}
-CHAT_FILES = {"chat.html", "chat.js", "style.css", "themes.js", "icons.js", "icon.svg"}
+CHAT_FILES = {"chat.html", "chat.js", "style.css", "themes.js", "icons.js", "icon.svg", "chat.webmanifest",
+              "img/apple-touch-icon.png", "img/icon-192.png", "img/icon-512.png", "img/maskable-512.png"}
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 _SPEED_LOCK = threading.Lock()
 
 
@@ -249,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
         with open(f, "rb") as fh:
             body = fh.read()
         ctype = mimetypes.guess_type(f)[0] or "application/octet-stream"
-        if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
+        if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml", "application/manifest+json"):
             ctype += "; charset=utf-8"
         self._send(200, body, ctype, {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"})
 

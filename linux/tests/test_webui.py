@@ -73,9 +73,13 @@ class WebGuiTest(unittest.TestCase):
         b = self.b
         w, h, mobile = VIEWS[view]
         b.size(w, h, mobile)
+        if getattr(self.__class__, "_and_script", None):
+            b.call("Page.removeScriptToEvaluateOnNewDocument", identifier=self.__class__._and_script)
+            self.__class__._and_script = None
         if android:
-            b.call("Page.addScriptToEvaluateOnNewDocument", source="window.PocketAndroid = {vpn: v => window.__vpn = v, "
-                   "checkUpdate: () => window.__upd = 1, quit: () => window.__quit = 1, tetherSettings: () => {}}")
+            r = b.call("Page.addScriptToEvaluateOnNewDocument", source="window.PocketAndroid = {vpn: v => window.__vpn = v, "
+                       "checkUpdate: () => window.__upd = 1, quit: () => window.__quit = 1, tetherSettings: () => {}}")
+            self.__class__._and_script = (r or {}).get("identifier")
         b.call("Page.navigate", url=self.base)
         b.wait("!!document.querySelector('#login, header.top h1')")
         if b.js("localStorage.getItem('pa.lang')"):
@@ -371,6 +375,33 @@ class WebGuiTest(unittest.TestCase):
         self.assertTrue(b.wait("document.querySelector('header.top h1')?.textContent === 'Unterwegs'"))
         self.d.run_netcheck()
         self.assertEqual(b.errors, [])
+
+    def test_iphone_home_screen_hint(self):
+        """iPhone in Safari: hint 'Zum Home-Bildschirm' on Start, gone after Ok; not when opened from the home screen."""
+        ua = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+              "Version/18.0 Mobile/15E148 Safari/604.1")
+        b = self.b
+        orig = b.js("navigator.userAgent")
+        b.call("Network.setUserAgentOverride", userAgent=ua)
+        try:
+            self.view = "phone"
+            self.open("phone")
+            b.js("localStorage.removeItem('pa.a2hs')")
+            b.call("Page.reload")
+            self.assertTrue(b.wait("!!document.querySelector('nav.bottom')"))
+            self.tab("overview")
+            self.assertTrue(b.wait("document.querySelector('main')?.innerText.includes('Zum Home-Bildschirm')"), "Hinweis fehlt")
+            self.assertEqual(b.js("document.querySelector('meta[name=theme-color]').content.toLowerCase()"),
+                             b.js("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toLowerCase()"))
+            self.click("[data-act=a2hsHide]")
+            self.assertFalse(b.js("document.querySelector('main').innerText.includes('Zum Home-Bildschirm')"))
+            b.call("Page.reload")
+            self.assertTrue(b.wait("!!document.querySelector('header.top h1')"))
+            self.assertFalse(b.js("document.querySelector('main').innerText.includes('Zum Home-Bildschirm')"), "bleibt weg")
+            self.assertEqual(b.errors, [])
+        finally:
+            b.call("Network.setUserAgentOverride", userAgent=orig)
+            b.js("localStorage.removeItem('pa.a2hs')")
 
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""
