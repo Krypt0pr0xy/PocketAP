@@ -233,6 +233,18 @@ class FirewallTest(unittest.TestCase):
         self.assertIn("udp dport 53 redirect to :9053", tor)
         self.assertNotIn("flowtable", tor, "Tor: kein Schnellweg an Tor vorbei")
 
+    def test_port_80_shows_the_web_gui(self):
+        """http://192.168.7.2 without a port: PocketAP, not the nginx page of the BeagleBone image."""
+        t = self.rules(guest=["pa-guest"], web80=8080, tor=(9040, 9053))
+        line = 'iifname { "usb0", "wlan0" } fib daddr type local tcp dport 80 redirect to :8080'
+        self.assertIn(line, t)
+        self.assertLess(t.index(line), t.index("redirect to :9040"), "vor Tor")
+        with tempfile.TemporaryDirectory() as d:
+            dm, _ = make(d)
+            self.assertEqual(dm.firewall_extra(dm.s.get())["web80"], 8080)
+            dm.s.update({"webPort": 80})
+            self.assertNotIn("web80", dm.firewall_extra(dm.s.get()))
+
     def test_counters_switch_off_fast_path(self):
         t = self.rules(acct=["192.168.49.20"], noflow=True)
         self.assertNotIn("flowtable", t)
@@ -247,7 +259,7 @@ class FirewallTest(unittest.TestCase):
     def test_real_nft_accepts_all_variants(self):
         variants = [dict(vpn="pa-wg", kill=True, guest=["pa-guest"], blocked=["aa:bb:cc:dd:ee:ff"], dnsForce=True, upnp=True,
                          forwards=[{"proto": "tcp", "port": 80, "ip": "192.168.49.9", "toPort": 0}], acct=["192.168.49.20", "fd00::5"], noflow=True),
-                    dict(tor=(9040, 9053), guest=["pa-guest"]), dict()]
+                    dict(tor=(9040, 9053), guest=["pa-guest"]), dict(), dict(web80=8080, guest=["pa-guest"])]
         for x in variants:
             with self.subTest(x=sorted(x)), tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
                 f.write(self.rules(**x))

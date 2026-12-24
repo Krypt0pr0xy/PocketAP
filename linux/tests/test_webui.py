@@ -403,6 +403,32 @@ class WebGuiTest(unittest.TestCase):
             b.call("Network.setUserAgentOverride", userAgent=orig)
             b.js("localStorage.removeItem('pa.a2hs')")
 
+    def test_wifi_scan_on_the_own_wlan_stick(self):
+        """The stick runs the own WLAN: with connected devices ask first, then search and show the WLANs."""
+        from pocketapd import web as w
+        cls = next(c for c in vars(w).values() if isinstance(c, type) and hasattr(c, "_wifi_scan"))
+        orig, seen = cls._wifi_scan, []
+
+        def scan(h, iface, pause):
+            seen.append((iface, pause))
+            return orig(h, iface, pause) if pause else {"networks": [], "needPause": True, "clients": 2}
+        cls._wifi_scan = scan
+        try:
+            self.ports_page("phone")
+            self.click(".pt[data-port='wlan0']")
+            self.click("[data-setrole='wlan0:sta']")
+            self.click("[data-act=wifiScan]")
+            self.assertTrue(self.b.wait("document.querySelector('.dialog')?.innerText.includes('10 Sekunden')"), "keine Rückfrage")
+            self.assertEqual(seen, [("wlan0", False)])
+            self.click(".dialog [data-confirm]")
+            self.assertTrue(self.b.wait("document.querySelectorAll('.witem').length === 2"), "keine WLANs")
+            self.assertEqual(seen[-1], ("wlan0", True))
+            self.assertFalse(self.b.js("!!document.querySelector('.dialog')"))
+            self.assertEqual(self.b.errors, [])
+        finally:
+            cls._wifi_scan = orig
+            self.reset_roles()
+
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""
         self.view = "desktop"

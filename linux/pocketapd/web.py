@@ -454,19 +454,25 @@ class Handler(BaseHTTPRequestHandler):
         return {"ok": True}
 
     def api_get_wifi_networks(self):
-        """Wi-Fi networks in range, for the Wi-Fi client role."""
+        """Wi-Fi networks in range, for the Wi-Fi client role; never interrupts the own WLAN."""
+        return self._wifi_scan(self._query().get("iface", ""), False)
+
+    def api_post_wifi_networks(self):
+        """The same with {"iface", "pause": true}: the own WLAN on this stick may go off for some seconds."""
+        j = self._json()
+        return self._wifi_scan(str(j.get("iface", "")), j.get("pause") is True)
+
+    def _wifi_scan(self, iface, pause):
         self._need("admin")
-        iface = self._query().get("iface", "")
         if iface not in netinfo.wifi_ifaces() and not self.d.r.simulate:
             raise ApiError(400, "keine WLAN-Schnittstelle")
         if self.d.r.simulate:
             return {"networks": [{"ssid": "Heimnetz", "signal": -52, "secure": True, "freq": 5180},
                                  {"ssid": "Hotel-Gast", "signal": -71, "secure": False, "freq": 2437}]}
-        self.d.r.run(["ip", "link", "set", iface, "up"])
-        code, out = self.d.r.run(["iw", "dev", iface, "scan"], timeout=20)
-        if code != 0:
-            raise ApiError(409, f"Scan nicht möglich: {out.strip()[-120:]}")
-        return {"networks": netinfo.parse_wifi_scan(out)[:40]}
+        try:
+            return self.d.wifi_networks(iface, pause)
+        except ValueError as e:
+            raise ApiError(409, str(e))
 
     def api_get_update(self):
         self._need("admin")

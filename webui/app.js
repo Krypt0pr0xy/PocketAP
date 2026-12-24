@@ -946,6 +946,19 @@ function settingsDialog() {
 const updateText = () => ({ idle: "", current: "Die installierte Version ist aktuell.", found: `Version ${S.update?.version} ist verfügbar.`,
   loading: "Update wird geladen …", installing: "Wird installiert, PocketAP startet neu …", failed: S.update?.error || "Fehlgeschlagen" }[S.update?.state || "idle"] || "");
 
+async function wifiScanPause(name) {
+  S.wifiNets[name] = null; S.dialog = null; render();
+  try {
+    const r = await api("POST", "/api/wifi/networks", { iface: name, pause: true });
+    S.wifiNets[name] = r.networks;
+    if (!r.networks.length) toast("Keine WLANs gefunden");
+  } catch (e) {
+    S.wifiNets[name] = [];
+    toast(e instanceof TypeError ? "Verbindung kurz weg – bitte nochmals suchen oder den WLAN-Namen eintippen" : e.message);
+  }
+  render();
+}
+
 function confirmDialog(text, action, run) {
   S.onConfirm = run;
   S.dialog = `<div class="scrim" data-act="closeDialog"><div class="dialog" data-stop><h3>${esc(text)}</h3>
@@ -1267,7 +1280,7 @@ async function saveRoles() {
     if (!r.changed.includes("ifaceRoles") && !same) {
       toast("Vom Gerät abgelehnt – bitte Netze und WLAN-Angaben prüfen");
     } else {
-      S.roleDraft = {}; S.portSel = null; toast("Übernommen – PocketAP startet neu");
+      S.roleDraft = {}; S.portSel = null; toast("Übernommen – wird umgeschaltet");
       S.ifaces = await api("GET", "/api/interfaces");
     }
     S.settings = r.settings;
@@ -1376,8 +1389,14 @@ document.addEventListener("click", async ev => {
     case "speedNet": await speedNet(); break;
     case "wifiScan": {
       S.wifiNets[d.name] = null; render();
-      try { S.wifiNets[d.name] = (await api("GET", `/api/wifi/networks?iface=${encodeURIComponent(d.name)}`)).networks; }
-      catch (e) { S.wifiNets[d.name] = []; toast(e.message); }
+      try {
+        const r = await api("GET", `/api/wifi/networks?iface=${encodeURIComponent(d.name)}`);
+        S.wifiNets[d.name] = r.networks;
+        // the stick runs the own WLAN and cannot search meanwhile: ask only when somebody is connected
+        if (r.needPause && !r.clients) await wifiScanPause(d.name);
+        else if (r.needPause) confirmDialog(`Für die Suche geht das eigene WLAN etwa 10 Sekunden aus (${r.clients} Gerät(e) verbunden, sie verbinden sich danach von selbst wieder).`,
+          "Suchen", () => wifiScanPause(d.name));
+      } catch (e) { S.wifiNets[d.name] = []; toast(e.message); }
       render(); break;
     }
     case "saveBlocklist": await setSetting("customBlocklist", document.getElementById("customBlocklist").value); toast("Sperrliste übernommen"); break;

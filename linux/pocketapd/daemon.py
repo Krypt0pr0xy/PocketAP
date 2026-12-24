@@ -22,6 +22,9 @@ AP_KEYS = {"apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country"
            "serveUsb", "serveEthernet", "ifaceRoles", "rescueAp", "apSecurity", "apHidden", "apIsolate", "txPower",
            "guestEnabled", "guestSsid", "guestPassphrase", "guestIp", "vpnEnabled", "vpnType", "vpnKill", "vpnUser", "vpnPass",
            "dnsMode", "dnsServers", "dnsProvider", "dnsForce", "torEnabled", "upnpEnabled", "qosEnabled", "qosDown", "qosUp"}
+# of these, a change while running only touches the port or WLAN concerned (Daemon.switch), no restart
+SWITCH_KEYS = {"apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "serveUsb", "serveEthernet", "ifaceRoles",
+               "rescueAp", "apSecurity", "apHidden", "apIsolate", "txPower", "guestEnabled", "guestSsid", "guestPassphrase", "guestIp"}
 RULE_KEYS = {"deviceRules", "portForwards", "usagePerDevice", "uplinkShield"}
 SMB_KEYS = {"smbEnabled", "smbUser", "smbPassword", "smbGuest", "shareName", "readOnly", "shareDir"}
 RTL_KEYS = {"rtlEnabled", "rtlPort"}
@@ -90,7 +93,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 self.log(f"Standort: {e}")
             s = self.run_settings()
             self.log("Starte PocketAP …")
-            protect = ({p for p, on in ((s["rtlPort"], s["rtlEnabled"]), (s["rnsTcpPort"], s["rnsEnabled"] and s["rnsTcpPort"])) if on}, [])
+            protect = self._protect(s)
             _ap, lans, _wan, _svc, _off = ap.roles_of(s)
             stas = ap.stas_of(s)
             try:
@@ -99,6 +102,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 self.log(f"MAC: {e}")
             if stas:
                 self.sta.start(stas, self.ap._nm(), {n: self.mac_for(n, s["ifaceRoles"][n]) for n, *_ in stas})
+            self._stas = self._sta_state(s)
             s = self.check_guest(s)
             try:
                 self.start_vpn(s)
@@ -121,6 +125,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                     self.state, self.error = "ERROR", self.ap.error
                     self.log(f"Fehler: {self.ap.error}")
                     return
+            self._run_s = s
             ifaces = self.service_ifaces(s)
             if s["smbEnabled"]:
                 try:
@@ -142,6 +147,93 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 self.error = self.rescue_text()
             self._sta_seen = time.time()
             self.log("PocketAP aktiv")
+
+    @staticmethod
+    def _protect(s):
+        return ({p for p, on in ((s["rtlPort"], s["rtlEnabled"]), (s["rnsTcpPort"], s["rnsEnabled"] and s["rnsTcpPort"])) if on}, [])
+
+    _stas = {}
+    _rep_tried = False   # own WLAN next to the connected client WLAN was tried
+
+    def _sta_state(self, s):
+        """{iface: (ssid, psk, MAC)} of the client WLANs."""
+        return {n: (ssid, psk, self.mac_for(n, s["ifaceRoles"][n])) for n, ssid, psk in ap.stas_of(s)}
+
+    def switch(self):
+        """New roles or WLAN settings while running: only the ports concerned change. The other networks,
+        their devices, SMB transfers and the web GUI go on. If that fails, a normal restart."""
+        with self.lock:
+            if self.state != "RUNNING":
+                self.stop()
+                self.start()
+                return
+            t0 = time.time()
+            try:
+                self.adopt_renamed_wifi()
+                ok = self._switch()
+            except Exception as e:
+                self.log(f"Umschalten: {e}")
+                ok = False
+            if not ok:
+                self.log("Umschalten nicht möglich – Dienste werden neu gestartet")
+                self.stop()
+                self.start()
+                return
+            self._wifi_check = time.time()
+            self.error = self.rescue_text() if self.rescue else self.wifi_wait_text() if self.ap.waiting_wifi else \
+                self.ap.error if self.ap.ap_failed else None
+            self.log(f"Umgeschaltet in {time.time() - t0:.1f} s – die übrigen Netze liefen weiter")
+
+    def _switch(self):
+        s = self.check_guest(self.run_settings())
+        old_nets, old_ups = [repr(n) for n in self.ap.nets], self.uplinks(self._run_s) if getattr(self, "_run_s", None) else None
+        new = self._sta_state(s)
+        gone = [n for n in self._stas if self._stas[n] != new.get(n)]
+        fresh = [n for n in new if self._stas.get(n) != new[n]]
+        # own WLAN as second network on a client stick: follows the channel of the client WLAN
+        if gone or fresh:
+            self._sta_seen, self._rep_tried = time.time(), False
+        self.ap.release(s, restart_ap=self.ap.virtual and self.ap.phys in gone + fresh)
+        self.sta.stop(only=gone)
+        cloned = {n for n, r in s["ifaceRoles"].items() if r.get("role") in ("wan", "sta") and self.mac_for(n, r)}
+        self.restore_macs(only=set(self.orig_mac) - cloned)
+        self.apply_macs(s)
+
+        def connect():
+            if fresh:
+                self.sta.start([x for x in ap.stas_of(s) if x[0] in fresh], self.ap._nm(), {n: new[n][2] for n in fresh})
+                self._sta_seen = time.time()
+            self._stas = new
+
+        def networks():
+            extra, servers = self.firewall_extra(s), self.dns_servers(s)
+            self._blocked, self._acct, self._rules_t = tuple(extra["blocked"]), (), 0.0
+            return self.ap.start(s, protect=(self._protect(s)[0], self.service_ifaces(s)), seed=self._seed(),
+                                 extra=extra, servers=servers, switch=True)
+        # connecting can take 25 s: the own networks first, unless the own WLAN shares a stick with the client
+        shared = s["apEnabled"] and not ap.roles_of(s)[0]
+        if shared:
+            connect()
+        if not networks():
+            return False
+        if not shared:
+            connect()
+        self._run_s = s
+        ifaces, wan = self.service_ifaces(s), ap.roles_of(s)[2]
+        if s["smbEnabled"]:
+            have = set(self.smb.ifaces or [])
+            if not self.smb.running or set(ifaces) - have or have & set(wan):
+                self.smb.stop()
+                self.smb.start(s, ifaces, self.s.file_users())
+        if [repr(n) for n in self.ap.nets] != old_nets or self.uplinks(s) != old_ups:
+            for f in (self.start_tor, self.start_upnp, self.start_qos):
+                try:
+                    f(s, self.ap.nets)
+                except Exception as e:
+                    self.log(f"{f.__name__}: {e}")
+            threading.Thread(target=self._remote_safe, args=(s, list(self.ap.nets)), daemon=True).start()
+        self._nc_quick = self._net_check = 0.0   # new uplink: check internet and network security now
+        return True
 
     # ------------------------------------------------------------ rescue WLAN
     rescue = None        # Wi-Fi client interface that runs the own WLAN instead (client WLAN not reachable)
@@ -206,7 +298,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         return "on"
 
     def _restart_async(self):
-        threading.Thread(target=lambda: (self.stop(), self.start()), daemon=True).start()
+        threading.Thread(target=self.switch, daemon=True).start()
 
     # ------------------------------------------------------------ users
     def sync_users(self, changed_pw=None):
@@ -274,7 +366,11 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         if changed & {"httpsPort"}:
             self.restart_pending = True
             threading.Thread(target=self._delayed_restart, daemon=True).start()
-        if running and changed & (AP_KEYS | SMB_KEYS | RTL_KEYS):
+        heavy = changed & (AP_KEYS | SMB_KEYS | RTL_KEYS)
+        if running and heavy and heavy <= SWITCH_KEYS:
+            self.log("Anschlüsse geändert – wird umgeschaltet")
+            self._restart_async()
+        elif running and heavy:
             self.log("Einstellungen geändert – Dienste werden neu gestartet")
             threading.Thread(target=lambda: (self.stop(), self.start()), daemon=True).start()
         elif running and changed & BLOCK_KEYS:
@@ -426,6 +522,11 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         restart it when hostapd ends because the stick vanished. At most every 15 s."""
         s = self.run_settings()
         wait = 120 if self.ap.ap_failed else 15
+        if self.state == "RUNNING" and s["apEnabled"] and not self.ap.iface and not self.ap.ap_failed and not self._rep_tried \
+                and not ap.roles_of(s)[0] and any(self.sta_connected(n) for n in self._stas):
+            # the client WLAN is connected now: own WLAN next to it, on the same channel (once per client WLAN)
+            self._rep_tried = True
+            return self._restart_async()
         if self.state != "RUNNING" or not s["apEnabled"] or time.time() - self._wifi_check < wait:
             return
         hp = self.ap.procs.get("hostapd")
@@ -437,8 +538,8 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         if self.ap.waiting_wifi and not self.ap.wifi_present(s) and not self.adopt_renamed_wifi():
             return
         self.log("WLAN-Stick erkannt – Access Point startet" if self.ap.waiting_wifi
-                 else "Access Point: neuer Versuch" if self.ap.ap_failed else "Access Point ausgefallen (WLAN-Stick getrennt?) – Neustart")
-        threading.Thread(target=lambda: (self.stop(), self.start()), daemon=True).start()
+                 else "Access Point: neuer Versuch" if self.ap.ap_failed else "Access Point ausgefallen (WLAN-Stick getrennt?) – neuer Versuch")
+        self._restart_async()
 
     def traffic_list(self):
         return [{"ip": t["ip"], "requests": t["requests"], "blocked": t["blocked"],
@@ -462,6 +563,17 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             self.scan_state = {"progress": -1, "hosts": hosts, "target": ep["ip"]}
             self.log(f"Netzwerkscan: {len(hosts)} Gerät(e) gefunden")
         threading.Thread(target=run, daemon=True).start()
+
+    def wifi_networks(self, iface, pause=False):
+        """WLANs in range. {"networks"} or {"needPause", "clients"}: only possible when the own WLAN goes off for
+        some seconds."""
+        with self.lock:   # not while PocketAP starts or stops
+            nets, err = self.ap.scan_wifi(iface, pause)
+        if nets is None and err == "pause":
+            return {"networks": [], "needPause": True, "clients": len(self.ap.clients())}
+        if nets is None:
+            raise ValueError(f"WLAN-Suche nicht möglich: {err}")
+        return {"networks": nets[:40]}
 
     # ------------------------------------------------------------ setup assistant, locations
     def ports(self):

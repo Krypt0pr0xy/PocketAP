@@ -32,6 +32,10 @@ cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-A
 | Hardware | Werte aus nachgebautem `/proc` und `/sys` eines BeagleBone (Modell, CPU, Takt, Temperatur, Speicher, Strom, Anschlüsse); `iw`-Ausgaben (Kanal, Breite, Signal, Bitrate); Internet-Speedtest mit Testserver-Attrappe |
 | SMB, RTL, Mesh, Sperrliste | Konfigurationen und Parser |
 
+`SwitchTest`: Umschalten ohne Neustart (Stick aus/an, LAN aus, WLAN-Name, eigenes ↔ fremdes WLAN, Repeater, Rückfall auf
+Neustart, Aufräumen); unveränderte Anschlüsse, Samba und hostapd bleiben unberührt. `WifiScanTest`: Suche auf dem Stick mit
+eigenem WLAN und auf einem ausgeschalteten Stick.
+
 ### 1.2 Web-API (`linux/tests/test_web.py`)
 Rollen (admin, user, files), CSRF-Header, Pfade ausserhalb der Freigabe, „Nur lesen“, Abmelden, Benutzerverwaltung.
 Chat-Port: liefert nur die Chat-Seite und die Chat-API (Status, Dateien → 404), Freigabe-Benutzer abgewiesen, Konto anlegen
@@ -65,6 +69,7 @@ Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft
 | `test_details_stay_open` | Aufgeklappte „Angeschlossene USB-Geräte“ und „Technische Details“ bleiben nach der Aktualisierung (2,5 s) offen, zugeklappte zu (Fehler aus 0.7.0). |
 | `test_network_security` | Unterwegs: Risiko-Stufe, Prüfungen, „Was du brauchst“ (VPN, Tor …), erneut prüfen, Sperre per Knopf; Stufe 4 → Warnung auf Start mit Sprung zu Unterwegs. |
 | `test_iphone_home_screen_hint` | iPhone-Safari: Hinweis „Zum Home-Bildschirm“ auf Start, nach „Ok“ weg (auch nach Neuladen); Statusleisten-Farbe = Design. |
+| `test_wifi_scan_on_the_own_wlan_stick` | WLAN-Suche auf dem Stick mit eigenem WLAN: Rückfrage bei verbundenen Geräten, danach Liste. |
 | `test_travel_page` | Unterwegs: bekannte WLANs hinzufügen (zu kurzes Passwort abgewiesen), nach oben schieben, löschen; Login-Seite des Hotels → Banner mit Link auf Unterwegs und Start. |
 | `test_rules_page` | Regeln: Gerät sperren (landet in der Firewall), Zeitfenster mit Ende 07:00, Tageslimit, Regel löschen; Port-Weiterleitung anlegen, öffentliche Ziel-IP abgewiesen, löschen. |
 | `test_system_page_and_english` | System: Sicherungs-Link; Sprache English → Menüs und Netzwerk-Seite englisch; zurück auf Deutsch. |

@@ -131,7 +131,8 @@ Realtek-Sticks mit dem Treiber `rtw88` (z. B. TP-Link Archer T3U) trennen sich a
 hilft `printf "options rtw_usb switch_usb_mode=n\noptions rtw88_usb switch_usb_mode=n\n" | sudo tee /etc/modprobe.d/rtw88.conf`
 und ein Neustart (der Modulname ist je nach Kernel `rtw_usb` oder `rtw88_usb`).
 
-Danach im Browser `http://<IP des Pi>:8080` öffnen (Benutzer `admin`). Der Dienst heisst `pocketapd`
+Danach im Browser `http://<IP des Pi>:8080` öffnen (Benutzer `admin`). Aus den PocketAP-Netzen (WLAN,
+USB, LAN) geht auch die Adresse ohne Port, z. B. `http://192.168.7.2` – selbst wenn dort ein anderer Webserver läuft (nginx im BeagleBone-Image). Der Dienst heisst `pocketapd`
 (`systemctl status pocketapd`); die Einstellungen liegen in `/etc/pocketap/settings.json`.
 Fertiges SD-Karten-Image (experimentell): `scripts/build-image.sh raspios-lite.img.xz PocketAP.deb` legt das Paket
 in ein Debian- oder Raspberry-Pi-OS-Image; beim ersten Start mit Internet (Ethernet/USB) installiert es sich selbst.

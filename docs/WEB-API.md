@@ -54,6 +54,7 @@ Android liefert dieselben Pfade (Einstellungen mit den Android-Schlüsseln, sieh
 | `GET /api/devices`, `POST /api/devices/scan` `{"ifaces"?}` (Linux) | Geräte-Erkennung: `{"nets","hosts","gateway","progress","scanned","scannedNets","self"}`; ohne `ifaces` die eigenen und die früher gewählten Netze |
 | `POST /api/devices/probe` `{"ip"}`, `POST /api/devices/wol` `{"mac","iface"}` (Linux) | Ports eines Geräts prüfen, Wake-on-LAN |
 | `GET /api/wifi/networks?iface=…` (Linux) | WLAN-Suche für den WLAN-Client: `{"networks": [{"ssid","signal","freq","secure"}]}` |
+| POST | `/api/wifi/networks` | `{"iface","pause":true}`: Suche, bei der das eigene WLAN auf diesem Stick einige Sekunden ausgehen darf (GET meldet sonst `needPause`, `clients`) |
 | `GET /api/users` | `{"users": [{"name","display","address"}]}` (ohne Passwort-Hash; `address` = LXMF-Adresse) |
 | `POST /api/users` `{"name","password"?,"display"?}` | Benutzer anlegen oder ändern (Name `a–z0–9_-`, max. 24; Passwort ≥ 8; max. 50 Benutzer); Passwortwechsel meldet ihn ab |
 | `DELETE /api/users?name=…` | Benutzer löschen inkl. LXMF-Adresse, Chats und (Linux) Samba-Konto; seine Sitzungen enden sofort |

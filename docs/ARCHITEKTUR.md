@@ -106,7 +106,8 @@ stateDiagram-v2
     STOPPED --> STARTING: start (Web-GUI oder autostart)
     STARTING --> RUNNING: AP, DHCP/DNS, NAT, SMB, rtl_tcp aktiv
     STARTING --> ERROR: z. B. keine AP-fähige WLAN-Karte
-    RUNNING --> STARTING: AP-/SMB-/RTL-Einstellung geändert
+    RUNNING --> RUNNING: Anschluss-Rolle oder WLAN-Einstellung geändert (Daemon.switch)
+    RUNNING --> STARTING: SMB-, RTL-, VPN-, DNS-Einstellung geändert
     RUNNING --> RUNNING: Notfall-WLAN (fremdes WLAN 3 min weg) / zurück nach 15 min
     RUNNING --> STOPPED: stop – alles wird zurückgesetzt
     ERROR --> STARTING: erneut starten
@@ -116,6 +117,10 @@ Die Firewall ist eine Tabelle `inet pocketap`; `ap.nft_ruleset` baut sie aus Net
 Gäste, gesperrte Geräte, Port-Weiterleitung, Tor, DNS-Zwang, Zähler) und `ap.reload_rules` tauscht sie atomar aus.
 Ein zweiter Thread (`net_loop`, alle 5 s) prüft das Internet und wechselt bei Bedarf das bekannte WLAN.
 Im Web-GUI liegen die Seiten Unterwegs/Regeln/System in `webui/router.js`, die englische Übersetzung in `webui/i18n.js`.
+
+Umschalten ohne Neustart (`Daemon.switch`): Bei neuen Rollen oder WLAN-Einstellungen gibt `ap.release` nur die nicht mehr
+benutzten Anschlüsse frei, `ap.start(switch=True)` ändert nur, was anders ist: unveränderte Adressen, hostapd, dnsmasq,
+Samba und WLAN-Client laufen weiter, die Firewall wird in einem Schritt ersetzt. Klappt das nicht, normaler Neustart.
 
 Der Daemon prüft alle 2 s (`loop`): WLAN-Stick da oder weg (`watch_wifi`, auch umbenannte Sticks), Notfall-WLAN
 (`watch_rescue`) und automatisches Update (`auto_update`, alle 6 h suchen, nachts installieren). Startet das eigene WLAN

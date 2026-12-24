@@ -63,8 +63,10 @@ class Station:
             self.active[iface] = entry
             self.log(f"WLAN-Client {iface} verbindet mit „{ssid}“")
 
-    def stop(self):
-        for iface, e in self.active.items():
+    def stop(self, only=None):
+        """[only]: just these interfaces (roles switched while running), else all."""
+        gone = {i: e for i, e in self.active.items() if only is None or i in only}
+        for iface, e in gone.items():
             if e["how"] == "nm":
                 self.r.run(["nmcli", "connection", "delete", f"pocketap-{iface}"])
                 continue
@@ -86,6 +88,6 @@ class Station:
                 except Exception:
                     p.kill()
             self.r.run(["ip", "addr", "flush", "dev", iface])
-        if self.active:
+        if gone:
             self.log("WLAN-Client getrennt")
-        self.active = {}
+        self.active = {i: e for i, e in self.active.items() if i not in gone}

@@ -221,13 +221,14 @@ class TravelMixin:
             self.r.run(["ip", "link", "set", name, "up"])
             self.log(f"{name}: MAC {mac}" + ("" if code == 0 else f" nicht möglich: {out.strip()[:100]}"))
 
-    def restore_macs(self):
-        for name, mac in self.orig_mac.items():
+    def restore_macs(self, only=None):
+        names = [n for n in self.orig_mac if only is None or n in only]
+        for name in names:
+            mac = self.orig_mac.pop(name)
             if mac and self.ap.iface_exists(name):
                 self.r.run(["ip", "link", "set", name, "down"])
                 self.r.run(["ip", "link", "set", name, "address", mac])
                 self.r.run(["ip", "link", "set", name, "up"])
-        self.orig_mac = {}
 
     def notify_event(self, text):
         """Overridden by the notification part (ntfy); default: nothing."""

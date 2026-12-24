@@ -6,6 +6,7 @@ import ipaddress
 import os
 import re
 import time
+import zlib
 
 from . import blocklist, netinfo
 
@@ -191,8 +192,14 @@ def nft_ruleset(nets, s, wan=None, protect=None, flow=None, x=None):
         rules += ["  flowtable fast {", f"    hook ingress priority 0; devices = {q(flow)};", "  }"]
     fw = [f for f in x.get("forwards") or [] if f.get("ip")]
     tor = x.get("tor")
-    if pocket and (fw or tor or x.get("dnsForce")):
+    own = sorted(set(pocket) - set(guest))
+    web80 = int(x.get("web80") or 0) if own else 0
+    if pocket and (fw or tor or x.get("dnsForce") or web80):
         rules += ["  chain prerouting {", "    type nat hook prerouting priority dstnat; policy accept;"]
+        if web80:
+            # http://<PocketAP> without a port shows the web GUI, also when another web server has port 80
+            # (the BeagleBone images come with nginx)
+            rules.append(f"    iifname {q(own)} fib daddr type local tcp dport 80 redirect to :{web80}")
         up = f"iifname {q(wan)}" if wan else f"iifname != {q(pocket + ['lo'])}"
         for f in fw:
             for proto in (["tcp", "udp"] if f["proto"] == "both" else [f["proto"]]):
@@ -349,13 +356,18 @@ class AccessPoint:
         self.error = None
         self.info = {}
         self._dns_pos = 0
+        self.phys = None           # Wi-Fi interface of the own WLAN (self.iface can be a second one on top of it)
+        self._addr = {}            # iface -> (cidr, ula) that PocketAP put there
+        self._hostapd_want = None  # wanted hostapd configuration of the running own WLAN (before fallbacks)
 
     # -------------------------------------------------------------- helpers
     def _pick_iface(self, s):
         if s["wifiIface"] != "auto":
             return s["wifiIface"]
-        wl = [i for i in netinfo.wifi_ifaces() if i != VIRTUAL_AP]
-        return wl[0] if wl else ("wlan0" if self.r.simulate else None)
+        wl = [i for i in netinfo.wifi_ifaces() if i != VIRTUAL_AP] or (["wlan0"] if self.r.simulate else [])
+        # free sticks first, then the client stick (own WLAN next to it); never one that is off or has another job
+        role = lambda i: (s.get("ifaceRoles") or {}).get(i, {}).get("role", "auto")
+        return next((i for want in ("auto", "sta") for i in wl if role(i) == want), None)
 
     def wifi_present(self, s):
         """The Wi-Fi interface for the AP exists (USB sticks can appear late or vanish)."""
@@ -394,6 +406,8 @@ class AccessPoint:
 
     # -------------------------------------------------------------- start / stop
     def _unmanage(self, iface):
+        if iface in self.nm_unmanaged or iface in self.nd_unmanaged:
+            return  # already ours (roles switched while running)
         if self._nm():
             self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
             self.nm_unmanaged.append(iface)
@@ -405,15 +419,73 @@ class AccessPoint:
             self.r.run(["networkctl", "reload"])
             self.nd_unmanaged.append(iface)
 
-    def start(self, s, protect=None, seed="pocketap", extra=None, servers=None):
+    def _manage_again(self, ifaces):
+        """Gives ports back to NetworkManager / systemd-networkd."""
+        for i in ifaces:
+            if i in self.nm_unmanaged:
+                self.r.run(["nmcli", "device", "set", i, "managed", "yes"])
+                self.nm_unmanaged.remove(i)
+        nd = [i for i in ifaces if i in self.nd_unmanaged]
+        for i in nd:
+            self.r.remove(f"{NETWORKD_DIR}/00-pocketap-{i}.network")
+            self.nd_unmanaged.remove(i)
+        if nd:
+            self.r.run(["networkctl", "reload"])
+            for i in nd:
+                self.r.run(["networkctl", "reconfigure", i])
+
+    def _end(self, name):
+        p = self.procs.pop(name, None)
+        if p is not None:
+            p.terminate()
+            try:
+                p.wait(5)
+            except Exception:
+                p.kill()
+
+    def release(self, s, restart_ap=False):
+        """Before new roles while running: frees only the ports that PocketAP no longer uses; the other
+        networks, their devices and downloads go on. [restart_ap]: the own WLAN has to be built up again."""
+        ap_role, lan_defs, *_ = roles_of(s)
+        freed = []
+        want = (ap_role or self._pick_iface(s)) if s["apEnabled"] else None
+        # the stick of the own WLAN becomes the client (own WLAN at most next to it, on uap0)
+        restart_ap = restart_ap or not self.virtual and self.phys in [n for n, *_ in stas_of(s)]
+        if self.iface and (restart_ap or want != self.phys or not self.iface_exists(self.iface)):
+            self._end("hostapd")
+            self.r.run(["ip", "addr", "flush", "dev", self.iface])
+            if self.virtual:
+                self.r.run(["iw", "dev", self.iface, "del"])
+            else:
+                self.r.run(["ip", "link", "set", self.iface, "down"])
+                self.r.run(["iw", "dev", self.iface, "set", "type", "managed"])
+            freed.append(self.iface)
+            self.nets = [n for n in self.nets if n.kind not in ("ap", "guest")]
+            self.iface, self.virtual, self.phys, self.guest, self.info, self._hostapd_want = None, False, None, None, {}, None
+        lans = {n for n, _ in lan_defs}
+        for n in [n for n in self.lans if n not in lans]:
+            self.r.run(["ip", "addr", "flush", "dev", n])
+            freed.append(n)
+            self.lans.remove(n)
+            self.nets = [x for x in self.nets if x.iface != n]
+        for n in freed:
+            self._addr.pop(n, None)
+        self._manage_again(freed)
+        return freed
+
+    def start(self, s, protect=None, seed="pocketap", extra=None, servers=None, switch=False):
         """Wi-Fi AP (if apEnabled) and LAN ports (role "lan"): addresses, DHCP/DNS, NAT, firewall.
         [extra]: see nft_ruleset (VPN, guests, blocked devices, port forwarding, Tor, counters);
-        [servers]: DNS servers for dnsmasq instead of the uplink's."""
+        [servers]: DNS servers for dnsmasq instead of the uplink's.
+        [switch]: PocketAP runs already (after release()): only what is different is changed."""
         self.error = None
+        old_guest, old_guest_error = self.guest, self.guest_error
         self.extra, self.servers = dict(extra or {}), servers
         self.guest = None
-        self.nm_unmanaged = []
-        self.nd_unmanaged = []
+        if not switch:
+            self.nm_unmanaged = []
+            self.nd_unmanaged = []
+            self._addr, self._hostapd_want = {}, None
         self.waiting_wifi = False
         self.ap_failed = False
         ap_role, lan_defs, wan, _svc, _off = roles_of(s)
@@ -422,22 +494,36 @@ class AccessPoint:
         phys = (ap_role or self._pick_iface(s)) if s["apEnabled"] else None
         if phys and not self.iface_exists(phys):
             phys = None
-        if s["apEnabled"] and not phys:
+        off = s["apEnabled"] and not phys and any(x.get("role") in ("off", "sta") for n, x in (s.get("ifaceRoles") or {}).items()
+                                                  if self.iface_exists(n) and n in (netinfo.wifi_ifaces() or ["wlan0"]))
+        if s["apEnabled"] and not phys and not off:
             # no stick yet: everything else starts; the daemon starts the AP as soon as one appears
             self.waiting_wifi = True
             self.log("Keine WLAN-Schnittstelle gefunden – Access Point startet, sobald ein WLAN-Stick da ist")
+        if phys and phys in [n for n, *_ in stas_of(s)] and not (switch and self.virtual) and not self._station_channel(phys):
+            # the stick is the client and not connected (yet): never take it away from the client WLAN
+            phys = None
         if phys:
             chan = self._station_channel(phys)
-            if chan:
+            if switch and self.virtual and self.phys == phys and self.iface:
+                pass  # own WLAN next to the client WLAN keeps running
+            elif chan:
                 # Wi-Fi is the uplink: second (virtual) interface for the AP on the same channel
                 code, out = self.r.run(["iw", "dev", phys, "interface", "add", VIRTUAL_AP, "type", "__ap"])
                 if code != 0:
-                    self.error = f"WLAN ist Uplink und der Chip kann keinen zweiten AP: {out.strip()[:120]}"
-                    return False
-                self.iface, self.virtual = VIRTUAL_AP, True
-                self.log(f"WLAN {phys} ist Uplink (Kanal {chan}): AP läuft parallel auf {VIRTUAL_AP}")
+                    # not an error of the other networks: they run, the stick stays the client
+                    self.log(f"{phys} ist mit einem WLAN verbunden, der Chip kann nicht gleichzeitig ein eigenes WLAN: {out.strip()[:120]}")
+                    if ap_role:   # wanted as own WLAN, but something else has connected it: tried again later
+                        self.ap_failed = True
+                        self.error = f"WLAN-Access-Point: {phys} ist mit einem anderen WLAN verbunden"
+                    phys = None
+                else:
+                    self.iface, self.virtual = VIRTUAL_AP, True
+                    self.log(f"WLAN {phys} ist Uplink (Kanal {chan}): AP läuft parallel auf {VIRTUAL_AP}")
             else:
                 self.iface, self.virtual = phys, False
+        if phys:
+            self.phys = phys
             self._unmanage(self.iface)
             self.r.run(["rfkill", "unblock", "wlan"])
             self.ula = ula_prefix(seed) if s["ipv6"] else None
@@ -450,26 +536,49 @@ class AccessPoint:
                 nets.append(Net(GUEST_IF, gi.network, str(gi.ip), None, "guest"))
                 self.extra["guest"] = [GUEST_IF]
         self.lans = []
-        for i, (name, ifa) in enumerate(lan_defs):
+        for name, ifa in lan_defs:
             if name == self.iface:
                 continue
             self._unmanage(name)
-            ula = ula_prefix(seed, f"{0x50 + i:x}") if s["ipv6"] else None
+            ula = ula_prefix(seed, f"{0x1000 + zlib.crc32(name.encode()) % 0xe000:x}") if s["ipv6"] else None
             self._address(name, str(ifa), ula)
             self.lans.append(name)
             nets.append(Net(name, ifa.network, str(ifa.ip), ula, "lan"))
             self.log(f"LAN {name}: {ifa} mit DHCP" + (" und NAT" if s["nat"] else ""))
         self.nets = nets
         if not nets:
+            if switch:
+                self._end("hostapd")
+                self._end("dnsmasq")
+                self.r.run(["nft", "delete", "table", "inet", "pocketap"])
+                self.info = {}
             return True
 
         os.makedirs(self.rundir, exist_ok=True) if not self.r.simulate else None
         bf = f"{self.rundir}/blocklist.conf"
         self.r.write(bf, blocklist.dnsmasq_conf(blocklist.domains(s)) if s["blocking"] else "")
         dp = f"{self.rundir}/dnsmasq.conf"
-        self.r.write(dp, dnsmasq_conf(nets, self.rundir, bf, servers))
-        self.r.write(f"{self.rundir}/dnsmasq.log", "")
-        self._dns_pos = 0
+        keep_hp, hconf = False, ""
+        if self.iface:
+            hconf = hostapd_conf(self.iface, s, chan, f"{self.rundir}/hostapd", self._phy_caps(phys), self.guest)
+            hp_proc = self.procs.get("hostapd")
+            keep_hp = switch and hp_proc is not None and hp_proc.poll() is None and hconf == self._hostapd_want
+            if keep_hp and self.guest and not old_guest:
+                # the chip could not run the guest WLAN: still so
+                nets = self.nets = [n for n in nets if n.kind != "guest"]
+                self.extra["guest"] = []
+            if keep_hp:
+                self.guest, self.guest_error = old_guest, old_guest_error
+        elif switch:
+            self._end("hostapd")
+        dconf = dnsmasq_conf(nets, self.rundir, bf, servers)
+        dns_proc = self.procs.get("dnsmasq")
+        keep_dns = switch and dns_proc is not None and dns_proc.poll() is None and self.r.read(dp) == dconf
+        if not keep_dns:
+            self._end("dnsmasq")
+            self.r.write(dp, dconf)
+            self.r.write(f"{self.rundir}/dnsmasq.log", "")
+            self._dns_pos = 0
 
         self._sysctl("net.ipv4.ip_forward", 1 if s["nat"] else 0)
         if s["ipv6"] and s["nat"]:
@@ -478,13 +587,16 @@ class AccessPoint:
                 if up:
                     self._sysctl(f"net.ipv6.conf.{up}.accept_ra", 2)
             self._sysctl("net.ipv6.conf.all.forwarding", 1)
-        self.r.run(["nft", "delete", "table", "inet", "pocketap"])
+        if not switch:
+            self.r.run(["nft", "delete", "table", "inet", "pocketap"])
         pocket = [n.iface for n in nets]
         prot = (protect[0], list(protect[1]) + pocket) if protect else None
         ups = [u for u in (wan or [netinfo.default_uplink(self.r)]) if u and u not in pocket]
         flow = pocket + ups if ups else []
         self._nft = (s, wan, prot)
-        self.r.write(f"{self.rundir}/nat.nft", nft_ruleset(nets, s, wan, prot, flow, self.extra))
+        # while running: replaced in one step, open connections stay
+        swap = "table inet pocketap {}\ndelete table inet pocketap\n" if switch else ""
+        self.r.write(f"{self.rundir}/nat.nft", swap + nft_ruleset(nets, s, wan, prot, flow, self.extra))
         code, out = self.r.run(["nft", "-f", f"{self.rundir}/nat.nft"])
         if code != 0 and flow:
             # kernel without flow offload (nf_flow_table): the normal path
@@ -500,16 +612,20 @@ class AccessPoint:
 
         if self.iface:
             hp = f"{self.rundir}/hostapd.conf"
-            self.r.write(hp, hostapd_conf(self.iface, s, chan, f"{self.rundir}/hostapd", self._phy_caps(phys), self.guest), 0o600)
-            self.procs["hostapd"] = self.r.spawn(["hostapd", hp], f"{self.rundir}/hostapd.log")
-        self.guest_error = ""
-        if self.guest:
-            self._guest_addr_later = True
-        self.procs["dnsmasq"] = self.r.spawn(["dnsmasq", "--keep-in-foreground", f"--conf-file={dp}"],
-                                             f"{self.rundir}/dnsmasq.out")
+            if not keep_hp:
+                self._end("hostapd")
+                self._hostapd_want = hconf
+                self.r.write(hp, hconf, 0o600)
+                self.procs["hostapd"] = self.r.spawn(["hostapd", hp], f"{self.rundir}/hostapd.log")
+                self._addr.pop(GUEST_IF, None)
+        if not keep_hp:
+            self.guest_error = ""
+        if not keep_dns:
+            self.procs["dnsmasq"] = self.r.spawn(["dnsmasq", "--keep-in-foreground", f"--conf-file={dp}"],
+                                                 f"{self.rundir}/dnsmasq.out")
         if self.guest and self.r.simulate:
             self._address(GUEST_IF, self.guest["ip"], None)
-        if not self.r.simulate:
+        if not self.r.simulate and not (keep_dns and (keep_hp or not self.iface)):
             time.sleep(1.5)
             hp_proc = self.procs.get("hostapd")
             if hp_proc is not None and hp_proc.poll() is not None and "ht_capab=" in self.r.read(f"{self.rundir}/hostapd.conf"):
@@ -541,6 +657,7 @@ class AccessPoint:
                         self.log(f"Access Point ausgefallen ({msg}) – Internet-Weitergabe, LAN und USB laufen weiter")
                         self.procs.pop("hostapd")
                         self.r.run(["ip", "addr", "flush", "dev", self.iface])
+                        self._addr.pop(self.iface, None)
                         if self.virtual:
                             self.r.run(["iw", "dev", self.iface, "del"])
                         nets = [n for n in nets if n.kind not in ("ap", "guest")]
@@ -624,11 +741,102 @@ class AccessPoint:
         return parse_counters(out) if code == 0 else {}
 
     def _address(self, iface, cidr, ula):
+        if self._addr.get(iface) == (cidr, ula):
+            return  # unchanged: connected devices notice nothing
+        self._addr[iface] = (cidr, ula)
         self.r.run(["ip", "addr", "flush", "dev", iface])
         self.r.run(["ip", "addr", "add", cidr, "dev", iface])
         if ula:
             self.r.run(["ip", "-6", "addr", "add", f"{ula}::1/64", "dev", iface])
         self.r.run(["ip", "link", "set", iface, "up"])
+
+    # -------------------------------------------------------------- WLAN scan
+    SCAN_IF = "pa-scan"
+
+    def scan_wifi(self, iface, pause=False):
+        """WLANs in range -> (networks or None, error). Most chips refuse a normal scan while they run the own
+        WLAN ("Operation not supported"); then: forced scan, scan with a second interface on the same chip and,
+        only with [pause], the own WLAN goes off for some seconds. Error "pause" = only possible with [pause]."""
+        nap = (lambda t: None) if self.r.simulate else time.sleep
+        own = iface == self.iface and "hostapd" in self.procs
+        if not own:
+            self._wake(iface, nap)
+
+        def scan(dev, *flags):
+            code, out = self.r.run(["iw", "dev", dev, "scan", *flags], timeout=20)
+            if code != 0 and "(-16)" in out:   # another scan is running
+                nap(3)
+                code, out = self.r.run(["iw", "dev", dev, "scan", *flags], timeout=20)
+            return netinfo.parse_wifi_scan(out) if code == 0 else None, out.strip()[-120:]
+        nets, err = scan(iface)
+        for _ in range(3):
+            if nets is not None or own or "(-100)" not in err:
+                break
+            # "Network is down": the port was off or is just being set up again
+            self._wake(iface, nap, hard=True)
+            nets, err = scan(iface)
+        if nets is not None or not own:
+            if nets is None and "(-100)" in err:
+                err = f"{iface} lässt sich nicht einschalten – Stick aus- und wieder einstecken. " + self.wifi_hint()
+            return nets, err.strip()
+        nets, _ = scan(iface, "ap-force")
+        if nets:
+            return nets, ""
+        code, _ = self.r.run(["iw", "dev", iface, "interface", "add", self.SCAN_IF, "type", "managed"])
+        if code == 0:
+            try:
+                if self.r.run(["ip", "link", "set", self.SCAN_IF, "up"])[0] == 0:
+                    nets, _ = scan(self.SCAN_IF)
+            finally:
+                self.r.run(["iw", "dev", self.SCAN_IF, "del"])
+            if nets:
+                return nets, ""
+        return self._scan_paused(iface, scan, nap) if pause else (None, "pause")
+
+    def _wake(self, iface, nap, hard=False):
+        """Switches a Wi-Fi port on for a scan (it may be blocked, off or still in access point mode)."""
+        self.r.run(["rfkill", "unblock", "wlan"])
+        code, info = self.r.run(["iw", "dev", iface, "info"])
+        if hard or "type AP" in (info or ""):
+            self.r.run(["ip", "link", "set", iface, "down"])
+            self.r.run(["iw", "dev", iface, "set", "type", "managed"])
+        code, _ = self.r.run(["ip", "link", "set", iface, "up"])
+        if hard or code != 0:
+            nap(2)
+
+    def _scan_paused(self, iface, scan, nap):
+        self.log("WLAN-Suche: eigenes WLAN kurz aus")
+        # not in procs meanwhile: the watchdog must not take the pause for a failure
+        p = self.procs.pop("hostapd")
+        p.terminate()
+        try:
+            p.wait(5)
+        except Exception:
+            p.kill()
+        try:
+            self.r.run(["ip", "link", "set", iface, "down"])
+            self.r.run(["iw", "dev", iface, "set", "type", "managed"])
+            self.r.run(["ip", "link", "set", iface, "up"])
+            nap(1)
+            nets, err = scan(iface)
+            if not nets:
+                nap(2)
+                again, err2 = scan(iface)
+                nets, err = (again, err2) if again is not None else (nets, err)
+        finally:
+            self.r.run(["ip", "link", "set", iface, "down"])
+            self.procs["hostapd"] = self.r.spawn(["hostapd", f"{self.rundir}/hostapd.conf"], f"{self.rundir}/hostapd.log")
+            nap(1.5)
+            # taking the interface down removed the IPv6 address (and the guest interface)
+            net = next((n for n in self.nets if n.iface == iface), None)
+            self._addr.pop(iface, None)
+            self._addr.pop(GUEST_IF, None)
+            if net:
+                self._address(iface, f"{net.gw}/{net.network.prefixlen}", net.ula)
+            if self.guest:
+                self._address(GUEST_IF, self.guest["ip"], None)
+            self.log("WLAN-Suche fertig, eigenes WLAN wieder an")
+        return nets, err
 
     def update_blocklist(self, s):
         """New blocklist: rewrite the file, dnsmasq reloads on SIGHUP is not enough for conf-file -> restart."""
@@ -669,19 +877,12 @@ class AccessPoint:
             self.r.run(["ip", "addr", "flush", "dev", self.iface])
             if self.virtual:
                 self.r.run(["iw", "dev", self.iface, "del"])
-        for i in self.nm_unmanaged:
-            self.r.run(["nmcli", "device", "set", i, "managed", "yes"])
-        if self.nd_unmanaged:
-            for i in self.nd_unmanaged:
-                self.r.remove(f"{NETWORKD_DIR}/00-pocketap-{i}.network")
-            self.r.run(["networkctl", "reload"])
-            for i in self.nd_unmanaged:
-                self.r.run(["networkctl", "reconfigure", i])
-            self.nd_unmanaged = []
+        self._manage_again(list(dict.fromkeys(self.nm_unmanaged + self.nd_unmanaged)))
         if self.iface or self.lans:
             self.log("Netzwerk beendet, Einstellungen zurückgesetzt")
         self.nm_unmanaged, self.lans, self.nets = [], [], []
         self.iface, self.virtual, self.info = None, False, {}
+        self.phys, self._addr, self._hostapd_want, self.guest = None, {}, None, None
 
     @property
     def running(self):

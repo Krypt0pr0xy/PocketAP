@@ -669,6 +669,219 @@ class HardwareTest(unittest.TestCase):
         self.assertIsNotNone(r["ping"])
 
 
+class WifiScanTest(unittest.TestCase):
+    """Search for WLANs while the stick runs the own WLAN: the chip answers 'Operation not supported (-95)'."""
+    NETS = "BSS 02:11:22:33:44:55(on wlan0)\n\tfreq: 2437\n\tsignal: -50.00 dBm\n\tSSID: Hotel\n"
+    NO = (161, "command failed: Operation not supported (-95)")
+
+    def ap(self, **answers):
+        test = self
+
+        class R(SimRunner):
+            managed = False
+
+            def run(self, args, **kw):
+                code, out = super().run(args, **kw)
+                key = " ".join(args)
+                if key == "iw dev wlan0 set type managed":
+                    self.managed = True
+                if key in answers:
+                    return answers[key]
+                if key.startswith("iw dev wlan0 scan"):
+                    return (0, test.NETS) if self.managed else test.NO
+                if key.startswith("iw dev wlan0 interface add"):
+                    return test.NO
+                return code, out
+        r = R({"ip -j route show default": (0, json.dumps([{"dev": "eth0"}]))})
+        a = ap.AccessPoint(r, "/run/pa", lambda t: None)
+        self.assertTrue(a.start(settings(wifiIface="wlan0"), seed="m"))
+        r.calls.clear()
+        return a, r
+
+    def test_asks_before_the_own_wlan_goes_off(self):
+        a, r = self.ap()
+        hp = a.procs["hostapd"]
+        self.assertEqual(a.scan_wifi("wlan0"), (None, "pause"))
+        self.assertIs(a.procs["hostapd"], hp)
+        self.assertIsNone(hp.poll(), "eigenes WLAN läuft weiter")
+        self.assertFalse(r.commands("hostapd"))
+
+    def test_pause_scans_and_brings_the_own_wlan_back(self):
+        a, r = self.ap()
+        old = a.procs["hostapd"]
+        nets, err = a.scan_wifi("wlan0", pause=True)
+        self.assertEqual([n["ssid"] for n in nets], ["Hotel"])
+        self.assertIsNotNone(old.poll(), "altes hostapd beendet")
+        self.assertIsNot(a.procs["hostapd"], old)
+        self.assertTrue(a.running)
+        self.assertEqual(len(r.commands("hostapd")), 1)
+        after = r.calls[r.calls.index(["hostapd", "/run/pa/hostapd.conf"]):]
+        self.assertIn(["ip", "addr", "add", "192.168.49.1/24", "dev", "wlan0"], after, "Adresse wieder gesetzt")
+        self.assertTrue([c for c in after if c[:4] == ["ip", "-6", "addr", "add"]], "IPv6-Adresse wieder gesetzt")
+
+    def test_own_wlan_returns_even_when_the_scan_fails(self):
+        a, r = self.ap(**{"iw dev wlan0 scan": self.NO})
+        nets, err = a.scan_wifi("wlan0", pause=True)
+        self.assertIsNone(nets)
+        self.assertIn("-95", err)
+        self.assertTrue(a.running)
+        self.assertEqual(len(r.commands("hostapd")), 1)
+
+    def test_forced_scan_and_second_interface_need_no_pause(self):
+        a, r = self.ap(**{"iw dev wlan0 scan ap-force": (0, self.NETS)})
+        self.assertEqual(a.scan_wifi("wlan0")[0][0]["ssid"], "Hotel")
+        a, r = self.ap(**{"iw dev wlan0 interface add pa-scan type managed": (0, ""), "iw dev pa-scan scan": (0, self.NETS)})
+        self.assertEqual(a.scan_wifi("wlan0")[0][0]["ssid"], "Hotel")
+        self.assertIn(["iw", "dev", "pa-scan", "del"], r.calls)
+        self.assertFalse(r.commands("hostapd"))
+
+    def test_other_stick_scans_normally(self):
+        a, r = self.ap(**{"iw dev wlan1 scan": (0, self.NETS)})
+        self.assertEqual(a.scan_wifi("wlan1", pause=True)[0][0]["ssid"], "Hotel")
+        self.assertFalse(r.commands("hostapd"))
+
+
+class SwitchTest(unittest.TestCase):
+    """New roles while running: only the port concerned changes, no restart of PocketAP."""
+    ROLES = {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"},
+             "eth1": {"role": "lan", "ip": "10.10.0.1/24"}}
+
+    def make(self, d, answers=None, **kw):
+        s = Settings(f"{d}/settings.json")
+        s.update(dict({"rnsEnabled": False, "shareDir": f"{d}/share", "ifaceRoles": self.ROLES}, **kw))
+        r = SimRunner(answers or {})
+        dm = daemon.Daemon(s, r, f"{d}/run", f"{d}/state", "")
+        dm._restart_async = dm.switch
+        dm.start()
+        self.assertEqual(dm.state, "RUNNING", dm.error)
+        self.full = []
+        stop = dm.stop
+        dm.stop = lambda: (self.full.append(1), stop())
+        r.calls.clear()
+        return dm, r
+
+    @staticmethod
+    def touched(r, iface):
+        return [c for c in r.calls if iface in c and (c[:2] == ["ip", "addr"] or c[:2] == ["ip", "link"])]
+
+    def test_stick_off_leaves_usb_smb_and_lan_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d)
+            smb_proc, old_hp = dm.smb.proc, dm.ap.procs["hostapd"]
+            dm.apply_settings({"ifaceRoles": dict(self.ROLES, wlan0={"role": "off"})})
+            self.assertEqual(self.full, [], "kein Neustart")
+            self.assertEqual(dm.state, "RUNNING")
+            self.assertIsNone(dm.error)
+            self.assertIsNotNone(old_hp.poll())
+            self.assertNotIn("hostapd", dm.ap.procs)
+            self.assertIsNone(dm.ap.iface, "ein ausgeschalteter Stick wird nicht als eigenes WLAN genommen")
+            self.assertEqual([n.iface for n in dm.ap.nets], ["eth1", "usb0"])
+            self.assertEqual(self.touched(r, "usb0") + self.touched(r, "eth1"), [])
+            self.assertIs(dm.smb.proc, smb_proc)
+            self.assertNotIn(["nft", "delete", "table", "inet", "pocketap"], r.calls, "Firewall ohne Lücke ersetzt")
+            self.assertTrue(r.files[f"{d}/run/nat.nft"].startswith("table inet pocketap {}\ndelete table"))
+            # and on again
+            r.calls.clear()
+            dm.apply_settings({"ifaceRoles": self.ROLES})
+            self.assertEqual(dm.ap.iface, "wlan0")
+            self.assertTrue(dm.ap.running)
+            self.assertEqual(self.touched(r, "usb0"), [])
+            self.assertEqual(self.full, [])
+
+    def test_lan_change_keeps_own_wlan(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d)
+            hp = dm.ap.procs["hostapd"]
+            dm.apply_settings({"ifaceRoles": dict(self.ROLES, eth1={"role": "off"})})
+            self.assertIs(dm.ap.procs["hostapd"], hp)
+            self.assertIsNone(hp.poll())
+            self.assertEqual(self.touched(r, "wlan0") + self.touched(r, "usb0"), [])
+            self.assertIn(["ip", "addr", "flush", "dev", "eth1"], r.calls)
+            dns = dm.ap.procs["dnsmasq"]
+            dm.apply_settings({"ifaceRoles": dict(self.ROLES, eth1={"role": "off"}, eth0={"role": "off"})})
+            self.assertIs(dm.ap.procs["dnsmasq"], dns, "gleiche Netze: DHCP und DNS laufen weiter")
+
+    def test_wlan_name_restarts_only_the_own_wlan(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d)
+            hp, dns = dm.ap.procs["hostapd"], dm.ap.procs["dnsmasq"]
+            dm.apply_settings({"ssid": "Neu"})
+            self.assertIsNotNone(hp.poll())
+            self.assertIn("Neu", r.files[f"{d}/run/hostapd.conf"])
+            self.assertIs(dm.ap.procs["dnsmasq"], dns)
+            self.assertEqual(self.touched(r, "usb0"), [])
+            self.assertEqual(dm.ap.info["ssid"], "Neu")
+            self.assertEqual(self.full, [])
+
+    def test_ap_to_client_and_other_password(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d)
+            sta = lambda psk: dict(self.ROLES, wlan0={"role": "sta", "ssid": "Hotel", "psk": psk})
+            dm.apply_settings({"ifaceRoles": sta("geheim123")})
+            self.assertIn(["iw", "dev", "wlan0", "set", "type", "managed"], r.calls)
+            first = dm.sta.active["wlan0"]
+            self.assertIsNone(dm.ap.iface, "Stick bleibt beim fremden WLAN")
+            dm.apply_settings({"ifaceRoles": dict(sta("geheim123"), eth1={"role": "off"})})
+            self.assertIs(dm.sta.active["wlan0"], first, "Verbindung bleibt")
+            dm.apply_settings({"ifaceRoles": sta("anderes456")})
+            self.assertIsNot(dm.sta.active["wlan0"], first)
+            dm.apply_settings({"ifaceRoles": self.ROLES})
+            self.assertEqual(dm.sta.active, {})
+            self.assertEqual(dm.ap.iface, "wlan0")
+            self.assertEqual(self.full, [])
+
+    def test_repeater_starts_once_connected(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d, ifaceRoles={"wlan0": {"role": "sta", "ssid": "Hotel", "psk": "geheim123"}})
+            self.assertIsNone(dm.ap.iface)
+            r.answers.update({"iw dev wlan0 link": (0, "Connected to 02:11:22:33:44:55"), "iw dev wlan0 info": (0, "channel 6 (2437 MHz)")})
+            dm.watch_wifi()
+            self.assertEqual(dm.ap.iface, "uap0")
+            self.assertTrue(dm.sta.active)
+
+    def test_failure_falls_back_to_restart(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d)
+
+            def boom():
+                raise RuntimeError("x")
+            dm._switch = boom
+            dm.apply_settings({"ifaceRoles": dict(self.ROLES, wlan0={"role": "off"})})
+            self.assertEqual(self.full, [1])
+            self.assertEqual(dm.state, "RUNNING")
+
+    def test_full_stop_after_switching_cleans_up(self):
+        with tempfile.TemporaryDirectory() as d:
+            dm, r = self.make(d, {"nmcli -t -f RUNNING general": (0, "running")})
+            dm.apply_settings({"ifaceRoles": dict(self.ROLES, wlan0={"role": "off"})})
+            self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "yes"], r.calls)
+            r.calls.clear()
+            dm.stop()
+            for i in ("usb0", "eth1"):
+                self.assertIn(["ip", "addr", "flush", "dev", i], r.calls)
+                self.assertIn(["nmcli", "device", "set", i, "managed", "yes"], r.calls)
+            self.assertIn(["nft", "delete", "table", "inet", "pocketap"], r.calls)
+
+    def test_scan_on_a_port_that_is_off(self):
+        """'Network is down (-100)': the port is switched on and searched again."""
+        state = {"up": 0}
+
+        class R(SimRunner):
+            def run(self, args, **kw):
+                super().run(args, **kw)
+                if args[:3] == ["ip", "link", "set"] and args[-1] == "up":
+                    state["up"] += 1
+                if args[-1] == "scan":
+                    return (0, WifiScanTest.NETS) if state["up"] >= 2 else (156, "command failed: Network is down (-100)")
+                return 0, ""
+        a = ap.AccessPoint(R(), "/run/pa", lambda t: None)
+        self.assertEqual(a.scan_wifi("wlan0")[0][0]["ssid"], "Hotel")
+        state["up"] = -100
+        nets, err = a.scan_wifi("wlan0")
+        self.assertIsNone(nets)
+        self.assertIn("lässt sich nicht einschalten", err)
+
+
 class RescueWifiTest(unittest.TestCase):
     """Plug and play without lock-out: client WLAN not reachable -> the stick opens the own WLAN for a while;
     the own WLAN failing does not take LAN/USB down."""

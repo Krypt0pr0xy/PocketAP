@@ -541,6 +541,8 @@ class ExtrasMixin:
     def firewall_extra(self, s, clients=None):
         x = {"blocked": sorted(self.blocked_macs(s)), "forwards": s["portForwards"], "dnsForce": s["dnsForce"],
              "captive": self.net.get("state") == "captive"}
+        if s["webPort"] != 80:
+            x["web80"] = s["webPort"]
         v = self.vpn_iface(s)
         if v:
             x["vpn"], x["kill"] = v, s["vpnKill"]
