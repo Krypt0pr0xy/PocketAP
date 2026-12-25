@@ -741,6 +741,33 @@ class WifiScanTest(unittest.TestCase):
         self.assertFalse(r.commands("hostapd"))
 
 
+class LikeLnxrouterTest(unittest.TestCase):
+    """Taken over from linux-router: power saving off, IPv6 address after hostapd, own MAC for the second network."""
+
+    def test_power_save_and_ipv6_after_hostapd(self):
+        r = SimRunner({"ip -j route show default": (0, json.dumps([{"dev": "eth0"}]))})
+        a = ap.AccessPoint(r, "/run/pa", lambda t: None)
+        self.assertTrue(a.start(settings(wifiIface="wlan0"), seed="m"))
+        self.assertIn(["iw", "dev", "wlan0", "set", "power_save", "off"], r.calls)
+        v6 = ["ip", "-6", "addr", "replace", f"{a.ula}::1/64", "dev", "wlan0"]
+        self.assertGreater(r.calls.index(v6), next(i for i, c in enumerate(r.calls) if c[0] == "hostapd"))
+
+    def test_second_network_gets_its_own_mac(self):
+        r = SimRunner({"iw dev wlan0 link": (0, "Connected to 11:22:33:44:55:66"), "iw dev wlan0 info": (0, "channel 6 (2437 MHz)")})
+        a = ap.AccessPoint(r, "/run/pa", lambda t: None)
+        a._mac = lambda i: "00:11:22:33:44:55"
+        self.assertTrue(a.start(settings(wifiIface="wlan0"), seed="m"))
+        mac = next(c[-1] for c in r.calls if c[:4] == ["ip", "link", "set", "uap0"] and c[4] == "address")
+        self.assertNotEqual(mac, "00:11:22:33:44:55")
+        self.assertEqual(int(mac[:2], 16) & 3, 2, "lokal verwaltet, kein Multicast")
+
+    def test_client_without_power_saving(self):
+        from pocketapd import sta
+        r = SimRunner()
+        sta.Station(r, "/run/pa", lambda t: None).start([("wlan0", "Hotel", "geheim123")], False)
+        self.assertIn(["iw", "dev", "wlan0", "set", "power_save", "off"], r.calls)
+
+
 class SwitchTest(unittest.TestCase):
     """New roles while running: only the port concerned changes, no restart of PocketAP."""
     ROLES = {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"},

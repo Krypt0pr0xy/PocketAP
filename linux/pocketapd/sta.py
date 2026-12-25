@@ -35,6 +35,7 @@ class Station:
             if not ssid:
                 self.log(f"WLAN-Client {iface}: kein Netzwerkname gesetzt")
                 continue
+            self.r.run(["iw", "dev", iface, "set", "power_save", "off"])  # faster, no drop-outs
             if nm:
                 cmd = ["nmcli", "--wait", "25", "device", "wifi", "connect", ssid, "ifname", iface, "name", f"pocketap-{iface}"]
                 if psk:

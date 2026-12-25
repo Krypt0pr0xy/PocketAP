@@ -526,6 +526,14 @@ class AccessPoint:
             self.phys = phys
             self._unmanage(self.iface)
             self.r.run(["rfkill", "unblock", "wlan"])
+            if self.virtual:
+                # two networks on one stick need two MACs (many drivers give both the same one)
+                own, mac = self._mac(phys), self._mac(self.iface)
+                if own and own == mac and self.iface not in self._addr:
+                    self.r.run(["ip", "link", "set", self.iface, "down"])
+                    self.r.run(["ip", "link", "set", self.iface, "address", _guest_bssid(own, seed)])
+            # power saving of the stick costs speed and causes drop-outs
+            self.r.run(["iw", "dev", phys, "set", "power_save", "off"])
             self.ula = ula_prefix(seed) if s["ipv6"] else None
             self._address(self.iface, f"{s['apIp']}/{s['apPrefix']}", self.ula)
             nets.append(Net(self.iface, f"{s['apIp']}/{s['apPrefix']}", s["apIp"], self.ula, "ap"))
@@ -686,6 +694,9 @@ class AccessPoint:
                     return False
         if self.guest and not self.r.simulate:
             self._address(GUEST_IF, self.guest["ip"], None)
+        if self.iface and self.ula and not keep_hp:
+            # hostapd switched the port off and on for the access point mode: that removed the IPv6 address
+            self.r.run(["ip", "-6", "addr", "replace", f"{self.ula}::1/64", "dev", self.iface])
         if self.iface:
             self.info = {"ssid": s["ssid"], "passphrase": s["passphrase"], "ip": s["apIp"], "iface": self.iface,
                          "ipv6": f"{self.ula}::1" if self.ula else ""}

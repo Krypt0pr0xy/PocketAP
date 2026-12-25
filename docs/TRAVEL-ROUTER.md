@@ -63,6 +63,12 @@ unsichere WLANs reicht ein VPN. Bei Stufe 3–4 Warnung auf Start, bei neuen Ang
 **Sperre im fremden Netz** (`uplinkShield`): Web-GUI, HTTPS und SMB vom Uplink aus gesperrt – automatisch bei offenem
 WLAN, Login-Seite oder unbekanntem Standort (wenn Standorte gespeichert sind), oder immer/nie.
 
+## Von linux-router (lnxrouter) übernommen (0.8.3)
+
+Stromsparen des WLAN-Sticks aus (mehr Tempo, weniger Aussetzer), IPv6-Adresse erst nach dem Start von hostapd (der nimmt sie
+beim Wechsel in den AP-Modus weg), eigene MAC für das zweite Netz auf demselben Stick (eigenes neben fremdem WLAN).
+Anders als dort: Weiterleitung mit nftables-Flowtable statt iptables, Umschalten ohne Neustart.
+
 ## Grenzen
 
 - DNS über HTTPS (DoH) gibt es nicht, nur DoT; Geräte mit eigenem DoH umgehen den Filter.
