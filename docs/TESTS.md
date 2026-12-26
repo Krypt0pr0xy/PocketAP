@@ -71,6 +71,7 @@ Startet `pocketapd` mit Demo-Daten und Chromium (headless). Jede Prüfung läuft
 | `test_iphone_home_screen_hint` | iPhone-Safari: Hinweis „Zum Home-Bildschirm“ auf Start, nach „Ok“ weg (auch nach Neuladen); Statusleisten-Farbe = Design. |
 | `test_wifi_scan_on_the_own_wlan_stick` | WLAN-Suche auf dem Stick mit eigenem WLAN: Rückfrage bei verbundenen Geräten, danach Liste. |
 | `test_show_password` | Auge im Passwortfeld: anzeigen/verbergen, Text und Fokus bleiben, bleibt nach der Aktualisierung offen, gross genug zum Tippen. |
+| `test_dialog_fits_the_screen` | Einstellungsfenster in der App: nicht zusammengefallen (Fehler bis 0.8.3), auch auf niedrigen Bildschirmen ganz erreichbar. |
 | `test_travel_page` | Unterwegs: bekannte WLANs hinzufügen (zu kurzes Passwort abgewiesen), nach oben schieben, löschen; Login-Seite des Hotels → Banner mit Link auf Unterwegs und Start. |
 | `test_rules_page` | Regeln: Gerät sperren (landet in der Firewall), Zeitfenster mit Ende 07:00, Tageslimit, Regel löschen; Port-Weiterleitung anlegen, öffentliche Ziel-IP abgewiesen, löschen. |
 | `test_system_page_and_english` | System: Sicherungs-Link; Sprache English → Menüs und Netzwerk-Seite englisch; zurück auf Deutsch. |

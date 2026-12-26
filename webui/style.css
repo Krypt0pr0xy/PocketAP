@@ -311,9 +311,10 @@ header.top .back { margin-left: -6px; }
 .composer textarea { min-height: 44px; height: 44px; font-family: var(--body); font-size: 14px; }
 
 /* ---------------------------------------------------------------- dialog, toast, login */
-.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); backdrop-filter: blur(3px); display: grid; place-items: center; z-index: 20; padding: 16px; }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); backdrop-filter: blur(3px); display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; z-index: 20;
+  padding: calc(16px + max(env(safe-area-inset-top), var(--sat, 0px))) calc(16px + var(--sar, 0px)) calc(16px + max(env(safe-area-inset-bottom), var(--sab, 0px))) calc(16px + var(--sal, 0px)); }
 .dialog { background: var(--s2); border: 1px solid var(--outline); border-radius: calc(var(--rL) + 6px); padding: 22px; width: 100%; max-width: 440px;
-  max-height: 90vh; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.4); animation: rise .18s ease-out; }
+  max-height: 100%; /* of the scrim, not vh: the Android WebView can report a wrong vh */ overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.4); animation: rise .18s ease-out; }
 .dialog h3 { margin: 0 0 12px; font: 650 20px var(--head); }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .toast { position: fixed; left: 50%; bottom: calc(100px + var(--sab, 0px)); transform: translateX(-50%); background: var(--text); color: var(--bg);

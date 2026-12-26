@@ -8,6 +8,7 @@ Screenshots of every page go to $PA_SHOTS (e.g. docs/menus to refresh the docume
 otherwise to a temporary folder. Skipped when no Chromium is installed.
 """
 import os
+import re
 import tempfile
 import time
 import unittest
@@ -470,6 +471,30 @@ class WebGuiTest(unittest.TestCase):
         for t in ("keyDown", "keyUp"):
             b.call("Input.dispatchKeyEvent", type=t, key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r" if t == "keyDown" else "")
         self.assertTrue(b.wait("!!document.querySelector('header.top h1')"), "Enter meldet nicht an")
+
+    def test_dialog_fits_the_screen(self):
+        """Settings dialog in the app: not collapsed, inside the screen also on low screens, everything reachable by scrolling."""
+        b = self.b
+        with open(os.path.join(WEBUI, "style.css")) as f:
+            css = f.read()
+        rule = css[css.index(".dialog {"):]
+        self.assertNotRegex(re.sub(r"/\*.*?\*/", "", rule[:rule.index("}")], flags=re.S), r"\d[dsl]?vh", "vh ist im Android-WebView unzuverlässig")
+        self.view = "phone"
+        self.open("phone", android=True)
+        for h in (900, 480):
+            b.size(412, h, True)
+            b.js("document.documentElement.style.setProperty('--sat', '30px'); document.documentElement.style.setProperty('--sab', '24px'); 1")
+            self.click("header.top [data-act=settings]")
+            r = b.js("(() => { const d = document.querySelector('.dialog'), q = d.getBoundingClientRect(); d.scrollTop = 1e6;"
+                     " const l = [...d.querySelectorAll('button')].pop().getBoundingClientRect();"
+                     " return [q.top, q.bottom, q.height, innerHeight, l.bottom <= q.bottom + 1, d.scrollHeight]; })()")
+            self.assertGreaterEqual(r[0], 30, r)
+            self.assertLessEqual(r[1], r[3] - 24, r)
+            self.assertGreaterEqual(r[2], min(r[5], h - 90), f"zusammengefallen: {r}")
+            self.assertTrue(r[4], "letzter Knopf nicht erreichbar")
+            b.screenshot(os.path.join(self.out, f"web_settings_app_{h}.png"))
+            self.click("[data-act=closeDialog]")
+        self.assertEqual(b.errors, [])
 
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""

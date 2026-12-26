@@ -122,6 +122,8 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun makeWebView(url: String) = WebView(this).apply {
+        // full size from the start: with the default "wrap content" the page gets a wrong height for vh units
+        layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundColor(android.graphics.Color.parseColor("#0f1419"))
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
