@@ -272,7 +272,8 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
     def rescue_text(self):
         st = dict((n, (ssid, psk)) for n, ssid, psk in ap.stas_of(self.s.get()))
         ssid = st.get(self.rescue, ("",))[0]
-        return (f"Notfall-WLAN: „{ssid}“ ist nicht erreichbar – {self.rescue} öffnet solange das eigene WLAN "
+        why = "Passwort falsch" if self.sta.problem.get(self.rescue) == "password" else "nicht erreichbar"
+        return (f"Notfall-WLAN: „{ssid}“: {why} – {self.rescue} öffnet solange das eigene WLAN "
                 f"„{self.s['ssid']}“. Neuer Versuch alle {self.RESCUE_RETRY // 60} Minuten, wenn niemand verbunden ist.")
 
     def sta_connected(self, iface):
@@ -628,6 +629,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         return [dict(p, label=netinfo.KIND_LABEL[p["kind"]], role=roles.get(p["name"], {}).get("role", "auto"),
                      roleIp=roles.get(p["name"], {}).get("ip", ""), ssid=roles.get(p["name"], {}).get("ssid", ""),
                      psk=roles.get(p["name"], {}).get("psk", ""),
+                     staError=self.sta.problem.get(p["name"], "") if roles.get(p["name"], {}).get("role") == "sta" else "",
                      cloneMac=roles.get(p["name"], {}).get("mac", ""), **netinfo.port_details(p["name"], self.r))
                 for p in netinfo.list_ports(self.r)]
 

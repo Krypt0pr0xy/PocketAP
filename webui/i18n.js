@@ -234,6 +234,7 @@ const D = {
   "Unter „Unterwegs“ steht, was passiert ist und was hilft (z. B. VPN).": "“Travel” shows what happened and what helps (e.g. VPN).",
   "erst VPN-Datei hochladen": "upload a VPN file first",
   "Eingeschaltet – neu prüfen, sobald es läuft": "Turned on – check again once it runs",
+  "Passwort falsch": "Wrong password",
   // login
   "Anmelden": "Log in", "Passwort vergessen? Auf dem Gerät:": "Forgot the password? On the device:",
 };

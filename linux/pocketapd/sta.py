@@ -17,6 +17,12 @@ def wpa_conf(ssid, psk, ctrl_dir):
     return "\n".join(lines + ["}"]) + "\n"
 
 
+def wrong_key(log):
+    """wpa_supplicant log: the router refused the password, and no connection worked since."""
+    log = log[log.rfind("CTRL-EVENT-CONNECTED") + 1:]
+    return "reason=WRONG_KEY" in log or "4-Way Handshake failed" in log
+
+
 DHCP_CLIENTS = (  # (binary, start args, release args); {i} = interface, {p} = pid file
     ("dhcpcd", ["-4", "-b", "{i}"], ["-k", "{i}"]),
     ("dhclient", ["-4", "-nw", "-pf", "{p}", "{i}"], ["-r", "-pf", "{p}", "{i}"]),
@@ -27,6 +33,7 @@ DHCP_CLIENTS = (  # (binary, start args, release args); {i} = interface, {p} = p
 class Station:
     def __init__(self, runner, rundir, log):
         self.r, self.rundir, self.log = runner, rundir, log
+        self.problem = {}  # iface -> "password": the router refuses it (kept until new data or a connection)
         self.active = {}  # iface -> {"how": "nm"|"wpa", "dhcp": entry or None, "proc": Popen}
 
     def start(self, defs, nm, macs=None):
@@ -36,6 +43,7 @@ class Station:
             if not ssid:
                 self.log(f"WLAN-Client {iface}: kein Netzwerkname gesetzt")
                 continue
+            self.problem.pop(iface, None)
             self.r.run(["iw", "dev", iface, "set", "power_save", "off"])  # faster, no drop-outs
             if nm:
                 entry = {"how": "nm"}
@@ -59,13 +67,18 @@ class Station:
                 if code == 0:
                     code, out = self.r.run(["nmcli", "--wait", "25", "connection", "up", con])
                 self.active[iface] = entry
-                self.log(f"WLAN-Client {iface} → „{ssid}“: " + ("verbunden" if code == 0 else f"Fehler: {out.strip()[-160:]}"))
+                # NetworkManager's words for "the 4-way handshake failed": it asks for another password
+                if code != 0 and psk and "Secrets were required" in out:
+                    self._refused(iface, ssid)
+                else:
+                    self.log(f"WLAN-Client {iface} → „{ssid}“: " + ("verbunden" if code == 0 else f"Fehler: {out.strip()[-160:]}"))
                 continue
             conf = f"{self.rundir}/wpa-{iface}.conf"
             self.r.write(conf, wpa_conf(ssid, psk, f"{self.rundir}/wpa"), 0o600)
             self.r.run(["ip", "link", "set", iface, "up"])
+            seen = len(self.r.read(f"{self.rundir}/wpa-{iface}.log") or "")   # older attempts do not count
             proc = self.r.spawn(["wpa_supplicant", "-i", iface, "-c", conf, "-D", "nl80211,wext"], f"{self.rundir}/wpa-{iface}.log")
-            entry = {"how": "wpa", "proc": proc, "dhcp": None, "lost": time.time(), "interval": 5, "index": self._index(iface)}
+            entry = {"how": "wpa", "proc": proc, "dhcp": None, "lost": time.time(), "interval": 5, "ssid": ssid, "log": seen, "index": self._index(iface)}
             pid = f"{self.rundir}/dhcp-{iface}.pid"
             for b, args, rel in DHCP_CLIENTS:
                 if self.r.simulate or shutil.which(b):
@@ -81,6 +94,11 @@ class Station:
         """Kernel number of the interface: a stick that logged in again after a crash gets a new one."""
         return (self.r.read(f"/sys/class/net/{iface}/ifindex") or "").strip()
 
+    def _refused(self, iface, ssid):
+        if self.problem.get(iface) != "password":
+            self.problem[iface] = "password"
+            self.log(f"WLAN-Client {iface}: „{ssid}“ lehnt das Passwort ab")
+
     def _cli(self, iface, *cmd):
         return self.r.run(["wpa_cli", "-p", f"{self.rundir}/wpa", "-i", iface, *cmd], timeout=5)
 
@@ -93,6 +111,10 @@ class Station:
         again = []
         for iface, e in self.active.items():
             if e["how"] != "wpa":
+                if iface in self.problem:
+                    code, st = self.r.run(["nmcli", "-g", "GENERAL.STATE", "device", "show", iface])
+                    if code == 0 and st.split()[:1] == ["100"]:
+                        self.problem.pop(iface)
                 continue
             idx = self._index(iface)
             if idx and (idx != e["index"] or e["proc"].poll() is not None):
@@ -105,8 +127,12 @@ class Station:
                 continue
             if "wpa_state=COMPLETED" in out:
                 e["lost"] = None
-            elif e["lost"] is None:
-                e["lost"] = now
+                self.problem.pop(iface, None)
+            else:
+                if e["lost"] is None:
+                    e["lost"] = now
+                if wrong_key((self.r.read(f"{self.rundir}/wpa-{iface}.log") or "")[e["log"]:]):
+                    self._refused(iface, e["ssid"])
             want = 5 if e["lost"] is None else next(s for t, s in self.SCAN_STEPS if now - e["lost"] < t)
             if want != e["interval"]:
                 e["interval"] = want

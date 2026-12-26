@@ -345,7 +345,7 @@ function portState(p) {
     if (st?.ap?.iface === p.name) { const n = st.ap?.clientList?.length ?? st.ap?.clients?.length ?? 0; return [true, `„${st.ap.ssid}“ · ${n} Gerät${n === 1 ? "" : "e"}`]; }
     return [false, p.up ? "WLAN startet nicht" : "WLAN-Stick nicht bereit"];
   }
-  if (e.role === "sta") return p.link ? [true, `mit „${p.link.ssid}“ verbunden`] : [false, e.ssid ? `sucht „${e.ssid}“` : "WLAN wählen"];
+  if (e.role === "sta") return p.link ? [true, `mit „${p.link.ssid}“ verbunden`] : [false, !S.roleDraft[p.name] && p.staError === "password" ? "Passwort falsch" : e.ssid ? `sucht „${e.ssid}“` : "WLAN wählen"];
   if (!p.up) return [false, "aus"];
   if (p.carrier === false && !p.wireless) return [false, "kein Kabel"];
   if (isGadget(p) && e.role === "lan") return [true, "PC verbunden"];
@@ -360,7 +360,7 @@ function portTile(p) {
   return `<button class="pt ${S.portSel === p.name ? "sel" : ""} ${S.roleDraft[p.name] ? "draft" : ""} ${bad ? "bad" : ""}" data-port="${esc(p.name)}" style="--c:${r.c}">
     <span class="pico">${svg(isGadget(p) ? "usb" : portIcon(p))}</span>
     <span class="grow"><b>${esc(p.name)} · ${esc(roleName(p, e.role))}</b><span class="d">${esc([plabel(p), p.bus === "usb" && !isWifi(p) && !isGadget(p) ? "USB" : ""].filter(Boolean).join(" · "))}</span>
-      <span class="st ${on ? "on" : ""}"><i></i>${esc(txt)}${devs && e.role !== "ap" ? ` · ${devs} Gerät${devs === 1 ? "" : "e"}` : ""}</span></span>
+      <span class="st ${on ? "on" : ""} ${txt === "Passwort falsch" ? "badtxt" : ""}"><i></i>${esc(txt)}${devs && e.role !== "ap" ? ` · ${devs} Gerät${devs === 1 ? "" : "e"}` : ""}</span></span>
     <span class="mono dim small">${esc(ip)}</span></button>`;
 }
 
@@ -415,6 +415,7 @@ function portSheet(p) {
   if (e.role === "ap") b += `<div class="row"><div class="grow dim">WLAN „${esc(S.settings?.ssid || "")}“ – Name und Passwort unter Start</div></div>`;
   if (e.role === "sta") {
     const nets = S.wifiNets[p.name];
+    if (p.staError === "password" && !S.roleDraft[p.name]) b += `<div class="badtxt">„${esc(e.ssid)}“ lehnt das Passwort ab – bitte neu eingeben und übernehmen.</div>`;
     b += `<div class="grid2"><label class="field"><span>WLAN-Name</span><input class="in" data-rolefield="${esc(p.name)}:ssid" value="${esc(e.ssid)}" maxlength="32" autocomplete="off"></label>
       <label class="field"><span>Passwort (leer = offen)</span><input class="in" type="password" data-rolefield="${esc(p.name)}:psk" value="${esc(e.psk)}" maxlength="63" autocomplete="new-password"></label></div>
       <button class="btn outline" data-act="wifiScan" data-name="${esc(p.name)}">${svg("radar", "sm")} ${nets === null ? "Suche …" : "WLANs suchen"}</button>

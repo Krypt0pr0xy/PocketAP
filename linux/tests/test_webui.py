@@ -496,6 +496,26 @@ class WebGuiTest(unittest.TestCase):
             self.click("[data-act=closeDialog]")
         self.assertEqual(b.errors, [])
 
+    def test_wrong_wifi_password(self):
+        """Client WLAN with a refused password: 'Passwort falsch' on the tile and in the port sheet, gone while editing."""
+        self.d.s.update({"ifaceRoles": dict(BASE_ROLES, wlan1={"role": "sta", "ssid": "Hotel", "psk": "geheim123"})})
+        self.d.sta.problem["wlan1"] = "password"
+        try:
+            self.ports_page("phone")
+            tile = "document.querySelector(\".pt[data-port='wlan1']\").innerText"
+            self.assertTrue(self.b.wait(f"{tile}.includes('Passwort falsch')"), "Hinweis fehlt")
+            self.assertNotIn("sucht", self.b.js(tile))
+            self.click(".pt[data-port='wlan1']")
+            self.assertIn("lehnt das Passwort ab", self.b.js("document.querySelector('#sheet').innerText"))
+            self.b.screenshot(os.path.join(self.out, "web_wrong_password_phone.png"))
+            self.set_field("wlan1", "psk", "anderes456")
+            self.assertNotIn("lehnt das Passwort ab", self.b.js("document.querySelector('#sheet').innerText"))
+            self.click("[data-act=dropRoles]")
+            self.assertEqual(self.b.errors, [])
+        finally:
+            self.d.sta.problem.clear()
+            self.reset_roles()
+
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""
         self.view = "desktop"

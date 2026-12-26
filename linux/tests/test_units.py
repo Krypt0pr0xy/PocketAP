@@ -1007,6 +1007,74 @@ class GentleStickTest(unittest.TestCase):
         self.assertFalse([c for c in r.calls if c[:2] in (["systemctl", "stop"], ["systemctl", "start"])])
 
 
+class WrongPasswordTest(unittest.TestCase):
+    """The router refuses the password: say so instead of searching for ever."""
+    # original lines of wpa_supplicant 2.10
+    BAD = ('wlan0: Trying to associate with 02:11:22:33:44:55 (SSID=\'Hotel\' freq=2437 MHz)\n'
+           'wlan0: WPA: 4-Way Handshake failed - pre-shared key may be incorrect\n'
+           'wlan0: CTRL-EVENT-DISCONNECTED bssid=02:11:22:33:44:55 reason=15\n'
+           'wlan0: CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="Hotel" auth_failures=1 duration=10 reason=WRONG_KEY\n')
+    OK = "wlan0: CTRL-EVENT-CONNECTED - Connection to 02:11:22:33:44:55 completed [id=0 id_str=]\n"
+    GONE = 'wlan0: CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="Hotel" auth_failures=1 duration=10 reason=CONN_FAILED\n'
+
+    def sta(self, r):
+        from pocketapd import sta
+        self.logs = []
+        st = sta.Station(r, "/run/pa", self.logs.append)
+        return st
+
+    def test_wpa_supplicant(self):
+        from pocketapd import sta
+        self.assertTrue(sta.wrong_key(self.BAD))
+        self.assertFalse(sta.wrong_key(self.BAD + self.OK), "danach verbunden")
+        self.assertTrue(sta.wrong_key(self.OK + self.BAD), "Passwort am Router geändert")
+        self.assertFalse(sta.wrong_key(self.GONE), "nur ausser Reichweite")
+        r = SimRunner({"wpa_cli -p /run/pa/wpa -i wlan0 status": (0, "wpa_state=SCANNING")})
+        r.files["/run/pa/wpa-wlan0.log"] = self.BAD          # an older attempt
+        st = self.sta(r)
+        st.start([("wlan0", "Hotel", "geheim123")], False)
+        st.watch()
+        self.assertEqual(st.problem, {})
+        r.files["/run/pa/wpa-wlan0.log"] += self.BAD
+        st.watch(); st.watch()
+        self.assertEqual(st.problem, {"wlan0": "password"})
+        self.assertEqual(len([l for l in self.logs if "lehnt das Passwort ab" in l]), 1)
+        self.assertNotIn("geheim123", " ".join(self.logs))
+        st.stop()
+        self.assertEqual(st.problem, {"wlan0": "password"}, "bleibt im Notfall-WLAN sichtbar")
+        st.start([("wlan0", "Hotel", "richtig123")], False)
+        self.assertEqual(st.problem, {})
+
+    def test_networkmanager(self):
+        up = "nmcli --wait 25 connection up pocketap-wlan0"
+        r = SimRunner({up: (4, "Error: Connection activation failed: Secrets were required, but not provided")})
+        st = self.sta(r)
+        st.start([("wlan0", "Hotel", "geheim123")], True)
+        self.assertEqual(st.problem, {"wlan0": "password"})
+        r.answers["nmcli -g GENERAL.STATE device show wlan0"] = (0, "100 (connected)")
+        st.watch()
+        self.assertEqual(st.problem, {})
+        r.answers[up] = (10, "Error: Connection activation failed: The Wi-Fi network could not be found")
+        st.start([("wlan0", "Hotel", "geheim123")], True)
+        self.assertEqual(st.problem, {})
+
+    def test_web_gui_data_and_rescue_text(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Settings(f"{d}/settings.json")
+            s.update({"rnsEnabled": False, "smbEnabled": False, "ifaceRoles": {"wlan1": {"role": "sta", "ssid": "Hotel", "psk": "geheim123"}}})
+            dm = daemon.Daemon(s, SimRunner(daemon.demo_answers()), f"{d}/run", f"{d}/state", "")
+            dm.sta.problem["wlan1"] = "password"
+            self.assertEqual(next(p for p in dm.ports() if p["name"] == "wlan1")["staError"], "password")
+            dm.rescue = "wlan1"
+            self.assertIn("Passwort falsch", dm.rescue_text())
+            s.update({"ifaceRoles": {"wlan1": {"role": "ap"}}})
+            self.assertEqual(next(p for p in dm.ports() if p["name"] == "wlan1")["staError"], "")
+
+    def test_messages_in_fixed_language(self):
+        from pocketapd.runner import Runner
+        self.assertEqual(Runner().run(["sh", "-c", "echo $LC_ALL"]), (0, "C.UTF-8\n"))
+
+
 class LikeLnxrouterTest(unittest.TestCase):
     """Taken over from linux-router: power saving off, IPv6 address after hostapd, own MAC for the second network."""
 

@@ -1,4 +1,5 @@
 """Runs system commands. Tests and the demo mode use a simulated runner that only records them."""
+import os
 import subprocess
 import threading
 
@@ -9,7 +10,8 @@ class Runner:
     def run(self, args, input=None, check=False, timeout=30):
         """Runs a command, returns (code, output)."""
         try:
-            p = subprocess.run(args, input=input, capture_output=True, text=True, timeout=timeout)
+            # fixed language: the messages of the programs are evaluated
+            p = subprocess.run(args, input=input, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, LC_ALL="C.UTF-8"))
         except FileNotFoundError:
             return 127, f"{args[0]}: nicht installiert"
         except subprocess.TimeoutExpired:
@@ -25,13 +27,11 @@ class Runner:
         return subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
 
     def write(self, path, text, mode=0o644):
-        import os
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
             f.write(text)
 
     def remove(self, path):
-        import os
         try:
             os.remove(path)
         except OSError:
