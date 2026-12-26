@@ -198,7 +198,8 @@ class MacTest(unittest.TestCase):
             dm, r = make(d, {"nmcli -t -f RUNNING general": (0, "running")},
                          ifaceRoles={"wlan1": {"role": "sta", "ssid": "Hotel", "mac": "a4:83:e7:01:02:03"}, "wlan0": {"role": "ap"}})
             dm.start()
-            self.assertIn(["nmcli", "connection", "modify", "pocketap-wlan1", "802-11-wireless.cloned-mac-address", "a4:83:e7:01:02:03"], r.calls)
+            add = next(c for c in r.calls if c[:3] == ["nmcli", "connection", "add"])
+            self.assertEqual(add[add.index("802-11-wireless.cloned-mac-address") + 1], "a4:83:e7:01:02:03")
 
 
 class FirewallTest(unittest.TestCase):

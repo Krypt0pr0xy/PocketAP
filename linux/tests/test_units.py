@@ -687,6 +687,8 @@ class WifiScanTest(unittest.TestCase):
                     self.managed = True
                 if key in answers:
                     return answers[key]
+                if key == "iw dev wlan0 info":
+                    return 0, "type managed" if self.managed else "type AP"
                 if key.startswith("iw dev wlan0 scan"):
                     return (0, test.NETS) if self.managed else test.NO
                 if key.startswith("iw dev wlan0 interface add"):
@@ -840,6 +842,140 @@ class UsbGadgetTest(unittest.TestCase):
         self.assertEqual(r.addrs, [], "Adapter wird aufgeräumt")
 
 
+class GentleStickTest(unittest.TestCase):
+    """rtw88 sticks crash when they are woken from idle or switched off and on too often."""
+
+    def test_no_needless_off_and_on(self):
+        r = SimRunner({"iw dev wlan0 info": (0, "type managed")})
+        a = ap.AccessPoint(r, "/run/pa", lambda t: None)
+        self.assertTrue(a.start(settings(wifiIface="wlan0"), seed="m"))
+        a.release(settings(apEnabled=False))        # hostapd already set the client mode back
+        a.scan_wifi("wlan0")
+        self.assertNotIn(["ip", "link", "set", "wlan0", "down"], r.calls)
+
+    def test_client_searches_get_rarer(self):
+        from pocketapd import sta
+        r = SimRunner({"wpa_cli -p /run/pa/wpa -i wlan0 status": (0, "wpa_state=SCANNING")})
+        st = sta.Station(r, "/run/pa", lambda t: None)
+        st.start([("wlan0", "Hotel", "geheim123")], False)
+        t0 = st.active["wlan0"]["lost"]
+        for dt in range(0, 900, 10):
+            self.assertEqual(st.watch(t0 + dt), [])
+        steps = [c[-1] for c in r.calls if "scan_interval" in c]
+        self.assertEqual(steps, ["30", "120"])
+        r.answers["wpa_cli -p /run/pa/wpa -i wlan0 status"] = (0, "wpa_state=COMPLETED")
+        st.watch(t0 + 1000)
+        self.assertEqual([c[-1] for c in r.calls if "scan_interval" in c][-1], "5", "nach einem Aussetzer schnell wieder da")
+
+    def test_known_wlan_search_waits_longer(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Settings(f"{d}/settings.json")
+            s.update({"smbEnabled": False, "rnsEnabled": False, "ifaceRoles": {"wlan1": {"role": "sta", "ssid": "Hotel", "psk": "geheim123"}},
+                      "knownWifis": [{"ssid": "Handy", "psk": "12345678"}]})
+            dm = daemon.Daemon(s, SimRunner(), f"{d}/run", f"{d}/state", "")
+            dm.state = "RUNNING"
+            times = []
+            for t in range(1000, 2200, 5):          # 20 minutes without any known WLAN in range
+                dm.watch_uplink(t, scan=lambda i: times.append(t) or [])
+            self.assertEqual([b - a for a, b in zip(times, times[1:])][:4], [30, 60, 120, 240])
+            self.assertLessEqual(len(times), 8, "vorher 228 Suchen")
+
+    def test_crashing_stick_gets_longer_breaks(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Settings(f"{d}/settings.json")
+            s.update({"smbEnabled": False, "rnsEnabled": False, "ifaceRoles": {"wlan0": {"role": "ap"}}})
+            dm = daemon.Daemon(s, SimRunner(), f"{d}/run", f"{d}/state", "")
+            dm.start()
+            tries, now = [], [10_000.0]
+            dm._restart_async = lambda: tries.append(now[0])
+            real, daemon.time.time = daemon.time.time, lambda: now[0]
+            try:
+                dm._wifi_check = now[0]
+                dm.ap.procs["hostapd"].returncode = 1
+                for _ in range(600):
+                    now[0] += 2
+                    dm.watch_wifi()
+            finally:
+                daemon.time.time = real
+            gaps = [round(b - a) for a, b in zip(tries, tries[1:])]
+            self.assertEqual(gaps[:4], [16, 30, 60, 120])
+            self.assertEqual(max(gaps), 300)
+
+    def test_client_stick_back_after_reset(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = Settings(f"{d}/settings.json")
+            s.update({"smbEnabled": False, "rnsEnabled": False, "ifaceRoles": {"wlan1": {"role": "sta", "ssid": "Hotel", "psk": "geheim123"}}})
+            r = SimRunner()
+            r.files["/sys/class/net/wlan1/ifindex"] = "5"
+            dm = daemon.Daemon(s, r, f"{d}/run", f"{d}/state", "")
+            dm._restart_async = dm.switch
+            dm.start()
+            self.assertIsNone(dm.watch_sta(1000))
+            r.files["/sys/class/net/wlan1/ifindex"] = "9"      # USB reset: logged in again
+            old = dm.sta.active["wlan1"]["proc"]
+            self.assertEqual(dm.watch_sta(1010), ["wlan1"])
+            self.assertIsNotNone(old.poll())
+            self.assertIsNone(dm.sta.active["wlan1"]["proc"].poll())
+            r.files["/sys/class/net/wlan1/ifindex"] = "12"
+            self.assertIsNone(dm.watch_sta(1020), "erst nach 30 s wieder")
+            self.assertEqual(dm.watch_sta(1041), ["wlan1"])
+
+    def test_networkmanager_profile_without_power_saving(self):
+        from pocketapd import sta
+        r = SimRunner({"nmcli -g GENERAL.STATE device show wlan0": (0, "10 (unmanaged)")})
+        st = sta.Station(r, "/run/pa", lambda t: None)
+        st.start([("wlan0", "Hotel", "geheim123")], True)
+        add = next(c for c in r.calls if c[:3] == ["nmcli", "connection", "add"])
+        self.assertEqual(add[add.index("802-11-wireless.powersave") + 1], "2")
+        self.assertEqual(add[3:5], ["save", "no"], "Passwort nicht dauerhaft in NetworkManager")
+        self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "yes"], r.calls)
+        st.stop()
+        self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "no"], r.calls, "wie vorher")
+
+    def owner(self, backend="", active=("iwd.service", "wpa_supplicant@wlan0.service")):
+        from pocketapd import wifiowner
+        ans = {f"systemctl is-active {u}": (0, "active") for u in active}
+        ans["NetworkManager --print-config"] = (0, f"[device]\n{backend}\n")
+        r = SimRunner(ans)
+        return wifiowner.WifiOwner(r, lambda t: None), r
+
+    def test_only_one_program_controls_the_stick(self):
+        o, r = self.owner()
+        o.take({"wlan0"}, set(), True)
+        self.assertIn(["systemctl", "stop", "iwd.service"], r.calls)
+        self.assertIn(["systemctl", "stop", "wpa_supplicant@wlan0.service"], r.calls)
+        self.assertNotIn(["systemctl", "stop", "NetworkManager"], r.calls)
+        o.release()
+        self.assertIn(["systemctl", "start", "iwd.service"], r.calls)
+        self.assertIn(["systemctl", "start", "wpa_supplicant@wlan0.service"], r.calls)
+        self.assertEqual(o.stopped, [])
+
+    def test_iwd_as_tool_of_networkmanager_stays_for_a_client(self):
+        o, r = self.owner("wifi.backend=iwd")
+        o.take({"wlan0"}, {"wlan0"}, True)
+        self.assertNotIn(["systemctl", "stop", "iwd.service"], r.calls)
+        o.take({"wlan0"}, set(), True)                 # own WLAN: iwd must not touch the stick
+        self.assertIn(["systemctl", "stop", "iwd.service"], r.calls)
+        o.take({"wlan0"}, {"wlan0"}, True)             # and back
+        self.assertIn(["systemctl", "start", "iwd.service"], r.calls)
+
+    def test_iwd_stays_when_another_stick_needs_it(self):
+        o, r = self.owner()
+        orig, netinfo.wifi_ifaces = netinfo.wifi_ifaces, lambda *a: ["wlan0", "wlan1"]
+        r.answers["iw dev wlan1 link"] = (0, "Connected to 02:11:22:33:44:55")
+        try:
+            o.take({"wlan0"}, set(), True)
+        finally:
+            netinfo.wifi_ifaces = orig
+        self.assertNotIn(["systemctl", "stop", "iwd.service"], r.calls)
+
+    def test_nothing_running_nothing_touched(self):
+        o, r = self.owner(active=())
+        o.take({"wlan0"}, set(), False)
+        o.release()
+        self.assertFalse([c for c in r.calls if c[:2] in (["systemctl", "stop"], ["systemctl", "start"])])
+
+
 class LikeLnxrouterTest(unittest.TestCase):
     """Taken over from linux-router: power saving off, IPv6 address after hostapd, own MAC for the second network."""
 
@@ -943,6 +1079,7 @@ class SwitchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             dm, r = self.make(d)
             sta = lambda psk: dict(self.ROLES, wlan0={"role": "sta", "ssid": "Hotel", "psk": psk})
+            r.answers["iw dev wlan0 info"] = (0, "type AP")   # hostapd did not switch the stick back
             dm.apply_settings({"ifaceRoles": sta("geheim123")})
             self.assertIn(["iw", "dev", "wlan0", "set", "type", "managed"], r.calls)
             first = dm.sta.active["wlan0"]

@@ -516,8 +516,7 @@ class AccessPoint:
             if self.virtual:
                 self.r.run(["iw", "dev", self.iface, "del"])
             else:
-                self.r.run(["ip", "link", "set", self.iface, "down"])
-                self.r.run(["iw", "dev", self.iface, "set", "type", "managed"])
+                self._station_mode(self.iface)
             freed.append(self.iface)
             self.nets = [n for n in self.nets if n.kind not in ("ap", "guest")]
             self.iface, self.virtual, self.phys, self.guest, self.info, self._hostapd_want = None, False, None, None, {}, None
@@ -846,11 +845,12 @@ class AccessPoint:
                 code, out = self.r.run(["iw", "dev", dev, "scan", *flags], timeout=20)
             return netinfo.parse_wifi_scan(out) if code == 0 else None, out.strip()[-120:]
         nets, err = scan(iface)
-        for _ in range(3):
+        for wait in (4, 10):
             if nets is not None or own or "(-100)" not in err:
                 break
-            # "Network is down": the port was off or is just being set up again
-            self._wake(iface, nap, hard=True)
+            # "Network is down": the port was off or the stick logs in again; give it time, no off and on
+            nap(wait)
+            self._wake(iface, nap)
             nets, err = scan(iface)
         if nets is not None or not own:
             if nets is None and "(-100)" in err:
@@ -870,15 +870,21 @@ class AccessPoint:
                 return nets, ""
         return self._scan_paused(iface, scan, nap) if pause else (None, "pause")
 
-    def _wake(self, iface, nap, hard=False):
-        """Switches a Wi-Fi port on for a scan (it may be blocked, off or still in access point mode)."""
-        self.r.run(["rfkill", "unblock", "wlan"])
+    def _station_mode(self, iface):
+        """Back from access point to client mode. hostapd does that itself when it ends; the port is only switched
+        off (the type cannot be changed otherwise) when it did not: every off and on restarts the chip."""
         code, info = self.r.run(["iw", "dev", iface, "info"])
-        if hard or "type AP" in (info or ""):
+        if "type AP" in (info or ""):
             self.r.run(["ip", "link", "set", iface, "down"])
             self.r.run(["iw", "dev", iface, "set", "type", "managed"])
-        code, _ = self.r.run(["ip", "link", "set", iface, "up"])
-        if hard or code != 0:
+
+    def _wake(self, iface, nap):
+        """Switches a Wi-Fi port on for a scan (it may be blocked, off or still in access point mode)."""
+        self.r.run(["rfkill", "unblock", "wlan"])
+        self._station_mode(iface)
+        code, _ = self.r.run(["ip", "link", "set", iface, "up"])   # nothing happens if it is on already
+        self.r.run(["iw", "dev", iface, "set", "power_save", "off"])
+        if code != 0:
             nap(2)
 
     def _scan_paused(self, iface, scan, nap):
@@ -891,17 +897,15 @@ class AccessPoint:
         except Exception:
             p.kill()
         try:
-            self.r.run(["ip", "link", "set", iface, "down"])
-            self.r.run(["iw", "dev", iface, "set", "type", "managed"])
+            self._station_mode(iface)
             self.r.run(["ip", "link", "set", iface, "up"])
             nap(1)
             nets, err = scan(iface)
             if not nets:
-                nap(2)
+                nap(4)
                 again, err2 = scan(iface)
                 nets, err = (again, err2) if again is not None else (nets, err)
         finally:
-            self.r.run(["ip", "link", "set", iface, "down"])
             self.procs["hostapd"] = self.r.spawn(["hostapd", f"{self.rundir}/hostapd.conf"], f"{self.rundir}/hostapd.log")
             nap(1.5)
             # taking the interface down removed the IPv6 address (and the guest interface)

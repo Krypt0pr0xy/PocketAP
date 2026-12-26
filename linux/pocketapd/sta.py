@@ -3,6 +3,7 @@ With NetworkManager through nmcli, otherwise with wpa_supplicant and the first D
 import hashlib
 import os
 import shutil
+import time
 
 
 def wpa_conf(ssid, psk, ctrl_dir):
@@ -37,22 +38,34 @@ class Station:
                 continue
             self.r.run(["iw", "dev", iface, "set", "power_save", "off"])  # faster, no drop-outs
             if nm:
-                cmd = ["nmcli", "--wait", "25", "device", "wifi", "connect", ssid, "ifname", iface, "name", f"pocketap-{iface}"]
-                if psk:
-                    cmd[7:7] = ["password", psk]
-                code, out = self.r.run(cmd)
+                entry = {"how": "nm"}
+                code, st = self.r.run(["nmcli", "-g", "GENERAL.STATE", "device", "show", iface])
+                if code == 0 and st.split()[:1] == ["10"]:   # unmanaged: hand it over for as long as it is needed
+                    self.r.run(["nmcli", "device", "set", iface, "managed", "yes"])
+                    entry["unmanaged"] = True
+                    if not self.r.simulate:
+                        time.sleep(2)
+                con = f"pocketap-{iface}"
+                self.r.run(["nmcli", "connection", "delete", con])
+                # everything in the profile from the start (one connect, not two); powersave 2 = off, otherwise
+                # NetworkManager switches it on again with every connection
+                cmd = ["nmcli", "connection", "add", "save", "no", "type", "wifi", "con-name", con, "ifname", iface, "ssid", ssid,
+                       "802-11-wireless.powersave", "2"]
                 if macs.get(iface):
-                    # NetworkManager sets its own MAC per connection: clone it there and reconnect
-                    self.r.run(["nmcli", "connection", "modify", f"pocketap-{iface}", "802-11-wireless.cloned-mac-address", macs[iface]])
-                    code, out = self.r.run(["nmcli", "--wait", "25", "connection", "up", f"pocketap-{iface}"])
-                self.active[iface] = {"how": "nm"}
+                    cmd += ["802-11-wireless.cloned-mac-address", macs[iface]]
+                if psk:
+                    cmd += ["802-11-wireless-security.key-mgmt", "wpa-psk", "802-11-wireless-security.psk", psk]
+                code, out = self.r.run(cmd)
+                if code == 0:
+                    code, out = self.r.run(["nmcli", "--wait", "25", "connection", "up", con])
+                self.active[iface] = entry
                 self.log(f"WLAN-Client {iface} → „{ssid}“: " + ("verbunden" if code == 0 else f"Fehler: {out.strip()[-160:]}"))
                 continue
             conf = f"{self.rundir}/wpa-{iface}.conf"
             self.r.write(conf, wpa_conf(ssid, psk, f"{self.rundir}/wpa"), 0o600)
             self.r.run(["ip", "link", "set", iface, "up"])
             proc = self.r.spawn(["wpa_supplicant", "-i", iface, "-c", conf, "-D", "nl80211,wext"], f"{self.rundir}/wpa-{iface}.log")
-            entry = {"how": "wpa", "proc": proc, "dhcp": None}
+            entry = {"how": "wpa", "proc": proc, "dhcp": None, "lost": time.time(), "interval": 5, "index": self._index(iface)}
             pid = f"{self.rundir}/dhcp-{iface}.pid"
             for b, args, rel in DHCP_CLIENTS:
                 if self.r.simulate or shutil.which(b):
@@ -64,12 +77,50 @@ class Station:
             self.active[iface] = entry
             self.log(f"WLAN-Client {iface} verbindet mit „{ssid}“")
 
+    def _index(self, iface):
+        """Kernel number of the interface: a stick that logged in again after a crash gets a new one."""
+        return (self.r.read(f"/sys/class/net/{iface}/ifindex") or "").strip()
+
+    def _cli(self, iface, *cmd):
+        return self.r.run(["wpa_cli", "-p", f"{self.rundir}/wpa", "-i", iface, *cmd], timeout=5)
+
+    SCAN_STEPS = ((60, 5), (300, 30), (float("inf"), 120))  # s without connection -> s between two searches
+
+    def watch(self, now=None):
+        """Every few seconds. Without connection the searches get rarer: each one wakes the chip from its idle
+        state, which is exactly where some sticks crash. Returns the ports that need a new start (stick was gone)."""
+        now = time.time() if now is None else now
+        again = []
+        for iface, e in self.active.items():
+            if e["how"] != "wpa":
+                continue
+            idx = self._index(iface)
+            if idx and (idx != e["index"] or e["proc"].poll() is not None):
+                again.append(iface)
+                continue
+            if not idx and not self.r.simulate:
+                continue   # stick is gone: wait until it is back
+            code, out = self._cli(iface, "status")
+            if code != 0:
+                continue
+            if "wpa_state=COMPLETED" in out:
+                e["lost"] = None
+            elif e["lost"] is None:
+                e["lost"] = now
+            want = 5 if e["lost"] is None else next(s for t, s in self.SCAN_STEPS if now - e["lost"] < t)
+            if want != e["interval"]:
+                e["interval"] = want
+                self._cli(iface, "scan_interval", str(want))
+        return again
+
     def stop(self, only=None):
         """[only]: just these interfaces (roles switched while running), else all."""
         gone = {i: e for i, e in self.active.items() if only is None or i in only}
         for iface, e in gone.items():
             if e["how"] == "nm":
                 self.r.run(["nmcli", "connection", "delete", f"pocketap-{iface}"])
+                if e.get("unmanaged"):
+                    self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
                 continue
             if e.get("dhcp"):
                 b, rel, pid = e["dhcp"]

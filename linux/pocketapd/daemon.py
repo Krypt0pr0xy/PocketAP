@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.request
 
-from . import VERSION, ap, discover, extras, netcheck, netinfo, rtl, scan, setup, smb, sta, travel, web
+from . import VERSION, ap, discover, extras, netcheck, netinfo, rtl, scan, setup, smb, sta, travel, web, wifiowner
 from .mesh import Mesh
 from .runner import Runner, SimRunner
 from .settings import RNS_KEYS, Settings
@@ -47,6 +47,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         self.mesh = Mesh(statedir, self.log)
         self.scan_state = {"progress": -1, "hosts": []}
         self.sta = sta.Station(runner, rundir, self.log)
+        self.owner = wifiowner.WifiOwner(runner, self.log)
         self.found = {}  # ip -> host from the last device discovery (ARP, mDNS, NetBIOS, UPnP, ports)
         self.disc = {"progress": -1, "time": 0, "nets": []}
         self.traffic = {}
@@ -96,6 +97,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             protect = self._protect(s)
             _ap, lans, _wan, _svc, _off = ap.roles_of(s)
             stas = ap.stas_of(s)
+            self.own_wifi(s)
             try:
                 self.apply_macs(s)
             except Exception as e:
@@ -148,6 +150,15 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             self._sta_seen = time.time()
             self.log("PocketAP aktiv")
 
+    def own_wifi(self, s):
+        """No other program controls the sticks PocketAP uses (iwd, a second wpa_supplicant)."""
+        clients = {n for n, ssid, _ in ap.stas_of(s) if ssid}
+        own = ap.roles_of(s)[0] or (self.ap._pick_iface(s) if s["apEnabled"] else None)
+        try:
+            self.owner.take(clients | ({own} if own else set()), clients, self.ap._nm())
+        except Exception as e:
+            self.log(f"WLAN-Dienste: {e}")
+
     @staticmethod
     def _protect(s):
         return ({p for p, on in ((s["rtlPort"], s["rtlEnabled"]), (s["rnsTcpPort"], s["rnsEnabled"] and s["rnsTcpPort"])) if on}, [])
@@ -194,6 +205,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         if gone or fresh:
             self._sta_seen, self._rep_tried = time.time(), False
         self.ap.release(s, restart_ap=self.ap.virtual and self.ap.phys in gone + fresh)
+        self.own_wifi(s)
         self.sta.stop(only=gone)
         cloned = {n for n, r in s["ifaceRoles"].items() if r.get("role") in ("wan", "sta") and self.mac_for(n, r)}
         self.restore_macs(only=set(self.orig_mac) - cloned)
@@ -328,6 +340,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             self.r.run(["nft", "delete", "table", "inet", "pa_upnp"]) if self.s["upnpEnabled"] else None
             self.sta.stop()
             self.restore_macs()
+            self.owner.release()
             self.restore_leds()
             self._save_usage()
             self.state, self.error = "STOPPED", None
@@ -479,6 +492,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 self._ticks = getattr(self, "_ticks", 0) + 1
                 if self._ticks % 5 == 0:
                     self.update_leds()
+                    self.watch_sta()
                     if self.state == "RUNNING" and self.lock.acquire(blocking=False):
                         try:
                             self.ap.guard_addresses()
@@ -526,7 +540,9 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         """USB Wi-Fi sticks come and go (late driver, re-connects): start the AP when the stick appears,
         restart it when hostapd ends because the stick vanished. At most every 15 s."""
         s = self.run_settings()
-        wait = 120 if self.ap.ap_failed else 15
+        wait = max(120 if self.ap.ap_failed else 15, self._retry_wait)
+        if self._retry_wait and time.time() - self._wifi_check > self._retry_wait + 600:
+            self._retry_wait = wait = 0   # ran well for 10 minutes: start from the beginning
         if self.state == "RUNNING" and s["apEnabled"] and not self.ap.iface and not self.ap.ap_failed and not self._rep_tried \
                 and not ap.roles_of(s)[0] and any(self.sta_connected(n) for n in self._stas):
             # the client WLAN is connected now: own WLAN next to it, on the same channel (once per client WLAN)
@@ -542,9 +558,34 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         self._wifi_check = time.time()
         if self.ap.waiting_wifi and not self.ap.wifi_present(s) and not self.adopt_renamed_wifi():
             return
+        # a stick that crashes again and again gets longer and longer breaks
+        self._retry_wait = min(300, max(15, self._retry_wait * 2))
         self.log("WLAN-Stick erkannt – Access Point startet" if self.ap.waiting_wifi
                  else "Access Point: neuer Versuch" if self.ap.ap_failed else "Access Point ausgefallen (WLAN-Stick getrennt?) – neuer Versuch")
         self._restart_async()
+
+    _retry_wait = 0       # s until the own WLAN may be started again
+    _sta_retry = (0.0, 0)  # (time, wait) of the last new start of a client WLAN
+
+    def watch_sta(self, now=None):
+        """The client stick was gone (USB reset) and is back: connect again, with growing breaks."""
+        now = time.time() if now is None else now
+        if self.state != "RUNNING" or not self.sta.active or not self.lock.acquire(blocking=False):
+            return None
+        try:
+            again = self.sta.watch(now)
+        finally:
+            self.lock.release()
+        t, wait = self._sta_retry
+        if not again or now - t < wait:
+            return None
+        self._sta_retry = (now, 30 if now - t > wait + 600 else min(300, max(30, wait * 2)))
+        self.log(f"WLAN-Client {', '.join(again)}: Stick war weg – verbinde neu")
+        for i in again:
+            self._stas.pop(i, None)
+        self.sta.stop(only=again)
+        self._restart_async()
+        return again
 
     def traffic_list(self):
         return [{"ip": t["ip"], "requests": t["requests"], "blocked": t["blocked"],

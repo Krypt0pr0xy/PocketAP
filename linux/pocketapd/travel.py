@@ -81,6 +81,7 @@ class TravelMixin:
         self.orig_mac = {}     # iface -> MAC before PocketAP changed it
         self._net_check = 0.0
         self._sta_lost = 0.0
+        self._scan_next, self._scan_wait = 0.0, 0
         self._tz_cache = (0, None)
 
     # ------------------------------------------------------------ clock
@@ -158,7 +159,7 @@ class TravelMixin:
         ok = self.sta_connected(iface)
         bad = not ok or self.net["state"] == "offline" and now - self.net["since"] > self.OFFLINE_SWITCH
         if not bad:
-            self._sta_lost = 0
+            self._sta_lost = self._scan_next = 0
             return None
         if not self._sta_lost:
             self._sta_lost = now
@@ -166,6 +167,11 @@ class TravelMixin:
             return None
         if cur:
             self.sta_failed[cur[0]] = now
+        # nothing found: search again after 30, 60, 120, 300 s, not every 5 s (each search wakes the chip)
+        if now < self._scan_next:
+            return None
+        self._scan_wait = min(300, self._scan_wait * 2 or 30) if self._scan_next else 30
+        self._scan_next = now + self._scan_wait
         visible = {n["ssid"]: n["signal"] for n in (scan or self.scan_wifi)(iface)}
         pick = pick_wifi(self.known_candidates(iface, s), visible, self.sta_failed, now)
         if not pick or pick == cur:
@@ -173,7 +179,7 @@ class TravelMixin:
         self.log(f"WLAN-Client {iface}: „{cur[0] if cur else '?'}“ " + ("nicht erreichbar" if not ok else "ohne Internet")
                  + f" – wechsle zu „{pick[0]}“")
         self.sta_pick[iface] = pick
-        self._sta_lost = 0
+        self._sta_lost = self._scan_next = 0
         self.net["since"] = now
         self._sta_seen = now      # rescue WLAN waits again
         self._restart_async()
