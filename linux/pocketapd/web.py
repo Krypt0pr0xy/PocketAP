@@ -13,6 +13,7 @@ import os
 import secrets
 import shutil
 import socket
+import struct
 import threading
 import time
 import urllib.parse
@@ -46,6 +47,7 @@ class Server(ThreadingHTTPServer):
             return
         super().handle_error(request, client_address)
 
+    control = False   # local socket of the command line (ControlServer)
     tls = None   # ssl.SSLContext: HTTPS (the handshake runs in the request thread, not in the accept loop)
 
     def finish_request(self, request, client_address):
@@ -86,6 +88,42 @@ def serve(daemon, port, host="::", chat=False, tls=None, sessions=None):
     srv.sessions = {} if sessions is None else sessions
     srv.chat = chat
     srv.cookie = "pachat" if chat else "pa"   # cookies do not tell ports apart
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+class ControlServer(Server):
+    """The same API on a local socket for the command "pocketap": works without network, port and firewall.
+    No login, but only root (and the user the daemon itself runs as) gets through."""
+    address_family = socket.AF_UNIX
+    control = True
+
+    def server_bind(self):
+        path = self.server_address
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        old = os.umask(0o177)
+        try:
+            self.socket.bind(path)
+        finally:
+            os.umask(old)
+        self.server_name, self.server_port = "pocketap", 0
+
+    def get_request(self):
+        request, _ = super().get_request()
+        return request, ("127.0.0.1", 0)
+
+    def verify_request(self, request, client_address):
+        cred = request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        return struct.unpack("3i", cred)[1] in (0, os.geteuid())
+
+
+def serve_control(daemon, path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    srv = ControlServer(path, Handler)
+    srv.d, srv.sessions, srv.chat, srv.cookie = daemon, {}, False, "pa"
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -142,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _session(self):
         """(role, user) of the request; user is "" for admin and the share user."""
+        if self.server.control:
+            return "admin", ""
         c = self.headers.get("Cookie", "")
         for part in c.split(";"):
             k, _, v = part.strip().partition("=")

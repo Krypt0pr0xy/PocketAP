@@ -98,6 +98,9 @@ sequenceDiagram
 | `travel.py` | Internet-/Captive-Portal-Check, Uhrzeit und Zeitzone, bekannte WLANs mit Wechsel, MAC-Klonen, Benachrichtigungen |
 | `extras.py` | VPN (WireGuard, OpenVPN), Tailscale/ZeroTier, DNS über TLS (stubby), Tor, UPnP, QoS (cake), Routen-Metriken, Datenverbrauch und Geräte-Regeln, LEDs/Taster, HTTPS-Zertifikat, Sicherung/Reset |
 | `netcheck.py` | Netzwerk-Sicherheit des Uplinks (WLAN, Fake-Hotspot, ARP, DNS mit eigenem kleinen Resolver, HTTPS-Zertifikate, IPv6-Router), Risiko-Stufe, Sperre im fremden Netz |
+| `cli.py` | Befehl `pocketap`: gleiche API wie das Web-GUI über den lokalen Socket (`web.ControlServer`) |
+| `debsign.py` | Ed25519-Signatur in der `.deb` (vierter ar-Teil `_pocketapsig` über alle Bytes davor); öffentlicher Schlüssel im Code, privater nur auf dem Build-Server |
+| `wifiowner.py` | Während PocketAP einen WLAN-Stick benutzt, sind iwd und `wpa_supplicant@…` angehalten, danach wieder wie vorher |
 | `netinfo.py`, `scan.py`, `blocklist.py`, `settings.py`, `runner.py` | Hilfsmodule; `runner.SimRunner` simuliert alle Systembefehle (Tests, Demo) |
 
 ```mermaid
@@ -122,6 +125,13 @@ Umschalten ohne Neustart (`Daemon.switch`): Bei neuen Rollen oder WLAN-Einstellu
 benutzten Anschlüsse frei, `ap.start(switch=True)` ändert nur, was anders ist: unveränderte Adressen, hostapd, dnsmasq,
 Samba und WLAN-Client laufen weiter, die Firewall wird in einem Schritt ersetzt. Klappt das nicht, normaler Neustart.
 
+USB-Gadget (BeagleBone `usb0`): Die Adresse wird beim Stoppen nicht gelöscht, der Anschluss nie an NetworkManager übergeben
+(ausser er hatte dort ein eigenes Profil), und nach der Rückgabe an systemd-networkd wird geprüft, dass wieder eine Adresse da ist.
+
+WLAN-Sticks mit `rtw88` schalten sich bei jedem Leerlauf aus und beim nächsten Suchlauf wieder ein (im Treiber, unabhängig von
+`iw … power_save`); dabei stürzen manche ab. Deshalb sucht PocketAP ohne Verbindung immer seltener (Client 5 → 30 → 120 s, bekannte
+WLANs 30 → 300 s, Neustart des eigenen WLANs 15 → 300 s) und schaltet die Schnittstelle nur aus, wenn es nicht anders geht.
+
 Der Daemon prüft alle 2 s (`loop`): WLAN-Stick da oder weg (`watch_wifi`, auch umbenannte Sticks), Notfall-WLAN
 (`watch_rescue`) und automatisches Update (`auto_update`, alle 6 h suchen, nachts installieren). Startet das eigene WLAN
 nicht, laufen LAN und USB ohne es weiter, damit das Gerät erreichbar bleibt. Der Chat hat einen eigenen Web-Server
@@ -129,6 +139,12 @@ nicht, laufen LAN und USB ohne es weiter, damit das Gerät erreichbar bleibt. De
 
 Reticulum startet beim Dienststart aus dem Hauptthread (Signal-Handler). Geänderte Reticulum-Einstellungen
 starten den ganzen Dienst neu (`os.execv`, unter systemd zusätzlich `Restart=always`).
+
+## Signaturschlüssel
+
+`scripts/build-deb.sh` signiert mit `~/.config/pocketap/update-key.pem` (oder `$POCKETAP_SIGN_KEY`). Die Datei gehört nie ins Git und
+braucht eine Sicherung: Ohne sie nimmt eine installierte Version keine neuen Dateien mehr an (Updates aus dem Internet gehen weiter).
+Schlüssel wechseln: neuen öffentlichen Schlüssel in `debsign.PUBLIC_KEYS` ergänzen, alten einige Versionen später entfernen.
 
 ## Build und Veröffentlichung
 

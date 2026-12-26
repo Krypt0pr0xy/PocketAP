@@ -28,6 +28,7 @@ python3 -m zipfile -e "$CACHE/$RNS_WHL" "$L/vendor"
 python3 -m zipfile -e "$CACHE/$LXMF_WHL" "$L/vendor"
 cp -r ../webui "$R/usr/share/pocketap/webui"
 install -m755 packaging/pocketapd "$R/usr/bin/pocketapd"
+install -m755 packaging/pocketap "$R/usr/bin/pocketap"
 install -m644 packaging/pocketapd.service "$R/lib/systemd/system/"
 for f in postinst prerm postrm; do install -m755 "packaging/$f" "$R/DEBIAN/$f"; done
 cp "$CACHE/LICENSE.rns" "$R/usr/share/doc/pocketap/LICENSE.Reticulum"

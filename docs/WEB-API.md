@@ -92,6 +92,17 @@ Eigener Server mit eigener Sitzung (Cookie `pachat`). Er liefert `chat.html` und
 
 Chat-Konten (`chatOnly` in `GET /api/users`) werden im Haupt-GUI mit `403` abgewiesen und bekommen kein Samba-Konto.
 
+### Update aus Datei und lokaler Socket (Linux)
+
+| Methode | Pfad | Inhalt |
+|---|---|---|
+| POST | `/api/update/upload` | `.deb` als Inhalt (max. 60 MB); prüft Signatur und Paketname → `{"version","installed","older"}`, sonst 400 |
+| POST | `/api/update/install` | leer: Version aus dem Internet; `{"file": true, "older": false}`: hochgeladene Datei (nochmals geprüft) |
+
+Dieselbe API liegt ohne Anmeldung auf dem Unix-Socket `/run/pocketap/control.sock` (Modus 0600, nur root, geprüft mit
+`SO_PEERCRED`). Ihn benutzt der Befehl `pocketap`. `ports` enthält `staError` (`"password"` = Router lehnt das WLAN-Passwort ab)
+und `staTry` (Zähler der Verbindungsversuche).
+
 ### Travel-Router (Linux, Rolle `admin`)
 
 | Methode | Pfad | Inhalt |

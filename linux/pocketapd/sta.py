@@ -33,6 +33,7 @@ DHCP_CLIENTS = (  # (binary, start args, release args); {i} = interface, {p} = p
 class Station:
     def __init__(self, runner, rundir, log):
         self.r, self.rundir, self.log = runner, rundir, log
+        self.tries = {}    # iface -> number of connects started (the command line waits for the result of its own)
         self.problem = {}  # iface -> "password": the router refuses it (kept until new data or a connection)
         self.active = {}  # iface -> {"how": "nm"|"wpa", "dhcp": entry or None, "proc": Popen}
 
@@ -44,6 +45,7 @@ class Station:
                 self.log(f"WLAN-Client {iface}: kein Netzwerkname gesetzt")
                 continue
             self.problem.pop(iface, None)
+            self.tries[iface] = self.tries.get(iface, 0) + 1
             self.r.run(["iw", "dev", iface, "set", "power_save", "off"])  # faster, no drop-outs
             if nm:
                 entry = {"how": "nm"}

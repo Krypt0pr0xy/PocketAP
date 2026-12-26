@@ -1,0 +1,4 @@
+#!/bin/sh
+# PocketAP im Terminal bedienen (gleiche Funktionen wie das Web-GUI): pocketap --help
+export PYTHONPATH="/usr/lib/pocketap${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m pocketapd.cli "$@"

@@ -629,6 +629,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         return [dict(p, label=netinfo.KIND_LABEL[p["kind"]], role=roles.get(p["name"], {}).get("role", "auto"),
                      roleIp=roles.get(p["name"], {}).get("ip", ""), ssid=roles.get(p["name"], {}).get("ssid", ""),
                      psk=roles.get(p["name"], {}).get("psk", ""),
+                     staTry=self.sta.tries.get(p["name"], 0),
                      staError=self.sta.problem.get(p["name"], "") if roles.get(p["name"], {}).get("role") == "sta" else "",
                      cloneMac=roles.get(p["name"], {}).get("mac", ""), **netinfo.port_details(p["name"], self.r))
                 for p in netinfo.list_ports(self.r)]
@@ -998,17 +999,39 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
 
-    srv = web.serve(d, a.port or s["webPort"])
-    d.log(f"Web-GUI auf Port {srv.server_port}")
-    if s["chatPort"] and s["rnsEnabled"] and s["chatPort"] != srv.server_port:
+    # first of all the local socket for the command "pocketap": it works even if the web GUI does not start
+    try:
+        web.serve_control(d, f"{a.run}/control.sock")
+    except OSError as e:
+        d.log(f"Kommandozeile (pocketap): {e}")
+
+    def web_gui():
+        port = a.port or d.s["webPort"]
+        try:
+            srv_ = web.serve(d, port)
+        except OSError as e:
+            d.log(f"Web-GUI: Port {port} geht nicht ({e.strerror or e}) – neuer Versuch alle 30 s, Bedienung solange mit „pocketap“")
+            return None
+        d.log(f"Web-GUI auf Port {srv_.server_port}")
+        return srv_
+
+    def web_gui_later():
+        while not d._stop.wait(30):
+            if web_gui():
+                return
+    srv = web_gui()
+    if srv is None:
+        threading.Thread(target=web_gui_later, daemon=True).start()
+    main_port = srv.server_port if srv else s["webPort"]
+    if s["chatPort"] and s["rnsEnabled"] and s["chatPort"] != main_port:
         try:
             chat = web.serve(d, s["chatPort"], chat=True)
             d.log(f"Chat (Reticulum) auf Port {chat.server_port}")
         except OSError as e:
             d.log(f"Chat-Port {s['chatPort']}: {e}")
-    if s["httpsPort"] and s["httpsPort"] not in (srv.server_port, s["chatPort"]) and not d.r.simulate:
+    if s["httpsPort"] and s["httpsPort"] not in (main_port, s["chatPort"]) and not d.r.simulate:
         try:
-            tls = web.serve(d, s["httpsPort"], tls=d.tls_files(), sessions=srv.sessions)
+            tls = web.serve(d, s["httpsPort"], tls=d.tls_files(), sessions=srv.sessions if srv else None)
             d.log(f"Web-GUI (HTTPS) auf Port {tls.server_port}")
         except (OSError, ValueError) as e:
             d.log(f"HTTPS-Port {s['httpsPort']}: {e}")

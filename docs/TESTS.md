@@ -36,6 +36,9 @@ cd linux && python3 -m unittest discover -s tests -t .     # Linux: Units, Web-A
 Neustart, Aufräumen); unveränderte Anschlüsse, Samba und hostapd bleiben unberührt. `WifiScanTest`: Suche auf dem Stick mit
 eigenem WLAN und auf einem ausgeschalteten Stick.
 
+`UsbGadgetTest` (usb0 behält 192.168.7.2), `GentleStickTest` (Suchabstände, kein unnötiges Aus/Ein, ein Programm pro Stick),
+`UsbProblemTest` (Stromeinbruch und stummer Stick getrennt), `WrongPasswordTest` (WLAN-Passwort falsch).
+
 ### 1.2 Web-API (`linux/tests/test_web.py`)
 Rollen (admin, user, files), CSRF-Header, Pfade ausserhalb der Freigabe, „Nur lesen“, Abmelden, Benutzerverwaltung.
 Chat-Port: liefert nur die Chat-Seite und die Chat-API (Status, Dateien → 404), Freigabe-Benutzer abgewiesen, Konto anlegen
@@ -109,6 +112,13 @@ WLAN-Sicherheit aus `iw`-Ausgabe (offen/WEP/WPA2/WPA3/Enterprise/TKIP), Fake-Hot
 gegen einen lügenden DNS-Server, HTTPS-Abfangen mit echtem selbst signiertem Zertifikat, falsche Uhr, Risiko-Stufen 1–4
 mit Empfehlungen, ARP-Spoofing (Router-MAC wechselt → Alarm einmal, ntfy), doppelte Router-MAC, mehrere IPv6-Router,
 DoT schützt trotz lügendem DNS, Login-Seite, Kabel, Sperre (auto/on/off, Standort) bis in die Firewall (mit `nft -c`), API.
+
+### 1.3d Update-Datei (`tests/test_update.py`) und Kommandozeile (`tests/test_cli.py`)
+
+Update: Signatur (fremd, fehlend, jedes veränderte Byte, angehängte und eingeschobene Teile), echtes `dpkg-deb`, nur Admin, vertauschte
+Datei, ältere Version, kein privater Schlüssel im Repository. Kommandozeile: das echte Programm gegen einen simulierten Dienst über den
+Socket, jede Seite des Web-GUI, Exit-Codes, unsichtbare Eingabe an einem echten Terminal (pty), keine Passwörter in Ausgabe und Log,
+`logs -f`, Zugriff nur für root, Betrieb bei belegtem Web-Port. Ein Test meldet neue API-Funktionen, die dem Befehl fehlen.
 
 ### 1.3a Mesh mit echtem Reticulum (`linux/tests/test_mesh.py`)
 

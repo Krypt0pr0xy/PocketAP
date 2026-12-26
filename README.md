@@ -138,6 +138,42 @@ Fertiges SD-Karten-Image (experimentell): `scripts/build-image.sh raspios-lite.i
 in ein Debian- oder Raspberry-Pi-OS-Image; beim ersten Start mit Internet (Ethernet/USB) installiert es sich selbst.
 Ausprobieren ohne Systemänderungen: `pocketapd --demo --port 8080 --config /tmp/pa.json --state /tmp/pa --run /tmp/pa-run`.
 
+### Bedienung im Terminal: `pocketap`
+
+Alle Funktionen des Web-GUI gehen auch auf der Kommandozeile – über SSH oder die serielle Konsole, auch wenn das Web-GUI
+oder das Netz nicht erreichbar ist. Der Befehl spricht über einen lokalen Socket (nur root) mit dem laufenden Dienst.
+
+```bash
+sudo pocketap status                      # Zustand, Internet, Adressen
+sudo pocketap ports                       # Anschlüsse mit Rolle und Zustand
+sudo pocketap role eth1 lan               # wan | lan | ap | sta | off | auto
+sudo pocketap wifi scan
+sudo pocketap wifi connect "Hotel Gast"   # fragt das Passwort unsichtbar ab
+sudo pocketap wifi disconnect
+sudo pocketap start                       # startet auch den Dienst, wenn er nicht läuft
+sudo pocketap stop
+sudo pocketap logs -f                     # laufende Meldungen, Ende mit Strg+C
+sudo pocketap update check
+sudo pocketap update install PocketAP.deb # ohne Internet, die Signatur wird geprüft
+sudo pocketap settings get ssid
+sudo pocketap settings set ssid "Reise-WLAN"
+sudo pocketap settings set adminPassword  # Passwort wird abgefragt
+```
+
+Dazu `devices`, `sites`, `setup`, `users`, `security`, `vpn`, `packages`, `usage`, `hardware`, `speed`, `mesh`, `files`,
+`backup`, `restore`, `reset`, `internet`, `wol`, `notify-test` und `api` (jeder Aufruf der [Web-API](docs/WEB-API.md)).
+`--help` gibt es zu jedem Befehl.
+
+- **Passwörter** werden nie als Argument angenommen und nie angezeigt (ausser mit `--show-secrets`). In Skripten kommen sie über
+  die Standardeingabe: `pocketap wifi connect Hotel < passwort.txt`.
+- **Skripte:** `--json` für die Ausgabe, `--yes` für Rückfragen. Exit-Codes: 0 ok · 1 abgelehnt/fehlgeschlagen · 2 falscher Aufruf ·
+  3 Dienst nicht erreichbar · 4 WLAN-Passwort falsch · 5 Zeitüberschreitung. `status` liefert 0, wenn PocketAP läuft, sonst 1.
+
+### Update ohne Internet
+
+Die `.deb` an einem anderen Gerät laden und im Web-GUI unter *Einstellungen → Update aus Datei* wählen oder mit
+`pocketap update install` einspielen. PocketAP installiert nur Pakete mit gültiger Signatur (Ed25519, ab Version 0.9.0).
+
 ## Funktionsweise und Grenzen
 
 Android: Alles läuft in der App selbst: Wird sie beendet oder weggewischt, verschwinden Access Point, Server und VPN.
