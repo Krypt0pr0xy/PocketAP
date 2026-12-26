@@ -327,9 +327,10 @@ class ExtrasMixin:
         """DNS servers for dnsmasq: None = the uplink's. While a login page waits the uplink's DNS is needed."""
         if s["torEnabled"]:
             return None
+        up = self.uplink_servers() if self.tethering(s) else None
         if self.net.get("state") == "captive":
             self._dns_mode = "captive"
-            return None
+            return up
         if s["dnsMode"] == "dot":
             self._dns_mode = "dot"
             return [f"127.0.0.1#{STUB_PORT}"]
@@ -341,7 +342,7 @@ class ExtrasMixin:
             self._dns_mode = "vpn"
             return self.vpn.get("dns") or [a for a, _ in DOT_PROVIDERS["quad9"]]
         self._dns_mode = "auto"
-        return None
+        return up
 
     def start_dns(self, s):
         if s["dnsMode"] != "dot":
@@ -590,8 +591,9 @@ class ExtrasMixin:
             self.notify_event(f"Datenlimit erreicht: {self.usage['total']['month'] // 1_000_000} MB diesen Monat")
         # DNS mode: back to DNS over TLS / VPN DNS once the login page is done
         want = self.dns_servers(s)
-        if want != self.ap.servers and self.ap.nets:
+        if want != self.ap.servers and self.ap.nets and not (want is None and self.tethering(s)):
             self.ap.restart_dnsmasq(want)
+            self.log("DNS: " + (", ".join(want) if want else "vom Uplink"))
         st = self.vpn_status() if self.vpn_iface(s) else None
         if st and s["vpnType"] == "wireguard" and st["state"] == "up" and not self.ap.iface_exists(WG_IF):
             self.log("VPN-Schnittstelle weg – VPN startet neu")

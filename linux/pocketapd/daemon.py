@@ -445,7 +445,8 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
         s = self.s.get()
         clients = self.ap.clients() if self.ap.iface else []
         st = {
-            "state": self.state, "error": self.error, "platform": "linux", "mode": s["mode"],
+            "state": self.state, "error": self.error or (f"Keine Weiterleitung ins Internet: {self.ap.nat_error}" if self.ap.nat_error else None),
+            "usbInternet": self.ap.gate, "platform": "linux", "mode": s["mode"],
             "upstream": self.upstream(),
             "ap": dict(self.ap.info, clients=[c["name"] or c["ip"] or c["mac"] for c in clients], clientList=clients),
             "endpoints": self.endpoints(),
@@ -499,6 +500,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
                 self.poll()
                 self.watch_wifi()
                 self.watch_tether()
+                self.watch_gate()
                 self.watch_rescue()
                 self.auto_update()
                 self.rules_tick()
@@ -507,6 +509,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
                     self.watch_sta()
                 if self._ticks % 5 == 0:
                     self.update_leds()
+                    self.watch_nat()
                     if self.state == "RUNNING" and self.lock.acquire(blocking=False):
                         try:
                             self.ap.guard_addresses()
@@ -586,8 +589,11 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
         now = time.time() if now is None else now
         if self.state != "RUNNING" or not self.sta.active or not self.lock.acquire(blocking=False):
             return None
+        was = self.client_port()
         try:
             again = self.sta.watch(now)
+            if self.client_port() != was:
+                self._net_check = 0.0   # connected or lost: check the internet now
         finally:
             self.lock.release()
         t, wait = self._sta_retry

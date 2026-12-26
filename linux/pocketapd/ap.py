@@ -39,6 +39,7 @@ class Net:
 
     def __init__(self, iface, network, gw, ula=None, kind="lan"):
         self.iface, self.network, self.gw, self.ula, self.kind = iface, ipaddress.ip_network(network, strict=False), gw, ula, kind
+        self.usb = False   # the cable to a PC, which usually has internet of its own: see dnsmasq_conf(gate)
 
     def __repr__(self):
         return f"Net({self.iface}, {self.network})"
@@ -142,15 +143,24 @@ def _security(mode):
     return ["wpa_key_mgmt=WPA-PSK"]
 
 
-def dnsmasq_conf(nets, rundir, block_file=None, servers=None):
+USB_LEASE = 120   # s: the PC asks again after half of it and learns that the internet is there (or gone)
+
+
+def dnsmasq_conf(nets, rundir, block_file=None, servers=None, gate=True):
     """DHCP + DNS for every PocketAP network. Router and DNS server sent to the clients are dnsmasq's own
-    address on the network the request came in on (dnsmasq default)."""
+    address on the network the request came in on (dnsmasq default).
+    [gate] False: PocketAP is not online. A PC on the USB cable then gets an address, but no router and no DNS
+    server – Windows would prefer the board and lose the internet it has over its own WLAN."""
     lines = [f"interface={n.iface}" for n in nets]
     lines += ["bind-dynamic", "domain-needed", "bogus-priv"]
     for n in nets:
         hosts = list(n.network.hosts())
         first, last = hosts[min(9, len(hosts) - 1)], hosts[max(-55, -len(hosts))]
-        lines.append(f"dhcp-range={first},{last},{n.network.netmask},12h")
+        lines.append(f"dhcp-range={first},{last},{n.network.netmask},{f'{USB_LEASE}' if n.usb else '12h'}")
+        if n.usb and not gate:
+            lines += [f"dhcp-option=tag:{n.iface},option:router", f"dhcp-option=tag:{n.iface},option:dns-server"]
+            if n.ula:
+                lines += [f"ra-param={n.iface},0,0", f"dhcp-option=tag:{n.iface},option6:dns-server"]
     lines += [f"dhcp-leasefile={rundir}/dnsmasq.leases", "dhcp-authoritative", "log-queries",
               f"log-facility={rundir}/dnsmasq.log", f"pid-file={rundir}/dnsmasq.pid", "cache-size=1000"]
     if nets:
@@ -224,6 +234,9 @@ def nft_ruleset(nets, s, wan=None, protect=None, flow=None, x=None):
     acct = sorted(set(x.get("acct") or []))
     if acct and pocket:
         rules.append("    jump acct")
+    if pocket and s["nat"]:
+        # smaller packets where the way needs it (hotel networks, VPN), otherwise some pages hang
+        rules.append("    tcp flags syn tcp option maxseg size set rt mtu")
     if pocket:
         blocked = sorted(set(m.lower() for m in x.get("blocked") or []))
         if blocked:
@@ -357,6 +370,9 @@ class AccessPoint:
         self.error = None
         self.info = {}
         self._dns_pos = 0
+        self.gate = False          # router and DNS server for the PC on the USB cable (dnsmasq_conf)
+        self._pulsed = 0.0
+        self.nat_error = ""        # the firewall rules were refused: no forwarding
         self.phys = None           # Wi-Fi interface of the own WLAN (self.iface can be a second one on top of it)
         self._taken = set()        # ports taken from NetworkManager / systemd-networkd
         self._addr = {}            # iface -> (cidr, ula) that PocketAP put there
@@ -613,6 +629,7 @@ class AccessPoint:
             self._address(name, str(ifa), ula)
             self.lans.append(name)
             nets.append(Net(name, ifa.network, str(ifa.ip), ula, "lan"))
+            nets[-1].usb = self.is_gadget(name) or s.get("mode") == "tether"
             self.log(f"LAN {name}: {ifa} mit DHCP" + (" und NAT" if s["nat"] else ""))
         self.nets = nets
         if not nets:
@@ -640,7 +657,7 @@ class AccessPoint:
                 self.guest, self.guest_error = old_guest, old_guest_error
         elif switch:
             self._end("hostapd")
-        dconf = dnsmasq_conf(nets, self.rundir, bf, servers)
+        dconf = dnsmasq_conf(nets, self.rundir, bf, servers, self.gate)
         dns_proc = self.procs.get("dnsmasq")
         keep_dns = switch and dns_proc is not None and dns_proc.poll() is None and self.r.read(dp) == dconf
         if not keep_dns:
@@ -673,8 +690,9 @@ class AccessPoint:
             self.r.write(f"{self.rundir}/nat.nft", nft_ruleset(nets, s, wan, prot, None, self.extra))
             code, out = self.r.run(["nft", "-f", f"{self.rundir}/nat.nft"])
             flow = []
+        self.nat_error = "" if code == 0 else out.strip()[:200] or "nft fehlgeschlagen"
         if code != 0:
-            self.log(f"nftables: {out.strip()[:200]}")
+            self.log(f"Weiterleitung nicht geladen (nftables): {self.nat_error}")
         elif flow:
             self.log(f"Schnelle Weiterleitung (Flowtable) für {', '.join(flow)}")
         self._flow = flow
@@ -713,7 +731,7 @@ class AccessPoint:
                 self.nets = nets
                 self.r.write(f"{self.rundir}/hostapd.conf", hostapd_conf(self.iface, s, chan, f"{self.rundir}/hostapd"), 0o600)
                 self.procs["hostapd"] = self.r.spawn(["hostapd", f"{self.rundir}/hostapd.conf"], f"{self.rundir}/hostapd.log")
-                self.r.write(dp, dnsmasq_conf(nets, self.rundir, bf, servers))
+                self.r.write(dp, dnsmasq_conf(nets, self.rundir, bf, servers, self.gate))
                 time.sleep(1.5)
             for name, p in list(self.procs.items()):
                 if self.procs.get(name) is not p:
@@ -735,7 +753,7 @@ class AccessPoint:
                         self.iface, self.virtual = None, False
                         self.ap_failed = True
                         self.error = f"WLAN-Access-Point: {self.wifi_hint() or msg}"
-                        self.r.write(dp, dnsmasq_conf(nets, self.rundir, bf, servers))
+                        self.r.write(dp, dnsmasq_conf(nets, self.rundir, bf, servers, self.gate))
                         d = self.procs.pop("dnsmasq")
                         d.terminate()
                         try:
@@ -781,7 +799,10 @@ class AccessPoint:
         if "dnsmasq" not in self.procs:
             return False
         dp, bf = f"{self.rundir}/dnsmasq.conf", f"{self.rundir}/blocklist.conf"
-        self.r.write(dp, dnsmasq_conf(self.nets, self.rundir, bf, servers))
+        conf = dnsmasq_conf(self.nets, self.rundir, bf, servers, self.gate)
+        if conf == self.r.read(dp):
+            return False
+        self.r.write(dp, conf)
         d = self.procs.pop("dnsmasq")
         d.terminate()
         try:
@@ -789,7 +810,36 @@ class AccessPoint:
         except Exception:
             d.kill()
         self.procs["dnsmasq"] = self.r.spawn(["dnsmasq", "--keep-in-foreground", f"--conf-file={dp}"], f"{self.rundir}/dnsmasq.out")
-        self.log("DNS: " + (", ".join(servers) if servers else "vom Uplink"))
+        return True
+
+    PULSE_PAUSE = 30   # s between two short link breaks
+
+    def set_gate(self, on):
+        """PocketAP is online (or not any more): tell the PC on the USB cable. Its lease is only two minutes; to make
+        it ask now, the USB network goes off for two seconds – the PC sees an unplugged cable. Not while somebody
+        works over it with SSH: then it notices by itself within a minute."""
+        if on == self.gate:
+            return False
+        self.gate = on
+        usb = [n for n in self.nets if n.usb]
+        if not usb or not self.restart_dnsmasq(self.servers):
+            return False
+        self.log("PC am USB-Kabel: " + ("bekommt jetzt das Internet von PocketAP" if on else "kein Internet mehr über PocketAP"))
+        for n in usb:
+            self._pulse(n)
+        return True
+
+    def _pulse(self, n):
+        code, out = self.r.run(["ss", "-Htn", "state", "established", "src", f"{n.gw}:22"])
+        if code == 0 and out.strip():
+            self.log(f"{n.iface}: SSH ist offen, der PC merkt es innerhalb einer Minute")
+            return False
+        if time.time() - self._pulsed < self.PULSE_PAUSE:
+            return False
+        self._pulsed = time.time()
+        # one shell for off and on: the port never stays off, whatever happens to PocketAP meanwhile
+        v6 = f"; ip -6 addr add {n.ula}::1/64 dev {n.iface}" if n.ula else ""
+        self.r.spawn(["sh", "-c", f"ip link set {n.iface} down; sleep 2; ip link set {n.iface} up{v6}"])
         return True
 
     def _mac(self, iface):
@@ -804,8 +854,13 @@ class AccessPoint:
         self.r.write(f"{self.rundir}/nat.nft", "table inet pocketap {}\ndelete table inet pocketap\n"
                      + nft_ruleset(self.nets, s, wan, prot, getattr(self, "_flow", None), self.extra))
         code, out = self.r.run(["nft", "-f", f"{self.rundir}/nat.nft"])
+        if code != 0 and getattr(self, "_flow", None):
+            # a port of the fast path is gone (stick unplugged): without fast path
+            self._flow = None
+            return self.reload_rules(extra)
+        self.nat_error = "" if code == 0 else out.strip()[:200] or "nft fehlgeschlagen"
         if code != 0:
-            self.log(f"nftables: {out.strip()[:200]}")
+            self.log(f"Weiterleitung nicht geladen (nftables): {self.nat_error}")
         return code == 0
 
     def counters(self):
@@ -966,6 +1021,7 @@ class AccessPoint:
         self.nm_unmanaged, self.lans, self.nets = [], [], []
         self.iface, self.virtual, self.info = None, False, {}
         self.phys, self._addr, self._hostapd_want, self.guest = None, {}, None, None
+        self.gate, self.nat_error = False, ""
 
     @property
     def running(self):

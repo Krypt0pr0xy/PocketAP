@@ -6,7 +6,7 @@ before. One wpa_supplicant with all known WLANs runs as long as the stick is plu
 import os
 import time
 
-from . import netinfo, setup
+from . import netcheck, netinfo, setup
 
 GOVERNOR = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
 
@@ -52,6 +52,7 @@ class TetherMixin:
 
     def tether_init(self):
         self.low = LowPower(self.r, self.log)
+        self._gate_ok = 0.0
         self._stick = None        # name of the stick (wlan0, wlan24 …); kept while it is unplugged
 
     def tethering(self, s=None):
@@ -126,6 +127,51 @@ class TetherMixin:
             self.reconnect()
         elif not self.apply_settings({"knownWifis": new[:20]}):
             raise ValueError("WLAN-Name oder Passwort ungültig (Passwort 8 bis 63 Zeichen)")
+
+    # ------------------------------------------------------------ router for the PC only when online
+    GATE_HOLD = 25     # s: a short break of the WLAN does not take the router away
+    login_until = 0.0  # login page: the user pressed "Jetzt anmelden", the PC needs the router for it (travel.py)
+
+    def gate_wanted(self, now):
+        """May the PC on the USB cable use PocketAP as its way to the internet?"""
+        if self.state != "RUNNING" or self.ap.nat_error or not self.effective()["nat"]:
+            return False
+        st = self.net["state"]
+        if st == "online":
+            self._gate_ok = now
+            return True
+        if st == "captive":
+            return now < self.login_until
+        return self.ap.gate and now - self._gate_ok < self.GATE_HOLD
+
+    def watch_gate(self, now=None):
+        now = time.monotonic() if now is None else now   # the clock of the board jumps when the internet comes
+        if self.state != "RUNNING" or not self.lock.acquire(blocking=False):
+            return None
+        try:
+            want = self.gate_wanted(now)
+            if want and not self.ap.gate:
+                self.ap.servers = self.dns_servers(self.effective())   # known since the WLAN is connected
+            return want if want != self.ap.gate and self.ap.set_gate(want) else None
+        finally:
+            self.lock.release()
+
+    def watch_nat(self):
+        """The firewall refused the rules: try again, and say so instead of "online"."""
+        if self.state == "RUNNING" and self.ap.nat_error and self.ap.reload_rules(self.firewall_extra(self.effective())):
+            self.log("Weiterleitung geladen")
+
+    def uplink_servers(self):
+        """The DNS servers of the WLAN (fixed ones like 1.1.1.1 are often blocked there and know no login page)."""
+        for n in self.sta.active:
+            ips = self.sta.dns(n) or netcheck.uplink_dns(self.r, n)
+            if ips:
+                return ips[:3]
+        return None
+
+    def client_port(self):
+        """The stick when it is connected to a WLAN, else None."""
+        return next((n for n, e in self.sta.active.items() if e.get("up")), None)
 
     def reconnect(self):
         """The client starts again with the same data."""

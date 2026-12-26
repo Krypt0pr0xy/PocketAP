@@ -200,6 +200,156 @@ class TetherModeTest(Base):
         self.assertEqual(Runner().run(["cat"], input="ü"), (0, "ü"))
 
 
+class GateTest(Base):
+    """The PC gets router and DNS server only when PocketAP is online."""
+
+    def tags(self, r):
+        c = r.files[f"{self.d}/run/dnsmasq.conf"]
+        return "tag:usb0,option:router" in c, "tag:usb0,option:dns-server" in c
+
+    def test_gate_follows_the_internet(self):
+        dm, r = self.make({"dhcpcd -4 -U wlan0": (0, "domain_name_servers='172.16.0.1 172.16.0.2'\n")})
+        self.assertEqual(self.tags(r), (True, True), "nach dem Start: kein Router, kein DNS")
+        self.assertIn(",120\n", r.files[f"{self.d}/run/dnsmasq.conf"], "kurze Lease")
+        r.calls.clear()
+        dm.net["state"] = "online"
+        self.assertTrue(dm.watch_gate(1000))
+        self.assertEqual(self.tags(r), (False, False))
+        self.assertIn("server=172.16.0.1", r.files[f"{self.d}/run/dnsmasq.conf"], "DNS des WLANs")
+        pulse = [c for c in r.calls if c[0] == "sh"]
+        self.assertEqual(len(pulse), 1)
+        self.assertRegex(pulse[0][2], r"^ip link set usb0 down; sleep 2; ip link set usb0 up")
+        self.assertIsNone(dm.watch_gate(1002))
+        # short break of the WLAN: nothing changes; longer: the router goes away
+        dm.net["state"] = "offline"
+        self.assertIsNone(dm.watch_gate(1010))
+        self.assertTrue(dm.ap.gate)
+        dm.watch_gate(1030)
+        self.assertFalse(dm.ap.gate)
+        self.assertEqual(self.tags(r), (True, True))
+
+    def test_login_page_keeps_it_closed(self):
+        dm, r = self.make()
+        dm.net["state"] = "captive"
+        dm.watch_gate(1000)
+        self.assertFalse(dm.ap.gate)
+
+    def test_ssh_is_not_cut(self):
+        dm, r = self.make({"ss -Htn state established src 192.168.7.2:22": (0, "0 0 192.168.7.2:22 192.168.7.10:50123\n")})
+        dm.net["state"] = "online"
+        dm.watch_gate(1000)
+        self.assertTrue(dm.ap.gate)
+        self.assertFalse([c for c in r.calls if c[0] == "sh"])
+
+    def test_refused_firewall_is_not_online(self):
+        dm, r = self.make({"nft -f": (1, "Error: syntax error, unexpected fwd")})
+        dm.net["state"] = "online"
+        self.assertIsNone(dm.watch_gate(1000))
+        self.assertFalse(dm.ap.gate, "kein Gateway ohne Weiterleitung")
+        self.assertIn("unexpected fwd", dm.status()["error"])
+        r.answers.clear()
+        dm.watch_nat()
+        self.assertTrue(dm.watch_gate(1002))
+        self.assertIsNone(dm.status()["error"])
+
+    def test_not_connected_is_offline_at_once(self):
+        dm, r = self.make()
+        self.assertEqual(dm.watch_internet(time.time()), "offline")
+
+    def test_other_networks_are_unchanged(self):
+        from pocketapd import ap
+        n = ap.Net("eth1", "10.10.0.0/24", "10.10.0.1", "fd00:1:2:3")
+        c = ap.dnsmasq_conf([n], "/run/pa", gate=False)
+        self.assertNotIn("option:router", c)
+        self.assertIn("12h", c)
+
+
+@unittest.skipUnless(os.geteuid() == 0 and shutil.which("dnsmasq") and shutil.which("dhcpcd") and shutil.which("nft"), "root, dnsmasq, dhcpcd nötig")
+class RealUsbNetworkTest(unittest.TestCase):
+    """Two network namespaces: the board with real dnsmasq and firewall, the PC with a real DHCP client."""
+
+    def sh(self, cmd, ns=None):
+        p = subprocess.run((["ip", "netns", "exec", ns] if ns else []) + ["sh", "-c", cmd], capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout + p.stderr
+
+    def setUp(self):
+        self.a, self.b = f"paA{os.getpid()}", f"paB{os.getpid()}"
+        if self.sh(f"ip netns add {self.a} && ip netns add {self.b}")[0]:
+            self.skipTest("keine Netz-Namensräume")
+        self.addCleanup(self.sh, f"ip netns del {self.a}; ip netns del {self.b}")
+        self.sh(f"ip link add usb0 netns {self.a} type veth peer name pc0 netns {self.b}")
+        self.sh("ip link set lo up; ip link set usb0 up", self.a)
+        self.sh("ip link set pc0 up", self.b)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        from pocketapd import ap
+        ns = self.a
+
+        class R(Runner):
+            """Everything in the namespace of the board; the port has the mark of a USB gadget."""
+            def run(self, args, **kw):
+                if args[0] in ("nmcli", "systemctl", "networkctl", "rfkill"):
+                    return 1, ""
+                return super().run(["ip", "netns", "exec", ns, *args], **kw)
+
+            def spawn(self, args, log_path=None):
+                return super().spawn(["ip", "netns", "exec", ns, *args], log_path)
+
+            def read(self, path, default=""):
+                return "DEVTYPE=gadget\n" if path.endswith("usb0/uevent") else super().read(path, default)
+        self.ap = ap.AccessPoint(R(), self.tmp.name, lambda t: None)
+        self.ap.iface_exists = lambda n: True
+        os.makedirs(self.tmp.name, exist_ok=True)
+
+    def start(self, **kw):
+        s = dict(Settings(f"{self.tmp.name}/s.json").get(), apEnabled=False, ifaceRoles={"usb0": {"role": "lan", "ip": "192.168.7.2/24"}, "up0": {"role": "wan"}}, **kw)
+        self.assertTrue(self.ap.start(s, seed="m"), self.ap.error)
+        self.addCleanup(self.ap.stop)
+        self.assertEqual(self.ap.nat_error, "")
+
+    def lease(self):
+        out = self.sh("dhcpcd -4 -T -t 15 pc0", self.b)[1]
+        return {k: v.strip("'") for k, _, v in (l.partition("=") for l in out.splitlines()) if k.startswith("new_")}
+
+    def test_pc_gets_the_router_only_when_online(self):
+        self.start()
+        d = self.lease()
+        self.assertTrue(d.get("new_ip_address", "").startswith("192.168.7."), d)
+        self.assertEqual(d["new_dhcp_lease_time"], "120")
+        self.assertNotIn("new_routers", d)
+        self.assertNotIn("new_domain_name_servers", d)
+        self.ap.set_gate(True)
+        time.sleep(4)
+        d = self.lease()
+        self.assertEqual((d.get("new_routers"), d.get("new_domain_name_servers")), ("192.168.7.2", "192.168.7.2"))
+        self.assertIn("192.168.7.2/24", self.sh("ip -4 addr show usb0", self.a)[1])
+        self.assertIn("UP", self.sh("ip -br link show usb0", self.a)[1])
+        self.ap._pulsed = 0
+        self.ap.set_gate(False)
+        time.sleep(4)
+        self.assertNotIn("new_routers", self.lease())
+
+    def test_ipv6_router_too(self):
+        self.sh("sysctl -qw net.ipv6.conf.pc0.accept_ra=2", self.b)
+        self.start()
+        time.sleep(6)
+        self.assertNotIn("default", self.sh("ip -6 route show dev pc0", self.b)[1])
+        self.ap.set_gate(True)
+        for _ in range(20):
+            time.sleep(1)
+            if "default" in self.sh("ip -6 route show dev pc0", self.b)[1]:
+                break
+        else:
+            self.fail("kein IPv6-Router nach dem Öffnen")
+        self.ap._pulsed = 0
+        self.ap.set_gate(False)
+        for _ in range(20):
+            time.sleep(1)
+            if "default" not in self.sh("ip -6 route show dev pc0", self.b)[1]:
+                return
+        self.fail("IPv6-Router bleibt")
+
+
 WPA = shutil.which("wpa_supplicant") or os.environ.get("WPA_SUPPLICANT", "")
 
 

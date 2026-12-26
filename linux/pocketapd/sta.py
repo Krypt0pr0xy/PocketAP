@@ -155,6 +155,15 @@ class Station:
     def _cli(self, iface, *cmd):
         return self.r.run(["wpa_cli", "-p", f"{self.rundir}/wpa", "-i", iface, *cmd], timeout=5)
 
+    def dns(self, iface):
+        """DNS servers our DHCP client got on this port."""
+        e = self.active.get(iface) or {}
+        if (e.get("dhcp") or ("",))[0] == "dhcpcd":
+            code, out = self.r.run(["dhcpcd", "-4", "-U", iface], timeout=5)
+            m = re.search(r"^(?:new_)?domain_name_servers='?([^'\n]*)", out, re.M) if code == 0 else None
+            return re.findall(r"\d+\.\d+\.\d+\.\d+", m.group(1)) if m else []
+        return []
+
     SCAN_STEPS = ((60, 5), (300, 30), (float("inf"), 120))  # s without connection -> s between two searches
 
     def watch(self, now=None):

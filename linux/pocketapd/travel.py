@@ -2,12 +2,16 @@
 MAC cloning. Mixed into the Daemon (uses self.s, self.r, self.log, self.ap, self.sta)."""
 import email.utils
 import hashlib
+import http.client
 import re
+import socket
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
-from . import ap, netinfo
+from . import ap, netcheck, netinfo
 
 CHECK_URL = "http://connectivitycheck.gstatic.com/generate_204"
 CHECK_URLS = (CHECK_URL, "http://www.msftconnecttest.com/connecttest.txt")
@@ -18,6 +22,55 @@ TZ_RE = re.compile(r"[A-Za-z]+(?:[/_+-][A-Za-z0-9_+-]+)*")
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **kw):
         return None
+
+
+class DirectOpener:
+    """Fetches over one port with the DNS servers of that network: what the board can reach on another way (LAN) or
+    with a DNS server left over from the last network says nothing about this WLAN."""
+
+    def __init__(self, dev, servers=None):
+        self.dev, self.servers = dev, servers or []
+
+    def _address(self, host):
+        for srv in self.servers:
+            r = netcheck.dns_query(srv, host, 3)
+            if r and r[1]:
+                return r[1][0]
+        if self.servers:
+            raise OSError("Name nicht aufgelöst")
+        return host
+
+    def open(self, req, timeout=6):
+        u = urllib.parse.urlsplit(req.full_url)
+        so = self._connect(u, timeout)
+        c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+        c.sock = so
+        try:
+            c.request("GET", (u.path or "/") + (f"?{u.query}" if u.query else ""), headers={"User-Agent": "PocketAP", "Connection": "close"})
+            r = c.getresponse()
+            body = r.read(4096)
+            return _Answer(r.status, r.headers, body)
+        finally:
+            c.close()
+
+    def _connect(self, u, timeout):
+        so = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            so.settimeout(timeout)
+            so.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, self.dev.encode() + b"\0")
+            so.connect((self._address(u.hostname), u.port or 80))
+            return so
+        except BaseException:
+            so.close()
+            raise
+
+
+class _Answer:
+    def __init__(self, status, headers, body):
+        self.status, self.headers, self._body = status, headers, body
+
+    def read(self, n=-1):
+        return self._body
 
 
 def internet_check(opener=None, timeout=6):
@@ -124,11 +177,16 @@ class TravelMixin:
         """Every minute while running: online, login page (captive portal) or offline. Also sets the clock
         from the Date header when NTP did not work (board without real-time clock)."""
         now = time.time() if now is None else now
-        if self.state != "RUNNING" or now - self._net_check < (20 if self.net["state"] == "captive" else self.NET_EVERY):
+        if self.state != "RUNNING" or 0 <= now - self._net_check < self.net_wait():
             return None
         self._net_check = now
+        if check is None and self.tethering():
+            port = self.client_port()
+            # not connected: offline, without waiting for answers that cannot come
+            check = (lambda: internet_check(DirectOpener(port, self.uplink_servers()))) if port else lambda: ("offline", "", None)
         state, portal, date = (check or internet_check)()
-        if state != self.net["state"]:
+        before = self.net["state"]
+        if state != before:
             self.net = {"state": state, "portal": portal, "checked": now, "since": now}
             self.log({"online": "Internet erreichbar", "offline": "Kein Internet",
                       "captive": f"Das WLAN verlangt eine Anmeldung (Login-Seite): {portal}"}[state])
@@ -138,7 +196,15 @@ class TravelMixin:
             self.net.update(checked=now, portal=portal)
         if date and state != "offline":
             self.set_clock(date, "Internet")
+        if state != before:
+            self._rules_t = 0.0   # DNS servers and firewall now, not in a minute
         return state
+
+    def net_wait(self):
+        """s until the next check: often while something is about to change."""
+        if self.net["state"] == "captive":
+            return 5 if time.monotonic() < self.login_until else 20
+        return 8 if self.tethering() and self.net["state"] != "online" else self.NET_EVERY
 
     # ------------------------------------------------------------ several known WLANs
     def known_candidates(self, iface, s):
