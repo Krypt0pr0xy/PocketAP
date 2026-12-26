@@ -184,7 +184,7 @@ class CliTest(unittest.TestCase):
 
     def test_mode_tether(self):
         self.assertEqual(self.js("mode")["mode"], "normal")
-        self.assertEqual(self.js("mode", "tether"), {"mode": "tether", "lowPower": True})
+        self.assertEqual(self.js("mode", "tether"), {"mode": "tether", "lowPower": True, "uplinkOrder": ["cable", "phone", "wifi"]})
         self.assertEqual([n.iface for n in self.dm.ap.nets], ["usb0"])
         self.assertIn("keine – verbinden mit", self.run_("mode"))
         out = self.run_("status")
@@ -198,7 +198,17 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.dm.s["knownWifis"], [{"ssid": "Hotel", "psk": PW}])
         self.assertEqual(self.dm.s["ifaceRoles"], ROLES, "gespeicherte Rollen unverändert")
         self.assertNotIn(PW, "\n".join(self.dm.logs))
-        for c in (["role", "eth1", "lan"], ["wifi", "disconnect"]):
+        self.assertEqual(self.js("mode", "--order", "Handy,WLAN,Kabel")["uplinkOrder"], ["phone", "wifi", "cable"])
+        self.run_("mode", "--order", "handy", code=2)
+        self.assertEqual(self.js("role", "eth0", "lan")["ip"], "10.10.0.1/24")
+        self.assertEqual([n.iface for n in self.dm.ap.nets], ["eth0", "usb0"])
+        self.run_("role", "eth0", "auto")
+        self.assertEqual([n.iface for n in self.dm.ap.nets], ["usb0"])
+        self.dm.s.update({"ifaceRoles": ROLES})
+        self.dm.phones = [{"kind": "android", "name": "Pixel", "iface": "", "id": "1"}]
+        self.assertIn("USB-Tethering am Handy einschalten", self.run_("status"))
+        self.dm.phones = []
+        for c in (["role", "wlan0", "ap"], ["wifi", "disconnect"]):
             self.assertIn("mode normal", self.js(*c, code=2)["error"])
         self.assertFalse(self.js("mode", "--low-power", "off")["lowPower"])
         self.run_("mode", "normal")

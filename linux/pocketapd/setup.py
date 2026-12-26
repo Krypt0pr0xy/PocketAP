@@ -10,7 +10,7 @@ GADGET_IP = "192.168.7.2/24"  # address of the BeagleBone on its USB connection 
 
 def is_gadget(p):
     """USB connection of the board to a PC (USB gadget), not a USB network adapter plugged into it."""
-    return p["name"].startswith(("usb", "rndis")) and p.get("bus") != "pci"
+    return p["name"].startswith(("usb", "rndis")) and p.get("bus") != "pci" and not p.get("phone")
 
 
 def next_subnet(used, start=10):
@@ -40,10 +40,13 @@ def suggest(ports, default_dev=None, ap_net=None):
     if ap:
         roles[ap["name"]] = {"role": "ap"}
         why[ap["name"]] = "WLAN → eigenes WLAN (Access Point)"
+    for p in ports:
+        if p.get("phone"):
+            roles[p["name"]], why[p["name"]] = {"role": "wan"}, "Handy mit USB-Tethering → Internet"
     names = {p["name"] for p in ports}
     wired = [p for p in ports if p not in wifi and not is_gadget(p) and p["kind"] in ("ETHERNET", "USB", "MOBILE")]
     wan = default_dev if default_dev in names and default_dev != (ap or {}).get("name") else None
-    if not wan:
+    if not wan and not any(p.get("phone") for p in ports):
         wan = next((p["name"] for p in wired if p.get("ips")), None)
     if wan:
         roles[wan] = {"role": "wan"}

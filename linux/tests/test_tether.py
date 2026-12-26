@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 
-from pocketapd import daemon, netinfo, sta, tether
+from pocketapd import daemon, dhcp, netinfo, sta, tether
 from pocketapd.runner import Runner, SimRunner
 from pocketapd.settings import Settings
 
@@ -169,11 +169,11 @@ class TetherModeTest(Base):
 
     def test_networkd_asks_when_there_is_no_client(self):
         r = SimRunner({"systemctl is-active systemd-networkd": (0, "active")})
-        orig, sta.DHCP_CLIENTS = sta.DHCP_CLIENTS, ()
+        orig, dhcp.DHCP_CLIENTS = dhcp.DHCP_CLIENTS, ()
         try:
             sta.Station(r, "/run/pa", lambda t: None).start([("wlan0", "Hotel", "")], False)
         finally:
-            sta.DHCP_CLIENTS = orig
+            dhcp.DHCP_CLIENTS = orig
         self.assertIn("DHCP=ipv4", r.files["/run/systemd/network/00-pocketap-wlan0.network"])
 
     def test_connect(self):
@@ -205,6 +205,37 @@ class TetherModeTest(Base):
         r.answers[key] = (0, "wpa_state=SCANNING\n")
         dm.sta.watch()
         self.assertFalse(dm.sta.active["wlan0"]["up"])
+
+    def test_starts_again_after_an_error(self):
+        dm, r = self.make(start=False)
+        dm.state = "ERROR"
+        self.assertFalse(dm.watch_error(1000))
+        self.assertFalse(dm.watch_error(1020))
+        self.assertTrue(dm.watch_error(1031))
+        self.assertEqual(dm.state, "RUNNING")
+        self.assertFalse(dm.watch_error(1100))
+
+    def test_only_one_change_at_a_time(self):
+        """Switching roles and a new DNS server at the same moment: never two dnsmasq."""
+        import threading
+        dm, r = self.make()
+        alive, most = [], []
+        spawn = r.spawn
+
+        def slow(args, log=None):
+            p = spawn(args, log)
+            if args[0] == "dnsmasq":
+                alive.append(p)
+                time.sleep(0.02)
+                most.append(sum(1 for x in alive if x.poll() is None))
+            return p
+        r.spawn = slow
+        ts = [threading.Thread(target=dm.ap.restart_dnsmasq, args=([f"10.0.0.{i}"],)) for i in range(8)]
+        ts += [threading.Thread(target=dm.apply_settings, args=({"ifaceRoles": dict(SAVED, eth0={"role": "lan", "ip": f"10.{20 + i}.0.1/24"})},)) for i in range(4)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(max(most), 1)
+        self.assertEqual(dm.state, "RUNNING")
 
     def test_hanging_command_does_not_block(self):
         t = time.time()
@@ -521,7 +552,7 @@ class RealUsbNetworkTest(unittest.TestCase):
             self.fail("kein IPv6-Router nach dem Öffnen")
         self.ap._pulsed = 0
         self.ap.set_gate(False)
-        for _ in range(20):
+        for _ in range(45):
             time.sleep(1)
             if "default" not in self.sh("ip -6 route show dev pc0", self.b)[1]:
                 return

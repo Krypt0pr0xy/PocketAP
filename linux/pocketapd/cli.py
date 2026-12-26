@@ -172,7 +172,9 @@ def cmd_status(api, a):
         if st.get("error"):
             say("Hinweis:    ", st["error"])
         say("Internet:   ", f"{st.get('upstream')} ({ {'online': 'online', 'captive': 'Anmeldung nötig', 'offline': 'kein Internet'}.get((st.get('net') or {}).get('state'), 'wird geprüft') })")
-        if st.get("wifi"):
+        for p in st.get("phones") or []:
+            say("Handy:      ", p["text"])
+        if st.get("wifi") and not (st["wifi"]["state"] == "none" and st.get("phones")):
             say("WLAN-Stick: ", st["wifi"]["text"])
         if st.get("mode") == "tether":
             say("PC an USB:  ", "bekommt Internet" if st.get("usbInternet") else "nur Zugriff auf PocketAP (noch kein Internet)")
@@ -251,7 +253,8 @@ def find_port(ports, name, wifi=False):
 def cmd_role(api, a):
     from . import setup
     s, ports = api("GET", "/api/settings"), ports_of(api)
-    not_tethering(s, "die Anschlüsse sind fest zugeordnet")
+    if a.role not in ("lan", "off", "auto") or not a.port.startswith(("eth", "en")):
+        not_tethering(s, "die Anschlüsse sind fest zugeordnet; eth0 kann lan oder off sein")
     roles = s["ifaceRoles"]
     p = find_port([*ports, *({"name": n, "role": r["role"], "wireless": True} for n, r in roles.items() if n not in {x["name"] for x in ports})], a.port)
     if a.role == "sta":
@@ -384,14 +387,21 @@ def cmd_mode(api, a):
             settle(api, before)
     if a.low_power and (a.low_power == "on") != s["lowPower"]:
         store(api, "lowPower", a.low_power == "on")
+    if a.order:
+        kinds = {"kabel": "cable", "handy": "phone", "wlan": "wifi", "cable": "cable", "phone": "phone", "wifi": "wifi"}
+        order = [kinds.get(x.strip().lower()) for x in a.order.split(",")]
+        if sorted(map(str, order)) != ["cable", "phone", "wifi"]:
+            raise Fail("Alle drei angeben, z. B. --order handy,wlan,kabel", USAGE)
+        store(api, "uplinkOrder", order)
     s = api("GET", "/api/settings")
 
     def human():
+        say("Internet von:", " → ".join({"cable": "Kabel", "phone": "Handy", "wifi": "WLAN"}[x] for x in s["uplinkOrder"]))
         say("Betriebsart:", {"tether": "WLAN → USB (Internet für den PC am USB-Kabel)", "normal": "normal (Rollen der Anschlüsse)"}[s["mode"]])
         if s["mode"] == "tether":
             say("Strom sparen:", "an" if s["lowPower"] else "aus")
             say("Bekannte WLANs:", ", ".join(f"„{w['ssid']}“" for w in s["knownWifis"]) or "keine – verbinden mit: pocketap wifi connect NAME")
-    emit(a, {"mode": s["mode"], "lowPower": s["lowPower"]}, human)
+    emit(a, {"mode": s["mode"], "lowPower": s["lowPower"], "uplinkOrder": s["uplinkOrder"]}, human)
 
 
 def cmd_disconnect(api, a):
@@ -868,6 +878,7 @@ def parser():
     c = add(sub, "mode", cmd_mode, "Betriebsart zeigen oder wählen",
             more="  normal  jeder Anschluss mit seiner Rolle (pocketap role)\n  tether  WLAN → USB: der WLAN-Stick holt das Internet für den PC am USB-Kabel")
     c.add_argument("mode", nargs="?", choices=["normal", "tether"], metavar="normal|tether")
+    c.add_argument("--order", metavar="LISTE", help="Reihenfolge der Internetquellen, z. B. handy,wlan,kabel (fällt eine aus, übernimmt die nächste)")
     c.add_argument("--low-power", choices=["on", "off"], help="nur tether: Strom sparen (aus, wenn das Board ein eigenes Netzteil hat)")
 
     w = group("wifi", "WLANs suchen und verbinden")

@@ -65,6 +65,7 @@ DEFAULTS = {
     "portForwards": [],           # [{"name", "proto" (tcp|udp|both), "port", "ip", "toPort"}]
     "upnpEnabled": False,
     "torEnabled": False,          # all devices through Tor
+    "uplinkOrder": ["cable", "phone", "wifi"],   # with a phone or in mode "tether": which internet source comes first
     "uplinkPriority": True,       # Ethernet before WLAN before mobile (USB phone, LTE stick)
     "httpsPort": 8443,            # web GUI also over HTTPS (own certificate, 0 = off)
     "ledStatus": True,            # status on the board LEDs (BeagleBone USR0–3)
@@ -165,6 +166,7 @@ def valid(k, v):
         "rnsDisplayName": lambda: len(v) <= 40,
         "autoUpdateHour": lambda: 0 <= v <= 23,
         "timezone": lambda: v == "" or re.fullmatch(r"[A-Za-z]+(?:[/_+-][A-Za-z0-9_+-]+)*", v) is not None and len(v) <= 40,
+        "uplinkOrder": lambda: isinstance(v, list) and sorted(map(str, v)) == ["cable", "phone", "wifi"],
         "mode": lambda: v in ("normal", "tether"),
         "knownWifis": lambda: valid_wifis(v),
         "uplinkShield": lambda: v in ("auto", "on", "off"),
@@ -365,8 +367,8 @@ def _private_v4(v):
 
 class Settings:
     def __init__(self, path):
+        self._lock = threading.RLock()   # web GUI, loop and command line may save at the same moment
         self.path = path
-        self._lock = threading.Lock()
         self.data = copy.deepcopy(DEFAULTS)
         if os.path.exists(path):
             try:
@@ -445,6 +447,10 @@ class Settings:
         return changed
 
     def save(self):
+        with self._lock:
+            self._save()
+
+    def _save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:

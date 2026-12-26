@@ -155,7 +155,8 @@ function overview() {
         <div class="small ${st.upstream === "offline" ? "warn" : "dim"}">${svg(st.upstream === "offline" ? "unlink" : "globe", "sm")} Internet: ${esc(st.upstream)}${{ online: ` · <span class="good" id="netState">online</span>`, captive: ` · <span class="warn" id="netState">Anmeldung nötig</span>`, offline: st.upstream === "offline" ? "" : ` · <span class="warn" id="netState">kein Internet</span>` }[st.net?.state] || ""}</div></div>
       ${run ? `<button class="btn danger" data-act="stop">${svg("power", "sm")} Stoppen</button>` : `<button class="btn" data-act="start">${svg("power", "sm")} Starten</button>`}
     </div>
-    ${st.wifi ? `<div class="small" style="margin-top:6px" id="wifiState">WLAN-Stick: <span class="${WIFI_CLS[st.wifi.state] || ""}">${esc(st.wifi.text)}</span></div>` : ""}
+    ${(st.phones || []).map(f => `<div class="small" style="margin-top:6px">${esc(f.name)}: ${phoneText(f)}</div>`).join("")}
+    ${st.wifi && !(st.wifi.state === "none" && st.phones?.length) ? `<div class="small" style="margin-top:6px" id="wifiState">WLAN-Stick: <span class="${WIFI_CLS[st.wifi.state] || ""}">${esc(st.wifi.text)}</span></div>` : ""}
     ${st.error ? `<div class="bad small" style="margin-top:8px">${esc(st.error)}</div>` : ""}
     ${st.upstream === "offline" ? `<div class="dim" style="margin-top:6px">Offline-Modus: Dateiaustausch und Mesh funktionieren trotzdem.</div>` : ""}
     ${st.restartPending ? `<div class="warn small">Neustart läuft …</div>` : ""}</section>`;
@@ -285,7 +286,7 @@ const ROLES = {
   off: { t: "Aus", d: "PocketAP lässt ihn in Ruhe", icon: "x", c: "#6b7685", side: "off" },
   auto: { t: "Automatisch", d: "PocketAP entscheidet", icon: "radar", c: "#6b7685", side: "off" },
 };
-const portIcon = p => p.wireless || p.kind === "WIFI" ? "wifi" : p.kind === "USB" ? "usb" : p.kind === "MOBILE" ? "cell" : p.kind === "VPN" ? "key" : "ethernet";
+const portIcon = p => p.phone ? "phone" : p.wireless || p.kind === "WIFI" ? "wifi" : p.kind === "USB" ? "usb" : p.kind === "MOBILE" ? "cell" : p.kind === "VPN" ? "key" : "ethernet";
 const eff = p => S.roleDraft[p.name] || { role: p.role, ip: p.roleIp || "", ssid: p.ssid || "", psk: p.psk || "", mac: p.cloneMac || "" };
 // role object as stored on the device (MAC only for uplinks and only when set)
 const roleObj = e => { const m = ["wan", "sta"].includes(e.role) && e.mac ? { mac: e.mac } : {};
@@ -379,6 +380,7 @@ function ports() {
   const empty = t => `<div class="pt empty"><span class="dim">${t}</span></div>`;
   const tether = S.settings?.mode === "tether";
   let h = (feat("travel") ? netBanner() : "") + (tether ? "" : sitesCard() + setupBanner(true)) + modeCard(d);
+  if (!tether && S.status?.phones?.length) h += card("Handy als Internetquelle", S.status.phones.map(f => kv(esc(f.name), phoneText(f))).join("") + sourceOrder(S.settings), { icon: "phone" });
   for (const u of d.usbProblems || []) h += `<section class="card banner warnbox"><div class="row">${svg(u.kind === "power" ? "bolt" : "usb")}<div class="grow"><b>${esc(u.title)}</b>
     <div class="dim">${esc(u.text)}</div></div></div></section>`;
   const D = S.dev, scanning = S.netBusy || D?.progress >= 0;
@@ -405,14 +407,27 @@ function ports() {
   return h;
 }
 
+const PHONE_CLS = { online: "good", standby: "good", connected: "warn", connecting: "warn" };
+const phoneText = f => `<span class="${PHONE_CLS[f.state] || "warn"}">${esc(f.text)}</span>`;
+const ethPort = d => (d.ports || []).find(p => p.kind === "ETHERNET" && !p.phone && p.bus !== "usb")?.name;
+const SOURCES = { cable: "Kabel", phone: "Handy", wifi: "WLAN" };
+/** Which internet source comes first when there are several. */
+function sourceOrder(s) {
+  if (!has("uplinkOrder")) return "";
+  const all = [["cable", "phone", "wifi"], ["phone", "cable", "wifi"], ["phone", "wifi", "cable"], ["wifi", "phone", "cable"], ["wifi", "cable", "phone"], ["cable", "wifi", "phone"]];
+  return `<label class="field"><span>Reihenfolge der Internetquellen (fällt eine aus, übernimmt die nächste)</span><select class="in" data-order>
+    ${all.map(o => `<option value="${o.join()}" ${o.join() === s.uplinkOrder.join() ? "selected" : ""}>${o.map(x => SOURCES[x]).join(" → ")}</option>`).join("")}</select></label>`;
+}
+
 /** Operating mode: ports as assigned, or WLAN -> USB (board on the USB cable of a laptop). */
 function modeCard(d) {
   const s = S.settings;
   if (!has("mode") || !s) return "";
   const on = s.mode === "tether", opt = (m, i, t, x) => `<button class="opt ${s.mode === m ? "on" : ""}" data-act="setMode" data-mode2="${m}" style="--c:${m === "tether" ? "#59a14f" : "#4e79a7"}">${svg(i, "sm")}<span>${t}<small>${x}</small></span></button>`;
-  let b = `<div class="opts">${opt("normal", "ports", "Normal", "Jeder Anschluss mit seiner Rolle")}${opt("tether", "usb", "WLAN → USB", "Der WLAN-Stick holt Internet für den PC am USB-Kabel")}</div>`;
+  let b = `<div class="opts">${opt("normal", "ports", "Normal", "Jeder Anschluss mit seiner Rolle")}${opt("tether", "usb", "WLAN → USB", "Stick oder Handy holt Internet für den PC")}</div>`;
   if (on) {
     const p = (d.ports || []).find(x => x.role === "sta"), nets = p ? S.wifiNets[p.name] : undefined, w = S.status?.wifi;
+    for (const f of S.status?.phones || []) b += kv(f.kind === "iphone" ? "iPhone" : "Handy", phoneText(f));
     if (w) b += kv("WLAN-Stick", `<span class="${WIFI_CLS[w.state] || ""}" id="stickState">${esc(w.text)}</span>`);
     b += `<div class="colh">Bekannte WLANs (oben = Vorrang)</div>${s.knownWifis.map((k, i) => `<div class="row"><span class="grow">${i + 1}. ${esc(k.ssid)} ${k.psk ? svg("lock", "sm") : `<span class="dim small">offen</span>`}</span>
       ${i ? `<button class="icon" data-act="tetherUse" data-i="${i}" title="Nach oben und verbinden">${svg("wifi", "sm")}</button>` : ""}
@@ -422,6 +437,9 @@ function modeCard(d) {
     b += `<form id="tetherWifi" class="grid2"><label class="field"><span>WLAN-Name</span><input class="in" name="ssid" maxlength="32" autocomplete="off" required value="${esc(S.tetherSsid || "")}"></label>
       <label class="field"><span>Passwort (leer = offen)</span><input class="in" type="password" name="psk" maxlength="63" autocomplete="new-password"></label>
       <button class="btn">Verbinden</button></form>
+      ${ethPort(d) ? `<label class="row sw"><div class="grow"><div>LAN-Buchse gibt auch Internet weiter</div><div class="dim">Ein Gerät oder Switch an ${esc(ethPort(d))} bekommt Adresse und Internet. Nur einschalten, wenn dort kein fremdes Netz (Router, Firmennetz) angeschlossen ist.</div></div>
+        <span class="switch"><input type="checkbox" data-tetheth="${esc(ethPort(d))}" ${s.ifaceRoles?.[ethPort(d)]?.role === "lan" ? "checked" : ""}><span></span></span></label>` : ""}
+      ${sourceOrder(s)}
       ${sw("lowPower", "Strom sparen", "Für Strom nur vom Laptop: 2,4 GHz, wenig Sendeleistung, langsamer Prozessortakt, LAN-Buchse ohne Kabel aus. Mit eigenem Netzteil ausschalten.", s.lowPower)}`;
   }
   return card("Betriebsart", b, { icon: "usb" });
@@ -501,7 +519,7 @@ function assignRole(name, role) {
 
 // ------------------------------------------------------------------ setup assistant, locations
 const isWifi = p => p.wireless || p.kind === "WIFI";
-const isGadget = p => /^(usb|rndis)/.test(p.name) && p.bus !== "pci";
+const isGadget = p => /^(usb|rndis)/.test(p.name) && p.bus !== "pci" && !p.phone;
 const clone = x => JSON.parse(JSON.stringify(x));
 
 function wizInit(mode) {
@@ -1505,6 +1523,13 @@ document.addEventListener("input", ev => {
 document.addEventListener("change", ev => {
   const t = ev.target;
   if (t.dataset.upload !== undefined) return upload([...t.files]);
+  if (t.dataset.tetheth) {
+    const roles = { ...S.settings.ifaceRoles }, n = t.dataset.tetheth;
+    delete roles[n];
+    if (t.checked) roles[n] = { role: "lan", ip: freeSubnet(roles, n) };
+    setSetting("ifaceRoles", roles).then(() => render()); return;
+  }
+  if (t.dataset.order !== undefined) { t.blur(); setSetting("uplinkOrder", t.value.split(",")).then(() => render()); return; }
   if (t.dataset.updfile !== undefined) { const f = t.files[0]; t.blur(); if (f) updateFile(f); return; }
   if (t.dataset.vpn !== undefined) { AND?.vpn(t.checked); setTimeout(() => refresh(), 1500); return; }
   if (t.dataset.wiz) { S.wiz[t.dataset.wiz] = t.value; t.blur(); render(); return; }

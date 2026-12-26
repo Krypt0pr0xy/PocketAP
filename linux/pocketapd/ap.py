@@ -1,11 +1,13 @@
 """Access point with hostapd, DHCP/DNS (incl. blocklist) with dnsmasq, NAT for IPv4 and IPv6 with
 nftables. Everything that is changed is remembered and undone in stop(): when PocketAP stops, the
 system is as before."""
+import functools
 import hashlib
 import ipaddress
 import json
 import os
 import re
+import threading
 import time
 import zlib
 
@@ -45,7 +47,7 @@ class Net:
         return f"Net({self.iface}, {self.network})"
 
 
-from .sta import NETWORKD_DIR  # noqa: E402
+from .dhcp import NETWORKD_DIR  # noqa: E402
 
 
 def roles_of(s):
@@ -350,8 +352,19 @@ def _in(ip, net):
         return False
 
 
+def one_at_a_time(f):
+    """Several threads (switching roles, internet check, web GUI) change the networks: never two at once, otherwise
+    two dnsmasq fight for the same port."""
+    @functools.wraps(f)
+    def g(self, *a, **kw):
+        with self.busy:
+            return f(self, *a, **kw)
+    return g
+
+
 class AccessPoint:
     def __init__(self, runner, rundir, log):
+        self.busy = threading.RLock()
         self.r = runner
         self.rundir = rundir
         self.log = log
@@ -466,6 +479,7 @@ class AccessPoint:
         except (ValueError, KeyError, TypeError):
             return []
 
+    @one_at_a_time
     def guard_addresses(self):
         """A LAN port lost PocketAP's address (another network service touched it): put it back."""
         for n in self.nets:
@@ -519,6 +533,7 @@ class AccessPoint:
             except Exception:
                 p.kill()
 
+    @one_at_a_time
     def release(self, s, restart_ap=False):
         """Before new roles while running: frees only the ports that PocketAP no longer uses; the other
         networks, their devices and downloads go on. [restart_ap]: the own WLAN has to be built up again."""
@@ -550,6 +565,7 @@ class AccessPoint:
         self._keep_gadgets(keep)
         return freed
 
+    @one_at_a_time
     def start(self, s, protect=None, seed="pocketap", extra=None, servers=None, switch=False):
         """Wi-Fi AP (if apEnabled) and LAN ports (role "lan"): addresses, DHCP/DNS, NAT, firewall.
         [extra]: see nft_ruleset (VPN, guests, blocked devices, port forwarding, Tor, counters);
@@ -794,6 +810,7 @@ class AccessPoint:
                 self.log(f"Sendeleistung: {out.strip()[:100]}")
         return True
 
+    @one_at_a_time
     def restart_dnsmasq(self, servers):
         """Other DNS servers (login page done, DNS over TLS, VPN): dnsmasq with the new configuration."""
         self.servers = servers
@@ -815,6 +832,7 @@ class AccessPoint:
 
     PULSE_PAUSE = 30   # s between two short link breaks
 
+    @one_at_a_time
     def set_gate(self, on):
         """PocketAP is online (or not any more): tell the PC on the USB cable. Its lease is only two minutes; to make
         it ask now, the USB network goes off for two seconds – the PC sees an unplugged cable. Not while somebody
@@ -846,6 +864,7 @@ class AccessPoint:
     def _mac(self, iface):
         return self.r.read(f"/sys/class/net/{iface}/address").strip() if not self.r.simulate else "02:00:00:00:00:01"
 
+    @one_at_a_time
     def reload_rules(self, extra):
         """New firewall extras (blocked devices, counters, VPN, kill switch) without restarting the networks."""
         if not getattr(self, "_nft", None) or not self.nets:
@@ -975,6 +994,7 @@ class AccessPoint:
             self.log("WLAN-Suche fertig, eigenes WLAN wieder an")
         return nets, err
 
+    @one_at_a_time
     def update_blocklist(self, s):
         """New blocklist: rewrite the file, dnsmasq reloads on SIGHUP is not enough for conf-file -> restart."""
         if "dnsmasq" not in self.procs:
@@ -996,6 +1016,7 @@ class AccessPoint:
         except Exception:
             return ""
 
+    @one_at_a_time
     def stop(self):
         for name, p in list(self.procs.items()):
             p.terminate()

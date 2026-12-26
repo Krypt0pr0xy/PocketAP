@@ -626,6 +626,40 @@ class WebGuiTest(unittest.TestCase):
             self.d.apply_settings({"mode": "normal", "knownWifis": []})
             time.sleep(1)
 
+    def test_phone_as_source(self):
+        """Phone on the USB socket: hint to turn on tethering on Start and Netzwerk, its tile is an internet source; order; LAN socket."""
+        b, d = self.b, self.d
+        d.s.update({"mode": "tether", "knownWifis": [{"ssid": "Zug", "psk": ""}]})
+        orig, roles = d.ports, d.s["ifaceRoles"]
+        try:
+            d.phones = [{"kind": "android", "name": "Pixel", "iface": "", "id": "1"}]
+            self.view = "phone"
+            self.open("phone")
+            self.assertTrue(b.wait("document.querySelector('main').innerText.includes('USB-Tethering am Handy einschalten')"), "Hinweis auf Start fehlt")
+            d.phones[0]["iface"] = "usb1"
+            d.source, d.net = "usb1", dict(d.net, state="online")
+            d.ports = lambda: orig() + [{"name": "usb1", "kind": "USB", "bus": "usb", "phone": "android", "label": "Android-Handy", "role": "wan", "up": True, "ips": ["192.168.42.5"],
+                                         "roleIp": "", "ssid": "", "psk": "", "cloneMac": "", "staError": "", "wireless": False, "driver": "rndis_host", "speed": None, "carrier": True, "apCapable": False}]
+            self.tab("ports")
+            self.assertTrue(b.wait("document.querySelector('main').innerText.includes('Android-Handy verbunden, online')"))
+            tile = b.js("document.querySelector(\".pt[data-port='usb1']\").innerText")
+            self.assertIn("Internet holen", tile)
+            self.assertNotIn("PC-Netz", tile)
+            b.screenshot(os.path.join(self.out, "web_tether_handy_phone.png"))
+            b.js("(() => { const s = document.querySelector('[data-order]'); s.value = 'phone,wifi,cable'; s.dispatchEvent(new Event('change', {bubbles: true})); })()")
+            time.sleep(0.6)
+            self.assertEqual(d.s["uplinkOrder"], ["phone", "wifi", "cable"])
+            b.js("document.querySelector('[data-tetheth]').click()")
+            time.sleep(1.2)
+            self.assertEqual(d.s["ifaceRoles"]["eth0"], {"role": "lan", "ip": "10.10.0.1/24"})
+            self.assertEqual(self.squeezed(), [])
+            self.assertEqual(b.errors, [])
+        finally:
+            d.ports, d.phones, d.source = orig, [], None
+            d.net = dict(d.net, state="online")
+            d.apply_settings({"mode": "normal", "knownWifis": [], "ifaceRoles": roles, "uplinkOrder": ["cable", "phone", "wifi"]})
+            time.sleep(1.2)
+
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""
         self.view = "desktop"

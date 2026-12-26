@@ -32,6 +32,26 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual(Settings(p)["rtlPort"], 1235)                    # persisted
 
 
+class SettingsAtOnceTest(unittest.TestCase):
+    def test_several_threads_save(self):
+        import threading
+        with tempfile.TemporaryDirectory() as d:
+            s, errors = Settings(f"{d}/settings.json"), []
+
+            def work(i):
+                try:
+                    for n in range(15):
+                        s.update({"ssid": f"W{i}-{n}"})
+                except Exception as e:
+                    errors.append(e)
+            ts = [threading.Thread(target=work, args=(i,)) for i in range(6)]
+            [t.start() for t in ts]
+            [t.join(30) for t in ts]
+            self.assertEqual(errors, [])
+            self.assertFalse(any(t.is_alive() for t in ts))
+            self.assertEqual(Settings(f"{d}/settings.json")["ssid"], s["ssid"], "auf der Karte steht der letzte Stand")
+
+
 class NetTest(unittest.TestCase):
     def test_parse_ip_addr_and_subnets(self):
         j = json.dumps([

@@ -327,7 +327,7 @@ class ExtrasMixin:
         """DNS servers for dnsmasq: None = the uplink's. While a login page waits the uplink's DNS is needed."""
         if s["torEnabled"]:
             return None
-        up = self.uplink_servers() if self.tethering(s) else None
+        up = self.uplink_servers() if self.several() else None
         if self.net.get("state") == "captive":
             self._dns_mode = "captive"
             return up
@@ -430,7 +430,7 @@ class ExtrasMixin:
 
     # ------------------------------------------------------------ uplink priority
     def fix_route_metrics(self):
-        if not self.s["uplinkPriority"]:
+        if not self.s["uplinkPriority"] or self.several():
             return []
         code, out = self.r.run(["ip", "-j", "route", "show", "default"])
         try:
@@ -591,7 +591,7 @@ class ExtrasMixin:
             self.notify_event(f"Datenlimit erreicht: {self.usage['total']['month'] // 1_000_000} MB diesen Monat")
         # DNS mode: back to DNS over TLS / VPN DNS once the login page is done
         want = self.dns_servers(s)
-        if want != self.ap.servers and self.ap.nets and not (want is None and self.tethering(s)):
+        if want != self.ap.servers and self.ap.nets and not (want is None and self.several()):
             self.ap.restart_dnsmasq(want)
             self.log("DNS: " + (", ".join(want) if want else "vom Uplink"))
         st = self.vpn_status() if self.vpn_iface(s) else None

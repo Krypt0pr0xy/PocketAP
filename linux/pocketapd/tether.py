@@ -6,7 +6,7 @@ before. One wpa_supplicant with all known WLANs runs as long as the stick is plu
 import os
 import time
 
-from . import netcheck, netinfo, setup
+from . import netinfo, setup
 from .runner import Memo
 
 GOVERNOR = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
@@ -69,7 +69,7 @@ class TetherMixin:
     def effective(self):
         """The settings PocketAP really runs with (port roles of the operating mode)."""
         s = self.s.get()
-        return self.run_settings() if self.tethering(s) else s
+        return self.run_settings() if self.tethering(s) or self.phone_ports() else s
 
     def sticks(self):
         """Wi-Fi interfaces, USB sticks first."""
@@ -90,7 +90,7 @@ class TetherMixin:
             names = sorted(os.listdir("/sys/class/net"))
         except OSError:
             names = []
-        return next((n for n in names if self.ap.is_gadget(n)), "usb0")
+        return next((n for n in names if self.ap.is_gadget(n)), "usb0")   # usb1 can be a phone
 
     def tether_settings(self, s):
         usb, stick = self.usb_port(), self.tether_stick()
@@ -99,6 +99,8 @@ class TetherMixin:
         nets = [(w["ssid"], w.get("psk", "")) for w in s["knownWifis"]]
         if stick:
             roles[stick] = {"role": "sta", "ssid": nets[0][0] if nets else "", "psk": nets[0][1] if nets else "", "nets": nets, "low": s["lowPower"]}
+        # the network socket: only if it was given the job "own network", a foreign network must not get our DHCP server
+        roles.update({n: r for n, r in s["ifaceRoles"].items() if r.get("role") == "lan" and n not in roles and netinfo.classify(n) == "ETHERNET"})
         return dict(s, ifaceRoles=roles, apEnabled=False, nat=True, ipv6=False, rescueAp=False, guestEnabled=False)
 
     def sta_options(self, s):
@@ -218,6 +220,23 @@ class TetherMixin:
         finally:
             self.lock.release()
 
+    RETRY_ERROR = 30   # s
+    _error_since = 0.0
+
+    def watch_error(self, now=None):
+        """Plug and play: after an error the mode starts again by itself, nobody is there to press a button."""
+        now = time.monotonic() if now is None else now
+        if self.state != "ERROR" or not self.tethering():
+            self._error_since = 0.0
+            return False
+        self._error_since = self._error_since or now
+        if now - self._error_since < self.RETRY_ERROR:
+            return False
+        self._error_since = now
+        self.log("Neuer Versuch nach dem Fehler")
+        self.start()
+        return True
+
     def watch_nat(self):
         """The firewall refused the rules: try again, and say so instead of "online"."""
         if self.state == "RUNNING" and self.ap.nat_error and self.ap.reload_rules(self.firewall_extra(self.effective())):
@@ -225,10 +244,10 @@ class TetherMixin:
 
     def uplink_servers(self):
         """The DNS servers of the WLAN (fixed ones like 1.1.1.1 are often blocked there and know no login page)."""
-        for n in self.sta.active:
-            ips = self.sta.dns(n) or netcheck.uplink_dns(self.r, n)
+        for n in ([self.source] if self.source else []) + self.ordered_sources():
+            ips = self.dns_of(n)
             if ips:
-                return ips[:3]
+                return ips
         return None
 
     def client_port(self):

@@ -2,12 +2,10 @@
 With NetworkManager through nmcli, otherwise with wpa_supplicant and the first DHCP client found."""
 import functools
 import hashlib
-import os
 import re
-import shutil
 import time
 
-from . import netinfo
+from . import dhcp, netinfo
 
 
 FREQ_24 = " ".join(str(2407 + 5 * ch) for ch in range(1, 14))   # 2.4 GHz, channels 1-13
@@ -49,32 +47,14 @@ def _unescape(s):
     return b.replace(b'\\"', b'"').replace(b"\\\\", b"\\").decode("utf-8", "replace")
 
 
-NETWORKD_DIR = "/run/systemd/network"
-DHCP_CLIENTS = (  # (binary, start args, release args); {i} = interface, {p} = pid file
-    ("dhcpcd", ["-4", "-L", "-b", "{i}"], ["-k", "{i}"]),
-    ("dhclient", ["-4", "-nw", "-pf", "{p}", "{i}"], ["-r", "-pf", "{p}", "{i}"]),
-    ("udhcpc", ["-i", "{i}", "-b", "-p", "{p}"], None),
-)
-
-
 class Station:
     def __init__(self, runner, rundir, log):
         self.r, self.rundir, self.log = runner, rundir, log
+        self.dhcp = dhcp.Dhcp(runner, rundir)
         self.tries = {}    # iface -> number of connects started (the command line waits for the result of its own)
         self.problem = {}  # iface -> "password": the router refuses it (kept until new data or a connection)
         self.refused = {}  # iface -> name of the WLAN that refused the password
         self.active = {}  # iface -> {"how": "nm"|"wpa", "dhcp": entry or None, "proc": Popen}
-
-    def _one_dhcp(self, iface, client):
-        """Exactly one program asks for an address: our DHCP client, or systemd-networkd if there is none."""
-        code, out = self.r.run(["systemctl", "is-active", "systemd-networkd"])
-        if code != 0 or out.strip() != "active":
-            return False
-        rule = "[Link]\nUnmanaged=yes\n" if client else \
-            "[Link]\nRequiredForOnline=no\n\n[Network]\nDHCP=ipv4\nIPv6AcceptRA=yes\nLinkLocalAddressing=ipv6\n\n[DHCPv4]\nRouteMetric=600\n"
-        self.r.write(f"{NETWORKD_DIR}/00-pocketap-{iface}.network", f"[Match]\nName={iface}\n\n{rule}")
-        self.r.run(["networkctl", "reload"])
-        return True
 
     def start(self, defs, nm, macs=None, opts=None):
         """defs: [(iface, ssid, psk)]; macs: {iface: MAC to use (cloned or random)}; opts: {iface: {"nets": all known
@@ -117,14 +97,7 @@ class Station:
                 else:
                     self.log(f"WLAN-Client {iface} → „{ssid}“: " + ("verbunden" if code == 0 else f"Fehler: {out.strip()[-160:]}"))
                 continue
-            nm_had = False
-            if nm_runs:
-                code, st = self.r.run(["nmcli", "-g", "GENERAL.STATE", "device", "show", iface])
-                nm_had = not (code == 0 and st.split()[:1] == ["10"])
-                if nm_had:
-                    self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
-            client = next((c for c in DHCP_CLIENTS if self.r.simulate or shutil.which(c[0])), None)
-            networkd = self._one_dhcp(iface, client)
+            net = self.dhcp.start(iface)
             conf = f"{self.rundir}/wpa-{iface}.conf"
             self.r.write(conf, wpa_conf(ssid, psk, f"{self.rundir}/wpa", opt.get("nets"), opt.get("low")), 0o600)
             if opt.get("low"):
@@ -135,15 +108,9 @@ class Station:
                 self._limit(iface)
             seen = len(self.r.read(f"{self.rundir}/wpa-{iface}.log") or "")   # older attempts do not count
             proc = self.r.spawn(["wpa_supplicant", "-i", iface, "-c", conf, "-D", "nl80211,wext"], f"{self.rundir}/wpa-{iface}.log")
-            entry = {"how": "wpa", "proc": proc, "dhcp": None, "lost": time.time(), "interval": 5, "ssid": ssid, "log": seen, "index": self._index(iface)}
-            pid = f"{self.rundir}/dhcp-{iface}.pid"
-            entry.update(awake=awake, networkd=networkd, nm_had=nm_had, low=opt.get("low"), up=False, now="")
-            if client:
-                b, args, rel = client
-                self.r.run([b] + [a.format(i=iface, p=pid) for a in args])
-                entry["dhcp"] = (b, rel, pid)
-            else:
-                self.r.run(["networkctl", "reconfigure", iface])  # systemd-networkd does DHCP itself
+            entry = {"how": "wpa", "proc": proc, "dhcp": net, "lost": time.time(), "interval": 5, "ssid": ssid, "log": seen, "index": self._index(iface)}
+            entry.update(awake=awake, low=opt.get("low"), up=False, now="")
+            self.dhcp.ask(iface, net)
             self.active[iface] = entry
             names = [n for n, _ in opt.get("nets") or [(ssid, psk)]]
             self.log(f"WLAN-Client {iface} sucht " + ", ".join(f"„{n}“" for n in names[:5]) + (" …" if len(names) > 5 else ""))
@@ -191,11 +158,7 @@ class Station:
     def dns(self, iface):
         """DNS servers our DHCP client got on this port."""
         e = self.active.get(iface) or {}
-        if (e.get("dhcp") or ("",))[0] == "dhcpcd":
-            code, out = self.r.run(["dhcpcd", "-4", "-U", iface], timeout=5)
-            m = re.search(r"^(?:new_)?domain_name_servers='?([^'\n]*)", out, re.M) if code == 0 else None
-            return re.findall(r"\d+\.\d+\.\d+\.\d+", m.group(1)) if m else []
-        return []
+        return self.dhcp.dns(iface, e["dhcp"]) if e.get("dhcp") else []
 
     SCAN_STEPS = ((60, 5), (300, 30), (float("inf"), 120))  # s without connection -> s between two searches
 
@@ -256,16 +219,6 @@ class Station:
                 if e.get("unmanaged"):
                     self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
                 continue
-            if e.get("dhcp"):
-                b, rel, pid = e["dhcp"]
-                if rel:
-                    self.r.run([b] + [a.format(i=iface, p=pid) for a in rel])
-                elif not self.r.simulate:
-                    try:
-                        with open(pid) as f:
-                            os.kill(int(f.read().strip()), 15)
-                    except (OSError, ValueError):
-                        pass
             p = e.get("proc")
             if p:
                 p.terminate()
@@ -273,14 +226,9 @@ class Station:
                     p.wait(5)
                 except Exception:
                     p.kill()
-            self.r.run(["ip", "addr", "flush", "dev", iface])
+            self.dhcp.stop(iface, e["dhcp"])
             if e.get("awake"):
                 self.r.run(["iw", "dev", self.MONITOR, "del"])
-            if e.get("networkd"):
-                self.r.remove(f"{NETWORKD_DIR}/00-pocketap-{iface}.network")
-                self.r.run(["networkctl", "reload"])
-            if e.get("nm_had"):
-                self.r.run(["nmcli", "device", "set", iface, "managed", "yes"])
         if gone:
             self.log("WLAN-Client getrennt")
         self.active = {i: e for i, e in self.active.items() if i not in gone}

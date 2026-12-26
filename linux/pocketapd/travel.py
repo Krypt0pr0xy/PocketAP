@@ -196,10 +196,9 @@ class TravelMixin:
         if self.state != "RUNNING" or 0 <= now - self._net_check < self.net_wait():
             return None
         self._net_check = now
-        if check is None and self.tethering():
-            port = self.client_port()
-            # not connected: offline, without waiting for answers that cannot come
-            check = (lambda: internet_check(DirectOpener(port, self.uplink_servers()))) if port else lambda: ("offline", "", None)
+        if check is None and self.several():
+            # every source on its own; one without a router is offline at once, without waiting for answers
+            check = lambda: self.choose_source(lambda i, dns: internet_check(DirectOpener(i, dns), 4))
         state, portal, date = (check or internet_check)()
         before = self.net["state"]
         if state != before:
@@ -264,7 +263,9 @@ class TravelMixin:
         """s until the next check: often while something is about to change."""
         if self.net["state"] == "captive":
             return 5 if time.monotonic() < self.login_until else 20
-        return 8 if self.tethering() and self.net["state"] != "online" else self.NET_EVERY
+        if self.several():
+            return 8 if self.net["state"] != "online" else 20 if len(ap.roles_of(self.effective())[2]) > 1 else self.NET_EVERY
+        return self.NET_EVERY
 
     # ------------------------------------------------------------ several known WLANs
     def known_candidates(self, iface, s):

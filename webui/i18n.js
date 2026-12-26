@@ -236,13 +236,15 @@ const D = {
   "Eingeschaltet – neu prüfen, sobald es läuft": "Turned on – check again once it runs",
   "Passwort falsch": "Wrong password",
   "Betriebsart": "Operating mode", "WLAN → USB": "Wi-Fi → USB", "Jeder Anschluss mit seiner Rolle": "Each port with its own role",
-  "Der WLAN-Stick holt Internet für den PC am USB-Kabel": "The Wi-Fi stick gets internet for the PC on the USB cable", "Strom sparen": "Save power",
+  "Stick oder Handy holt Internet für den PC": "A Wi-Fi stick or phone gets internet for the PC on the USB cable", "Strom sparen": "Save power",
   "Verbinden": "Connect", "Umschalten": "Switch", "Bekannte WLANs (oben = Vorrang)": "Known Wi-Fis (top = priority)",
   "Jetzt anmelden": "Log in now", "Anmeldeseite öffnen": "Open login page", "Einen Moment …": "One moment …", "Neu prüfen": "Check again", "Adresse kopieren": "Copy address",
   "Öffne http://neverssl.com und bestätige dort die Nutzung. Danach hast du Internet.": "Open http://neverssl.com and accept the terms there. Then you have internet.",
   "Dieser Computer übernimmt gerade die Verbindung von PocketAP (bis zu 1 Minute), dann öffnet sich die Seite.": "This computer is taking over the connection of PocketAP (up to 1 minute), then the page opens.",
   "Der Browser hat das Fenster blockiert – auf den Knopf klicken.": "The browser blocked the window – click the button.", "Anmeldung nötig": "login needed", "kein Internet": "no internet",
   "WLAN-Stick:": "Wi-Fi stick:", "kein Stick": "no stick", "Stick hängt – bitte neu einstecken": "Stick has crashed – please replug it", "kein WLAN gewählt": "no Wi-Fi chosen",
+  "USB-Tethering am Handy einschalten": "Turn on USB tethering on the phone", "Android-Handy verbunden, online": "Android phone connected, online", "Handy als Internetquelle": "Phone as internet source",
+  "LAN-Buchse gibt auch Internet weiter": "Network socket shares the internet too", "Reihenfolge der Internetquellen (fällt eine aus, übernimmt die nächste)": "Order of the internet sources (if one fails, the next takes over)",
   // login
   "Anmelden": "Log in", "Passwort vergessen? Auf dem Gerät:": "Forgot the password? On the device:",
 };
