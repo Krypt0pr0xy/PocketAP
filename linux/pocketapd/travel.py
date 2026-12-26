@@ -152,7 +152,7 @@ class TravelMixin:
         now = time.time() if now is None else now
         s = self.s.get()
         stas = [n for n, ssid, _ in ap.stas_of(s) if ssid and n != getattr(self, "rescue", None)]
-        if self.state != "RUNNING" or not stas or len(self.known_candidates(stas[0], s)) < 2:
+        if self.state != "RUNNING" or self.tethering(s) or not stas or len(self.known_candidates(stas[0], s)) < 2:
             return None
         iface = stas[0]
         cur = self.sta_pick.get(iface) or next(((ssid, psk) for n, ssid, psk in ap.stas_of(s) if n == iface), None)

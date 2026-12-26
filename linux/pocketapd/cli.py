@@ -245,6 +245,7 @@ def find_port(ports, name, wifi=False):
 def cmd_role(api, a):
     from . import setup
     s, ports = api("GET", "/api/settings"), ports_of(api)
+    not_tethering(s, "die Anschlüsse sind fest zugeordnet")
     roles = s["ifaceRoles"]
     p = find_port([*ports, *({"name": n, "role": r["role"], "wireless": True} for n, r in roles.items() if n not in {x["name"] for x in ports})], a.port)
     if a.role == "sta":
@@ -317,7 +318,12 @@ def cmd_scan(api, a):
 def cmd_connect(api, a):
     ports = ports_of(api)
     s = api("GET", "/api/settings")
-    p = wifi_port(ports, a.iface, "sich verbinden")
+    if s["mode"] == "tether":
+        p = next((x for x in ports if x["role"] == "sta"), None)
+        if not p:
+            raise Fail("Kein WLAN-Stick gefunden")
+    else:
+        p = wifi_port(ports, a.iface, "sich verbinden")
     iface, roles = p["name"], s["ifaceRoles"]
     running_ap = p["role"] == "ap" or (api("GET", "/api/status").get("ap") or {}).get("iface") == iface
     if running_ap:
@@ -336,7 +342,11 @@ def cmd_connect(api, a):
     if roles.get(iface, {}).get("role") == "sta" and roles[iface].get("mac"):
         role["mac"] = roles[iface]["mac"]
     tries = p.get("staTry", 0)
-    changed = apply_roles(api, a, dict(roles, **{iface: role}), roles)
+    if s["mode"] == "tether":
+        api("POST", "/api/wifi/connect", {"ssid": a.name, "psk": psk})
+        changed = True
+    else:
+        changed = apply_roles(api, a, dict(roles, **{iface: role}), roles)
     if api("GET", "/api/status")["state"] != "RUNNING":
         emit(a, {"iface": iface, "ssid": a.name, "connected": False}, lambda: say("Gespeichert. PocketAP ist gestoppt – starten mit: pocketap start"))
         return OK
@@ -353,8 +363,35 @@ def cmd_connect(api, a):
     raise Fail(f"Nicht verbunden: „{a.name}“ antwortet nicht (Name richtig? in Reichweite?). PocketAP versucht es weiter.", TIMEOUT)
 
 
+def not_tethering(s, what):
+    if s["mode"] == "tether":
+        raise Fail(f"Im Modus „WLAN → USB“ geht das nicht ({what}) – zurück mit: pocketap mode normal", USAGE)
+
+
+def cmd_mode(api, a):
+    """Operating mode: ports as assigned, or "WLAN -> USB" for a board on the USB cable of a laptop."""
+    s = api("GET", "/api/settings")
+    if a.mode and a.mode != s["mode"]:
+        before, running = logs(api), api("GET", "/api/status")["state"] == "RUNNING"
+        store(api, "mode", a.mode)
+        if running:
+            settle(api, before)
+    if a.low_power and (a.low_power == "on") != s["lowPower"]:
+        store(api, "lowPower", a.low_power == "on")
+    s = api("GET", "/api/settings")
+
+    def human():
+        say("Betriebsart:", {"tether": "WLAN → USB (Internet für den PC am USB-Kabel)", "normal": "normal (Rollen der Anschlüsse)"}[s["mode"]])
+        if s["mode"] == "tether":
+            say("Strom sparen:", "an" if s["lowPower"] else "aus")
+            say("Bekannte WLANs:", ", ".join(f"„{w['ssid']}“" for w in s["knownWifis"]) or "keine – verbinden mit: pocketap wifi connect NAME")
+    emit(a, {"mode": s["mode"], "lowPower": s["lowPower"]}, human)
+
+
 def cmd_disconnect(api, a):
-    roles = api("GET", "/api/settings")["ifaceRoles"]
+    s = api("GET", "/api/settings")
+    not_tethering(s, "der Stick ist hier immer WLAN-Client")
+    roles = s["ifaceRoles"]
     stas = [n for n, r in roles.items() if r["role"] == "sta" and a.iface in (None, n)]
     if not stas:
         raise Fail("Kein WLAN-Anschluss ist mit einem fremden WLAN verbunden")
@@ -807,6 +844,11 @@ def parser():
     c.add_argument("--ip", help="nur lan: Adresse von PocketAP, z. B. 10.10.0.1/24 (sonst automatisch)")
     c.add_argument("--ssid", help="nur sta: Name des WLANs (Passwort wird abgefragt)")
     c.add_argument("--timeout", type=int, default=45, metavar="S", help="nur sta: Sekunden bis zum Aufgeben (45)")
+
+    c = add(sub, "mode", cmd_mode, "Betriebsart zeigen oder wählen",
+            more="  normal  jeder Anschluss mit seiner Rolle (pocketap role)\n  tether  WLAN → USB: der WLAN-Stick holt das Internet für den PC am USB-Kabel")
+    c.add_argument("mode", nargs="?", choices=["normal", "tether"], metavar="normal|tether")
+    c.add_argument("--low-power", choices=["on", "off"], help="nur tether: Strom sparen (aus, wenn das Board ein eigenes Netzteil hat)")
 
     w = group("wifi", "WLANs suchen und verbinden")
     c = add(w, "scan", cmd_scan, "WLANs in Reichweite suchen", ask)

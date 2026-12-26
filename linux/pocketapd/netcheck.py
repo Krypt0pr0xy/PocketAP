@@ -314,7 +314,7 @@ class NetCheckMixin:
         return {"iface": dev, "wifi": wifi, "ssid": ssid, "gw": ip or "", "gwMac": mac or "", "key": f"{dev}|{ssid}|{ip}"}
 
     def shield_active(self, s=None, up=None):
-        s = s or self.s.get()
+        s = s or self.effective()
         mode = s.get("uplinkShield", "auto")
         if mode in ("on", "off"):
             return mode == "on"
@@ -340,7 +340,7 @@ class NetCheckMixin:
             return self.netcheck
         try:
             self.netcheck["running"] = True
-            s = self.s.get()
+            s = self.effective()
             if self.r.simulate:   # demo and tests: no real network
                 dns = dns or (lambda srv, name: (0, sorted(DNS_KNOWN[name])[:1]) if name in DNS_KNOWN else (3, []))
                 tls = tls or (lambda h: ("ok", "Demo"))

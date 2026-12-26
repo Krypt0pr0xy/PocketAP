@@ -551,6 +551,44 @@ class WebGuiTest(unittest.TestCase):
             for n in ("check_upload", "install_upload"):
                 self.d.__dict__.pop(n, None)
 
+    def test_tether_mode(self):
+        """Netzwerk page: switch to WLAN -> USB (with a question), add a WLAN, prefer another, delete, back."""
+        b = self.b
+        self.d.s.update({"knownWifis": []})
+        try:
+            self.ports_page("phone")
+            self.click("[data-mode2=tether]")
+            self.assertTrue(b.wait("document.querySelector('.dialog')?.innerText.includes('PC am USB-Kabel')"))
+            self.click(".dialog [data-confirm]")
+            self.assertTrue(b.wait("!!document.querySelector('#tetherWifi')", 15), "Modus nicht umgeschaltet")
+            self.assertEqual(self.d.s["mode"], "tether")
+            self.submit("tetherWifi", {"ssid": "WIFIonICE", "psk": ""})
+            self.submit("tetherWifi", {"ssid": "Zuhause", "psk": "geheim123"})
+            self.assertEqual([w["ssid"] for w in self.d.s["knownWifis"]], ["Zuhause", "WIFIonICE"])
+            self.submit("tetherWifi", {"ssid": "Kurz", "psk": "123"})
+            self.assertEqual(len(self.d.s["knownWifis"]), 2)
+            self.assertTrue(b.wait("!!document.querySelector('[data-act=tetherUse]')"))
+            self.click("[data-act=tetherUse][data-i='1']")
+            time.sleep(0.6)
+            self.assertEqual(self.d.s["knownWifis"][0]["ssid"], "WIFIonICE")
+            self.click("[data-act=wifiScan]")
+            self.assertTrue(b.wait("document.querySelectorAll('[data-act=tetherPick]').length === 2"))
+            self.click("[data-act=tetherPick][data-ssid=Heimnetz]")
+            self.assertEqual(b.js("document.querySelector('#tetherWifi [name=ssid]').value"), "Heimnetz")
+            b.screenshot(os.path.join(self.out, "web_tether_phone.png"))
+            self.assertEqual(self.squeezed(), [])
+            b.js("document.activeElement.blur()")
+            self.click("[data-act=tetherDel][data-i='1']")
+            time.sleep(0.6)
+            self.assertEqual(len(self.d.s["knownWifis"]), 1)
+            self.click("[data-mode2=normal]")
+            self.assertTrue(b.wait("!document.querySelector('#tetherWifi')", 15))
+            self.assertEqual(self.d.s["mode"], "normal")
+            self.assertEqual(b.errors, [])
+        finally:
+            self.d.apply_settings({"mode": "normal", "knownWifis": []})
+            time.sleep(1)
+
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""
         self.view = "desktop"

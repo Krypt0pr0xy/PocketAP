@@ -378,7 +378,7 @@ class ExtrasMixin:
         return {"progress": int(m[-1]) if m else 0, "running": "tor" in self.procs_x, "tool": self.has_tool("tor")}
 
     def uplinks(self, s=None):
-        s = s or self.s.get()
+        s = s or self.effective()
         wan = ap.roles_of(s)[2]
         if wan:
             return wan
@@ -567,7 +567,7 @@ class ExtrasMixin:
         if self.state != "RUNNING" or now - self._rules_t < 60:
             return None
         self._rules_t = now
-        s = self.s.get()
+        s = self.effective()
         clients = self.ap.clients() if self.ap.nets else []
         self.account(clients, self.ap.counters() if self.ap.nets else {}, now)
         if int(now) % 300 < 60:
@@ -675,7 +675,7 @@ class ExtrasMixin:
             self.log("Knopf (lang): Netzwerk zurück auf automatisch")
             self.apply_settings({"ifaceRoles": {}, "site": ""})
             return "reset"
-        stas = [n for n, ssid, _ in ap.stas_of(self.s.get()) if ssid]
+        stas = [n for n, ssid, _ in ap.stas_of(self.effective()) if ssid]
         if stas and not getattr(self, "rescue", None):
             self.rescue, self._rescue_since = stas[0], time.time()
             self.log(f"Knopf: Notfall-WLAN auf {stas[0]}")

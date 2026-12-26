@@ -1,20 +1,36 @@
 """Wi-Fi client (role "sta"): a Wi-Fi interface joins an existing network and is the uplink (WAN).
 With NetworkManager through nmcli, otherwise with wpa_supplicant and the first DHCP client found."""
+import functools
 import hashlib
 import os
+import re
 import shutil
 import time
 
 
-def wpa_conf(ssid, psk, ctrl_dir):
-    """wpa_supplicant config. SSID as hex and the PSK pre-computed: no quoting problems."""
-    lines = [f"ctrl_interface={ctrl_dir}", "update_config=0", "network={", f"  ssid={ssid.encode().hex()}", "  scan_ssid=1"]
-    if psk:
-        key = hashlib.pbkdf2_hmac("sha1", psk.encode(), ssid.encode(), 4096, 32).hex()
-        lines += [f"  psk={key}", "  key_mgmt=WPA-PSK"]
-    else:
-        lines.append("  key_mgmt=NONE")
-    return "\n".join(lines + ["}"]) + "\n"
+FREQ_24 = " ".join(str(2407 + 5 * ch) for ch in range(1, 14))   # 2.4 GHz, channels 1-13
+
+
+@functools.lru_cache(maxsize=64)
+def _psk(ssid, psk):
+    return hashlib.pbkdf2_hmac("sha1", psk.encode(), ssid.encode(), 4096, 32).hex()
+
+
+def wpa_conf(ssid, psk, ctrl_dir, nets=None, low=False):
+    """wpa_supplicant config. SSID as hex and the PSK pre-computed: no quoting problems.
+    [nets]: several WLANs [(ssid, psk)], the first is preferred. [low]: only 2.4 GHz with narrow channels, which
+    takes the least power (some sticks break down on the USB power of a laptop otherwise)."""
+    nets = nets or [(ssid, psk)]
+    lines = [f"ctrl_interface={ctrl_dir}", "update_config=0"]
+    if low:
+        lines += [f"freq_list={FREQ_24}", "disable_scan_offload=1"]
+    for i, (name, key) in enumerate(nets):
+        lines += ["network={", f"  ssid={name.encode().hex()}", "  scan_ssid=1", f"  priority={len(nets) - i}"]
+        lines += [f"  psk={_psk(name, key)}", "  key_mgmt=WPA-PSK"] if key else ["  key_mgmt=NONE"]
+        if low:
+            lines += [f"  freq_list={FREQ_24}", f"  scan_freq={FREQ_24}", "  disable_ht40=1", "  disable_vht=1"]
+        lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 def wrong_key(log):
@@ -23,8 +39,15 @@ def wrong_key(log):
     return "reason=WRONG_KEY" in log or "4-Way Handshake failed" in log
 
 
+def _unescape(s):
+    """SSID as wpa_cli prints it (\\xc3\\xbc for ü)."""
+    b = re.sub(rb"\\x([0-9a-fA-F]{2})", lambda m: bytes([int(m.group(1), 16)]), s.encode())
+    return b.replace(b'\\"', b'"').replace(b"\\\\", b"\\").decode("utf-8", "replace")
+
+
+NETWORKD_DIR = "/run/systemd/network"
 DHCP_CLIENTS = (  # (binary, start args, release args); {i} = interface, {p} = pid file
-    ("dhcpcd", ["-4", "-b", "{i}"], ["-k", "{i}"]),
+    ("dhcpcd", ["-4", "-L", "-b", "{i}"], ["-k", "{i}"]),
     ("dhclient", ["-4", "-nw", "-pf", "{p}", "{i}"], ["-r", "-pf", "{p}", "{i}"]),
     ("udhcpc", ["-i", "{i}", "-b", "-p", "{p}"], None),
 )
@@ -37,9 +60,21 @@ class Station:
         self.problem = {}  # iface -> "password": the router refuses it (kept until new data or a connection)
         self.active = {}  # iface -> {"how": "nm"|"wpa", "dhcp": entry or None, "proc": Popen}
 
-    def start(self, defs, nm, macs=None):
-        """defs: [(iface, ssid, psk)]; macs: {iface: MAC to use (cloned or random)}."""
-        macs = macs or {}
+    def _one_dhcp(self, iface, client):
+        """Exactly one program asks for an address: our DHCP client, or systemd-networkd if there is none."""
+        code, out = self.r.run(["systemctl", "is-active", "systemd-networkd"])
+        if code != 0 or out.strip() != "active":
+            return False
+        rule = "[Link]\nUnmanaged=yes\n" if client else \
+            "[Link]\nRequiredForOnline=no\n\n[Network]\nDHCP=ipv4\nIPv6AcceptRA=yes\nLinkLocalAddressing=ipv6\n\n[DHCPv4]\nRouteMetric=600\n"
+        self.r.write(f"{NETWORKD_DIR}/00-pocketap-{iface}.network", f"[Match]\nName={iface}\n\n{rule}")
+        self.r.run(["networkctl", "reload"])
+        return True
+
+    def start(self, defs, nm, macs=None, opts=None):
+        """defs: [(iface, ssid, psk)]; macs: {iface: MAC to use (cloned or random)}; opts: {iface: {"nets": all known
+        WLANs, "low": save power}} – these ports always get their own wpa_supplicant, NetworkManager keeps off."""
+        macs, opts, nm_runs = macs or {}, opts or {}, nm
         for iface, ssid, psk in defs:
             if not ssid:
                 self.log(f"WLAN-Client {iface}: kein Netzwerkname gesetzt")
@@ -47,6 +82,8 @@ class Station:
             self.problem.pop(iface, None)
             self.tries[iface] = self.tries.get(iface, 0) + 1
             self.r.run(["iw", "dev", iface, "set", "power_save", "off"])  # faster, no drop-outs
+            opt = opts.get(iface) or {}
+            nm = nm_runs and not opt
             if nm:
                 entry = {"how": "nm"}
                 code, st = self.r.run(["nmcli", "-g", "GENERAL.STATE", "device", "show", iface])
@@ -75,22 +112,36 @@ class Station:
                 else:
                     self.log(f"WLAN-Client {iface} → „{ssid}“: " + ("verbunden" if code == 0 else f"Fehler: {out.strip()[-160:]}"))
                 continue
+            nm_had = False
+            if nm_runs:
+                code, st = self.r.run(["nmcli", "-g", "GENERAL.STATE", "device", "show", iface])
+                nm_had = not (code == 0 and st.split()[:1] == ["10"])
+                if nm_had:
+                    self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
+            client = next((c for c in DHCP_CLIENTS if self.r.simulate or shutil.which(c[0])), None)
+            networkd = self._one_dhcp(iface, client)
             conf = f"{self.rundir}/wpa-{iface}.conf"
-            self.r.write(conf, wpa_conf(ssid, psk, f"{self.rundir}/wpa"), 0o600)
-            self.r.run(["ip", "link", "set", iface, "up"])
+            self.r.write(conf, wpa_conf(ssid, psk, f"{self.rundir}/wpa", opt.get("nets"), opt.get("low")), 0o600)
+            self.r.run(["ip", "link", "set", iface, "up"], timeout=15)
+            if opt.get("low"):
+                self._limit(iface)
             seen = len(self.r.read(f"{self.rundir}/wpa-{iface}.log") or "")   # older attempts do not count
             proc = self.r.spawn(["wpa_supplicant", "-i", iface, "-c", conf, "-D", "nl80211,wext"], f"{self.rundir}/wpa-{iface}.log")
             entry = {"how": "wpa", "proc": proc, "dhcp": None, "lost": time.time(), "interval": 5, "ssid": ssid, "log": seen, "index": self._index(iface)}
             pid = f"{self.rundir}/dhcp-{iface}.pid"
-            for b, args, rel in DHCP_CLIENTS:
-                if self.r.simulate or shutil.which(b):
-                    self.r.run([b] + [a.format(i=iface, p=pid) for a in args])
-                    entry["dhcp"] = (b, rel, pid)
-                    break
+            entry.update(networkd=networkd, nm_had=nm_had, low=opt.get("low"), up=False, now="")
+            if client:
+                b, args, rel = client
+                self.r.run([b] + [a.format(i=iface, p=pid) for a in args])
+                entry["dhcp"] = (b, rel, pid)
             else:
                 self.r.run(["networkctl", "reconfigure", iface])  # systemd-networkd does DHCP itself
             self.active[iface] = entry
-            self.log(f"WLAN-Client {iface} verbindet mit „{ssid}“")
+            names = [n for n, _ in opt.get("nets") or [(ssid, psk)]]
+            self.log(f"WLAN-Client {iface} sucht " + ", ".join(f"„{n}“" for n in names[:5]) + (" …" if len(names) > 5 else ""))
+
+    def _limit(self, iface):
+        self.r.run(["iw", "dev", iface, "set", "txpower", "limit", "1000"])   # 10 dBm
 
     def _index(self, iface):
         """Kernel number of the interface: a stick that logged in again after a crash gets a new one."""
@@ -123,14 +174,26 @@ class Station:
                 again.append(iface)
                 continue
             if not idx and not self.r.simulate:
-                continue   # stick is gone: wait until it is back
+                if e["up"]:
+                    e["up"], e["lost"] = False, now
+                    self.log(f"WLAN-Client {iface}: Stick ist weg")
+                continue   # wait until it is back
             code, out = self._cli(iface, "status")
             if code != 0:
                 continue
             if "wpa_state=COMPLETED" in out:
+                if not e["up"]:
+                    e["up"] = True
+                    e["now"] = _unescape(next((l[5:] for l in out.splitlines() if l.startswith("ssid=")), e["ssid"]))
+                    self.log(f"WLAN-Client {iface}: verbunden mit „{e['now']}“")
+                    if e["low"]:
+                        self._limit(iface)   # the country rules of the access point may have reset it
                 e["lost"] = None
                 self.problem.pop(iface, None)
             else:
+                if e["up"]:
+                    e["up"] = False
+                    self.log(f"WLAN-Client {iface}: Verbindung verloren, sucht weiter")
                 if e["lost"] is None:
                     e["lost"] = now
                 if wrong_key((self.r.read(f"{self.rundir}/wpa-{iface}.log") or "")[e["log"]:]):
@@ -168,6 +231,11 @@ class Station:
                 except Exception:
                     p.kill()
             self.r.run(["ip", "addr", "flush", "dev", iface])
+            if e.get("networkd"):
+                self.r.remove(f"{NETWORKD_DIR}/00-pocketap-{iface}.network")
+                self.r.run(["networkctl", "reload"])
+            if e.get("nm_had"):
+                self.r.run(["nmcli", "device", "set", iface, "managed", "yes"])
         if gone:
             self.log("WLAN-Client getrennt")
         self.active = {i: e for i, e in self.active.items() if i not in gone}

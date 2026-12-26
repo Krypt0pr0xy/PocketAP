@@ -1,0 +1,224 @@
+"""Operating mode "WLAN -> USB": board on the USB cable of a laptop, Wi-Fi stick as client."""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+from pocketapd import daemon, netinfo, sta, tether
+from pocketapd.runner import Runner, SimRunner
+from pocketapd.settings import Settings
+
+KNOWN = [{"ssid": "WIFIonICE", "psk": ""}, {"ssid": "Zuhause", "psk": "geheim123"}]
+SAVED = {"eth0": {"role": "wan"}, "wlan0": {"role": "ap"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"}}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.names = ["wlan0"]
+        self.orig = netinfo.wifi_ifaces
+        tether.TetherMixin.DEMO_STICK = None
+        netinfo.wifi_ifaces = lambda *a: list(self.names)
+
+    def tearDown(self):
+        netinfo.wifi_ifaces = self.orig
+        tether.TetherMixin.DEMO_STICK = "wlan0"
+        self.tmp.cleanup()
+
+    def make(self, answers=None, files=None, start=True, **kw):
+        s = Settings(f"{self.d}/settings.json")
+        s.update(dict({"rnsEnabled": False, "smbEnabled": False, "mode": "tether", "knownWifis": KNOWN, "ifaceRoles": SAVED}, **kw))
+        r = SimRunner(answers or {})
+        r.files.update(files or {})
+        r.files.setdefault("/sys/class/net/wlan0/ifindex", "5")
+        dm = daemon.Daemon(s, r, f"{self.d}/run", f"{self.d}/state", "")
+        dm._restart_async = dm.switch
+        if start:
+            dm.start()
+            self.assertEqual(dm.state, "RUNNING", dm.error)
+        return dm, r
+
+
+class TetherModeTest(Base):
+    def test_roles_of_the_mode(self):
+        dm, r = self.make()
+        self.assertEqual([n.iface for n in dm.ap.nets], ["usb0"])
+        self.assertIsNone(dm.ap.iface, "kein eigenes WLAN")
+        self.assertEqual(list(dm.sta.active), ["wlan0"])
+        self.assertIn('oifname { "wlan0" } masquerade', r.files[f"{self.d}/run/nat.nft"])
+        self.assertEqual(dm.s["ifaceRoles"], SAVED, "gespeicherte Rollen bleiben")
+        self.assertEqual({p["name"]: p["role"] for p in dm.ports()}.get("wlan0", "sta"), "sta")
+        dm.apply_settings({"mode": "normal"})
+        self.assertEqual(dm.ap.iface, "wlan0", "wieder wie vorher")
+        self.assertEqual(dm.sta.active, {})
+
+    def test_survives_power_loss(self):
+        """The mode is on the card before the command returns; a new start (reboot) goes on with it."""
+        synced = []
+        orig, os.fsync = os.fsync, lambda fd: synced.append(fd)
+        try:
+            self.make(start=False)
+        finally:
+            os.fsync = orig
+        self.assertGreaterEqual(len(synced), 2, "Datei und Ordner")
+        s = Settings(f"{self.d}/settings.json")
+        self.assertEqual((s["mode"], s["autostart"]), ("tether", True))
+        with open(os.path.join(os.path.dirname(__file__), "..", "packaging", "pocketapd.service")) as f:
+            unit = [l for l in f if not l.startswith("#")]
+        self.assertFalse([l for l in unit if "network-online" in l], "wartet beim Hochfahren nicht auf ein Netz")
+
+    def test_all_known_wlans_with_priority(self):
+        dm, r = self.make()
+        conf = r.files[f"{self.d}/run/wpa-wlan0.conf"]
+        a, b = conf.split("network={")[1:]
+        self.assertIn(b"WIFIonICE".hex(), a)
+        self.assertIn("key_mgmt=NONE", a)
+        self.assertIn("priority=2", a)
+        self.assertIn(b"Zuhause".hex(), b)
+        self.assertIn("priority=1", b)
+        self.assertNotIn("geheim123", conf)
+        self.assertEqual(len([c for c in r.calls if c[0] == "wpa_supplicant"]), 1, "ein einziger")
+
+    def test_low_power(self):
+        g = tether.GOVERNOR
+        files = {g: "schedutil", g.replace("scaling_governor", "scaling_available_governors"): "powersave performance schedutil",
+                 "/sys/class/net/eth0/carrier": "0"}
+        ports = netinfo.list_ports
+        netinfo.list_ports = lambda r: [{"name": "eth0", "kind": "ETHERNET", "up": False, "ips": []}]
+        try:
+            dm, r = self.make(files=files)
+            conf = r.files[f"{self.d}/run/wpa-wlan0.conf"]
+            for x in ("disable_ht40=1", "disable_vht=1", "freq_list=2412 "):
+                self.assertIn(x, conf)
+            self.assertIn(["iw", "dev", "wlan0", "set", "power_save", "off"], r.calls)
+            self.assertIn(["iw", "dev", "wlan0", "set", "txpower", "limit", "1000"], r.calls)
+            self.assertEqual(r.files[g], "powersave")
+            self.assertIn(["ip", "link", "set", "eth0", "down"], r.calls)
+            r.calls.clear()
+            dm.apply_settings({"lowPower": False})
+            self.assertEqual(r.files[g], "schedutil")
+            self.assertIn(["ip", "link", "set", "eth0", "up"], r.calls)
+            self.assertNotIn("freq_list", r.files[f"{self.d}/run/wpa-wlan0.conf"])
+            dm.apply_settings({"lowPower": True})
+            dm.stop()
+            self.assertEqual(r.files[g], "schedutil")
+        finally:
+            netinfo.list_ports = ports
+
+    def test_socket_with_a_cable_stays_on(self):
+        r = SimRunner()
+        r.files["/sys/class/net/eth0/carrier"] = "1"
+        tether.LowPower(r, print).apply(True, ["eth0"])
+        self.assertEqual(r.calls, [])
+
+    def test_stick_under_any_name(self):
+        self.names = []
+        dm, r = self.make()
+        self.assertEqual(dm.sta.active, {})
+        self.assertEqual([n.iface for n in dm.ap.nets], ["usb0"], "usb0 geht auch ohne Stick")
+        self.assertFalse(dm.watch_tether())
+        r.calls.clear()
+        self.names = ["wlan24"]
+        self.assertTrue(dm.watch_tether())
+        self.assertEqual(list(dm.sta.active), ["wlan24"])
+        self.names = []                              # unplugged: nothing is torn down
+        self.assertFalse(dm.watch_tether())
+        self.names = ["wlan25"]
+        self.assertTrue(dm.watch_tether())
+        self.assertEqual(list(dm.sta.active), ["wlan25"])
+        self.assertFalse([c for c in r.calls if "usb0" in c and c[:2] in (["ip", "addr"], ["ip", "link"])], "usb0 unberührt")
+
+    def test_same_stick_comes_back(self):
+        dm, r = self.make()
+        r.files["/sys/class/net/wlan0/ifindex"] = "9"
+        self.assertEqual(dm.watch_sta(1000), ["wlan0"])
+        r.files["/sys/class/net/wlan0/ifindex"] = "10"
+        self.assertIsNone(dm.watch_sta(1003))
+        self.assertEqual(dm.watch_sta(1006), ["wlan0"], "nach 5 s wieder")
+
+    def test_nobody_else_touches_the_stick(self):
+        dm, r = self.make({"nmcli -t -f RUNNING general": (0, "running"), "nmcli -g GENERAL.STATE device show wlan0": (0, "30 (disconnected)"),
+                           "systemctl is-active iwd.service": (0, "active"), "NetworkManager --print-config": (0, "wifi.backend=iwd"),
+                           "systemctl is-active systemd-networkd": (0, "active")})
+        self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "no"], r.calls)
+        self.assertIn(["systemctl", "stop", "iwd.service"], r.calls)
+        self.assertFalse([c for c in r.calls if c[:3] == ["nmcli", "connection", "add"]])
+        f = "/run/systemd/network/00-pocketap-wlan0.network"
+        self.assertIn("Unmanaged=yes", r.files[f], "nur ein DHCP-Client")
+        dm.stop()
+        self.assertNotIn(f, r.files)
+        self.assertIn(["nmcli", "device", "set", "wlan0", "managed", "yes"], r.calls)
+        self.assertIn(["systemctl", "start", "iwd.service"], r.calls)
+
+    def test_networkd_asks_when_there_is_no_client(self):
+        r = SimRunner({"systemctl is-active systemd-networkd": (0, "active")})
+        orig, sta.DHCP_CLIENTS = sta.DHCP_CLIENTS, ()
+        try:
+            sta.Station(r, "/run/pa", lambda t: None).start([("wlan0", "Hotel", "")], False)
+        finally:
+            sta.DHCP_CLIENTS = orig
+        self.assertIn("DHCP=ipv4", r.files["/run/systemd/network/00-pocketap-wlan0.network"])
+
+    def test_connect(self):
+        dm, r = self.make()
+        dm.connect_known("Neu", "neues-pw-1")
+        self.assertEqual([w["ssid"] for w in dm.s["knownWifis"]], ["Neu", "WIFIonICE", "Zuhause"])
+        dm.connect_known("Zuhause")
+        self.assertEqual(dm.s["knownWifis"][0], KNOWN[1])
+        old = dm.sta.active["wlan0"]["proc"]
+        dm.connect_known("Zuhause")                  # again: a new try
+        self.assertIsNotNone(old.poll())
+        with self.assertRaises(ValueError):
+            dm.connect_known("Fremd")
+        with self.assertRaises(ValueError):
+            dm.connect_known("Kurz", "123")
+
+    def test_no_rescue_wlan_and_no_second_search(self):
+        dm, r = self.make(rescueAp=True)
+        self.assertIsNone(dm.watch_rescue(time.time() + 5000))
+        self.assertIsNone(dm.watch_uplink(time.time() + 5000, scan=lambda i: self.fail("sucht")))
+        self.assertIsNone(dm.rescue)
+
+    def test_connected_and_lost(self):
+        dm, r = self.make()
+        key = f"wpa_cli -p {self.d}/run/wpa -i wlan0 status"
+        r.answers[key] = (0, "ssid=Caf\\xc3\\xa9\nwpa_state=COMPLETED\n")
+        dm.sta.watch()
+        self.assertEqual((dm.sta.active["wlan0"]["up"], dm.sta.active["wlan0"]["now"]), (True, "Café"))
+        r.answers[key] = (0, "wpa_state=SCANNING\n")
+        dm.sta.watch()
+        self.assertFalse(dm.sta.active["wlan0"]["up"])
+
+    def test_hanging_command_does_not_block(self):
+        t = time.time()
+        self.assertEqual(Runner().run(["sleep", "30"], timeout=1)[0], 124)
+        self.assertLess(time.time() - t, 5)
+        self.assertEqual(Runner().run(["cat"], input="ü"), (0, "ü"))
+
+
+WPA = shutil.which("wpa_supplicant") or os.environ.get("WPA_SUPPLICANT", "")
+
+
+class RealWpaTest(unittest.TestCase):
+    @unittest.skipUnless(WPA and os.path.exists(WPA) and os.geteuid() == 0, "wpa_supplicant fehlt")
+    def test_configuration_is_accepted(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(f"{d}/w.conf", "w") as f:
+                f.write(sta.wpa_conf("a", "", f"{d}/ctl", [("WIFIonICE", ""), ('Ü"\\', "geheim123")], low=True))
+            name = f"pat{os.getpid() % 10000}"
+            if subprocess.run(["ip", "link", "add", name, "type", "dummy"], capture_output=True).returncode:
+                self.skipTest("kein Netz-Recht")
+            try:
+                subprocess.run(["ip", "link", "set", name, "up"])
+                p = subprocess.Popen([WPA, "-i", name, "-c", f"{d}/w.conf", "-D", "wired"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                time.sleep(1.5)
+                p.terminate()
+                out = p.communicate(timeout=10)[0]
+                self.assertNotIn("Line ", out)
+                self.assertNotIn("Failed to read", out)
+            finally:
+                subprocess.run(["ip", "link", "del", name])

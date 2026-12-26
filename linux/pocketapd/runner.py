@@ -11,12 +11,20 @@ class Runner:
         """Runs a command, returns (code, output)."""
         try:
             # fixed language: the messages of the programs are evaluated
-            p = subprocess.run(args, input=input, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, LC_ALL="C.UTF-8"))
+            p = subprocess.Popen(args, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, env=dict(os.environ, LC_ALL="C.UTF-8"))
         except FileNotFoundError:
             return 127, f"{args[0]}: nicht installiert"
+        try:
+            o, e = p.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired:
+            p.kill()
+            try:
+                p.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass   # stuck in the kernel (crashed USB stick): cannot be killed, PocketAP goes on without it
             return 124, "Zeitüberschreitung"
-        out = (p.stdout or "") + (p.stderr or "")
+        out = (o or "") + (e or "")
         if check and p.returncode != 0:
             raise RuntimeError(f"{' '.join(args)}: {out.strip()[:300]}")
         return p.returncode, out

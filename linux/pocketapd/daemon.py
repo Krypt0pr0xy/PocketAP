@@ -12,18 +12,18 @@ import threading
 import time
 import urllib.request
 
-from . import VERSION, ap, debsign, discover, extras, netcheck, netinfo, rtl, scan, setup, smb, sta, travel, web, wifiowner
+from . import VERSION, ap, debsign, discover, extras, netcheck, netinfo, rtl, scan, setup, smb, sta, tether, travel, web, wifiowner
 from .mesh import Mesh
 from .runner import Runner, SimRunner
 from .settings import RNS_KEYS, Settings
 
 UPDATE_URL = "https://raw.githubusercontent.com/Krypt0pr0xy/PocketAP/apk/linux-version.json"
-AP_KEYS = {"apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "apIp", "apPrefix", "ipv6", "nat",
+AP_KEYS = {"mode", "lowPower", "apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "apIp", "apPrefix", "ipv6", "nat",
            "serveUsb", "serveEthernet", "ifaceRoles", "rescueAp", "apSecurity", "apHidden", "apIsolate", "txPower",
            "guestEnabled", "guestSsid", "guestPassphrase", "guestIp", "vpnEnabled", "vpnType", "vpnKill", "vpnUser", "vpnPass",
            "dnsMode", "dnsServers", "dnsProvider", "dnsForce", "torEnabled", "upnpEnabled", "qosEnabled", "qosDown", "qosUp"}
 # of these, a change while running only touches the port or WLAN concerned (Daemon.switch), no restart
-SWITCH_KEYS = {"apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "serveUsb", "serveEthernet", "ifaceRoles",
+SWITCH_KEYS = {"mode", "lowPower", "apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "serveUsb", "serveEthernet", "ifaceRoles",
                "rescueAp", "apSecurity", "apHidden", "apIsolate", "txPower", "guestEnabled", "guestSsid", "guestPassphrase", "guestIp"}
 RULE_KEYS = {"deviceRules", "portForwards", "usagePerDevice", "uplinkShield"}
 SMB_KEYS = {"smbEnabled", "smbUser", "smbPassword", "smbGuest", "shareName", "readOnly", "shareDir"}
@@ -31,7 +31,7 @@ RTL_KEYS = {"rtlEnabled", "rtlPort"}
 BLOCK_KEYS = {"blocking", "useDefaultBlocklist", "customBlocklist"}
 
 
-class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
+class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tether.TetherMixin):
     def __init__(self, settings, runner, rundir, statedir, webui, restart=None):
         self.s = settings
         self.r = runner
@@ -58,6 +58,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         self.travel_init()
         self.extras_init()
         self.netcheck_init()
+        self.tether_init()
 
     # ------------------------------------------------------------ log
     def log(self, msg):
@@ -69,7 +70,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
     def service_ifaces(self, s=None):
         """Interfaces with the PocketAP services (web, SMB, rtl_tcp, Reticulum): AP, LAN ports, role
         "services", and without a role USB/Ethernet as set by serveUsb/serveEthernet. Never WAN or off."""
-        s = s or self.s.get()
+        s = s or self.effective()
         ap_role, lans, wan, svc, off = ap.roles_of(s)
         roles = s.get("ifaceRoles") or {}
         out = set(n for n, _ in lans) | set(svc)
@@ -88,8 +89,9 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 return
             self.state, self.error = "STARTING", None
             try:
-                self.pick_site()
-                self.adopt_renamed_wifi()
+                if not self.tethering():
+                    self.pick_site()
+                    self.adopt_renamed_wifi()
             except Exception as e:
                 self.log(f"Standort: {e}")
             s = self.run_settings()
@@ -103,7 +105,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             except Exception as e:
                 self.log(f"MAC: {e}")
             if stas:
-                self.sta.start(stas, self.ap._nm(), {n: self.mac_for(n, s["ifaceRoles"][n]) for n, *_ in stas})
+                self.sta.start(stas, self.ap._nm(), {n: self.mac_for(n, s["ifaceRoles"][n]) for n, *_ in stas}, self.sta_options(s))
             self._stas = self._sta_state(s)
             s = self.check_guest(s)
             try:
@@ -142,6 +144,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 except Exception as e:
                     self.log(f"{f.__name__}: {e}")
             threading.Thread(target=self._remote_safe, args=(s, list(self.ap.nets)), daemon=True).start()
+            self.low_power(s)
             self.state = "RUNNING"
             self._wifi_check = time.time()
             self.error = self.wifi_wait_text() if self.ap.waiting_wifi else self.ap.error if self.ap.ap_failed else None
@@ -155,7 +158,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         clients = {n for n, ssid, _ in ap.stas_of(s) if ssid}
         own = ap.roles_of(s)[0] or (self.ap._pick_iface(s) if s["apEnabled"] else None)
         try:
-            self.owner.take(clients | ({own} if own else set()), clients, self.ap._nm())
+            self.owner.take(clients | ({own} if own else set()), clients, self.ap._nm() and not self.tethering(s))
         except Exception as e:
             self.log(f"WLAN-Dienste: {e}")
 
@@ -168,7 +171,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
 
     def _sta_state(self, s):
         """{iface: (ssid, psk, MAC)} of the client WLANs."""
-        return {n: (ssid, psk, self.mac_for(n, s["ifaceRoles"][n])) for n, ssid, psk in ap.stas_of(s)}
+        return {n: (ssid, psk, self.mac_for(n, s["ifaceRoles"][n]), repr(self.sta_options(s).get(n))) for n, ssid, psk in ap.stas_of(s)}
 
     def switch(self):
         """New roles or WLAN settings while running: only the ports concerned change. The other networks,
@@ -180,7 +183,8 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 return
             t0 = time.time()
             try:
-                self.adopt_renamed_wifi()
+                if not self.tethering():
+                    self.adopt_renamed_wifi()
                 ok = self._switch()
             except Exception as e:
                 self.log(f"Umschalten: {e}")
@@ -213,7 +217,8 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
 
         def connect():
             if fresh:
-                self.sta.start([x for x in ap.stas_of(s) if x[0] in fresh], self.ap._nm(), {n: new[n][2] for n in fresh})
+                self.sta.start([x for x in ap.stas_of(s) if x[0] in fresh], self.ap._nm(), {n: new[n][2] for n in fresh},
+                               self.sta_options(s))
                 self._sta_seen = time.time()
             self._stas = new
 
@@ -244,6 +249,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 except Exception as e:
                     self.log(f"{f.__name__}: {e}")
             threading.Thread(target=self._remote_safe, args=(s, list(self.ap.nets)), daemon=True).start()
+        self.low_power(s)
         self._nc_quick = self._net_check = 0.0   # new uplink: check internet and network security now
         return True
 
@@ -257,6 +263,8 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
     def run_settings(self):
         """Settings for the start: with the rescue WLAN, the client port runs the own WLAN instead."""
         s = self.s.get()
+        if self.tethering(s):
+            return self.tether_settings(s)
         if self.sta_pick:
             roles = dict(s["ifaceRoles"])
             for n, (ssid, psk) in self.sta_pick.items():
@@ -285,7 +293,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         client port opens the own WLAN for a while. Returns "on" / "retry" when it switched."""
         now = time.time() if now is None else now
         s = self.s.get()
-        if self.state != "RUNNING":
+        if self.state != "RUNNING" or self.tethering(s):
             return None
         if self.rescue:
             if not s["rescueAp"] or self.rescue not in [n for n, *_ in ap.stas_of(s)]:
@@ -342,6 +350,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             self.sta.stop()
             self.restore_macs()
             self.owner.release()
+            self.low.restore()
             self.restore_leds()
             self._save_usage()
             self.state, self.error = "STOPPED", None
@@ -360,7 +369,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             sites = [dict(x, roles=self.s["ifaceRoles"]) if x["name"] == self.s["site"] else x for x in self.s["sites"]]
             self.s.update({"sites": sites})
         running = self.state == "RUNNING"
-        if changed & {"ifaceRoles", "apEnabled", "rescueAp"}:
+        if changed & {"ifaceRoles", "apEnabled", "rescueAp", "mode"}:
             self.rescue = None   # new roles: try them as they are
             self.sta_pick, self.sta_failed = {}, {}
         if "ifaceRoles" in changed:
@@ -369,18 +378,20 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             self.apply_timezone(self.s["timezone"])
         if running and changed & RULE_KEYS and not changed & (AP_KEYS | SMB_KEYS | RTL_KEYS):
             self._rules_t, self._blocked = 0.0, None
-            self.ap.reload_rules(self.firewall_extra(self.s.get(), self.ap.clients() if self.ap.nets else []))
+            self.ap.reload_rules(self.firewall_extra(self.effective(), self.ap.clients() if self.ap.nets else []))
             self.log("Geräte-Regeln und Port-Weiterleitungen übernommen")
         if "buttonGpio" in changed:
             self.start_button()
         if "ledStatus" in changed and not self.s["ledStatus"]:
             self.restore_leds()
         if running and changed & {"tailscaleEnabled", "tailscaleKey", "zerotierNetwork"}:
-            threading.Thread(target=self._remote_safe, args=(self.s.get(), list(self.ap.nets)), daemon=True).start()
+            threading.Thread(target=self._remote_safe, args=(self.effective(), list(self.ap.nets)), daemon=True).start()
         if changed & {"httpsPort"}:
             self.restart_pending = True
             threading.Thread(target=self._delayed_restart, daemon=True).start()
         heavy = changed & (AP_KEYS | SMB_KEYS | RTL_KEYS)
+        if "knownWifis" in changed and self.tethering():
+            heavy |= {"mode"}   # the client knows them all
         if running and heavy and heavy <= SWITCH_KEYS:
             self.log("Anschlüsse geändert – wird umgeschaltet")
             self._restart_async()
@@ -426,7 +437,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
 
     # ------------------------------------------------------------ status
     def endpoints(self):
-        s = self.s.get()
+        s = self.effective()
         ifaces = set(self.service_ifaces(s)) if self.state == "RUNNING" else set()
         return [n for n in netinfo.list_interfaces(self.r, self.ap.iface) if n["name"] in ifaces and n["up"]]
 
@@ -434,7 +445,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         s = self.s.get()
         clients = self.ap.clients() if self.ap.iface else []
         st = {
-            "state": self.state, "error": self.error, "platform": "linux",
+            "state": self.state, "error": self.error, "platform": "linux", "mode": s["mode"],
             "upstream": self.upstream(),
             "ap": dict(self.ap.info, clients=[c["name"] or c["ip"] or c["mac"] for c in clients], clientList=clients),
             "endpoints": self.endpoints(),
@@ -455,7 +466,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         return st
 
     def upstream(self):
-        wan = ap.roles_of(self.s.get())[2]
+        wan = ap.roles_of(self.effective())[2]
         if wan:
             return ", ".join(f"{netinfo.KIND_LABEL.get(netinfo.classify(w), w)} ({w})" for w in wan)
         dev = netinfo.default_uplink(self.r)
@@ -487,13 +498,15 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             try:
                 self.poll()
                 self.watch_wifi()
+                self.watch_tether()
                 self.watch_rescue()
                 self.auto_update()
                 self.rules_tick()
                 self._ticks = getattr(self, "_ticks", 0) + 1
+                if self._ticks % (2 if self.tethering() else 5) == 0:
+                    self.watch_sta()
                 if self._ticks % 5 == 0:
                     self.update_leds()
-                    self.watch_sta()
                     if self.state == "RUNNING" and self.lock.acquire(blocking=False):
                         try:
                             self.ap.guard_addresses()
@@ -580,7 +593,9 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
         t, wait = self._sta_retry
         if not again or now - t < wait:
             return None
-        self._sta_retry = (now, 30 if now - t > wait + 600 else min(300, max(30, wait * 2)))
+        # a board on USB power loses its stick now and then: back quickly there
+        first, most = (5, 60) if self.tethering() else (30, 300)
+        self._sta_retry = (now, first if now - t > wait + 600 else min(most, max(first, wait * 2)))
         self.log(f"WLAN-Client {', '.join(again)}: Stick war weg – verbinde neu")
         for i in again:
             self._stas.pop(i, None)
@@ -625,7 +640,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
     # ------------------------------------------------------------ setup assistant, locations
     def ports(self):
         """Network ports with hardware facts and their configured role."""
-        roles = self.s["ifaceRoles"]
+        roles = self.effective()["ifaceRoles"]
         return [dict(p, label=netinfo.KIND_LABEL[p["kind"]], role=roles.get(p["name"], {}).get("role", "auto"),
                      roleIp=roles.get(p["name"], {}).get("ip", ""), ssid=roles.get(p["name"], {}).get("ssid", ""),
                      psk=roles.get(p["name"], {}).get("psk", ""),
@@ -719,7 +734,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
     # ------------------------------------------------------------ devices (network map)
     def networks(self):
         """IPv4 networks of the machine for the map: PocketAP networks (AP, LAN, services) and uplinks."""
-        s = self.s.get()
+        s = self.effective()
         _ap, lans, wan, svc, off = ap.roles_of(s)
         served = set(self.service_ifaces(s)) if self.state == "RUNNING" else set()
         up = set(wan) or ({netinfo.default_uplink(self.r)} - {None})

@@ -502,6 +502,14 @@ class Handler(BaseHTTPRequestHandler):
         j = self._json()
         return self._wifi_scan(str(j.get("iface", "")), j.get("pause") is True)
 
+    def api_post_wifi_connect(self):
+        """Mode "WLAN → USB": {"ssid", "psk"?} is saved as the preferred WLAN and connected."""
+        self._need("admin")
+        j = self._json()
+        psk = j.get("psk")
+        self.d.connect_known(str(j.get("ssid", "")), None if psk is None else str(psk))
+        return {"ok": True}
+
     def _wifi_scan(self, iface, pause):
         self._need("admin")
         if iface not in netinfo.wifi_ifaces() and not self.d.r.simulate:

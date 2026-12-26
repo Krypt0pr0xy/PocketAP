@@ -235,6 +235,9 @@ const D = {
   "erst VPN-Datei hochladen": "upload a VPN file first",
   "Eingeschaltet – neu prüfen, sobald es läuft": "Turned on – check again once it runs",
   "Passwort falsch": "Wrong password",
+  "Betriebsart": "Operating mode", "WLAN → USB": "Wi-Fi → USB", "Jeder Anschluss mit seiner Rolle": "Each port with its own role",
+  "Der WLAN-Stick holt Internet für den PC am USB-Kabel": "The Wi-Fi stick gets internet for the PC on the USB cable", "Strom sparen": "Save power",
+  "Verbinden": "Connect", "Umschalten": "Switch", "Bekannte WLANs (oben = Vorrang)": "Known Wi-Fis (top = priority)",
   // login
   "Anmelden": "Log in", "Passwort vergessen? Auf dem Gerät:": "Forgot the password? On the device:",
 };

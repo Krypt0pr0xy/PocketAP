@@ -1,8 +1,8 @@
 [Unit]
 Description=PocketAP – WLAN-Access-Point, Dateifreigabe, RTL-SDR-Server und Reticulum-Knoten
 Documentation=https://github.com/Krypt0pr0xy/PocketAP
-After=network-online.target
-Wants=network-online.target
+# not network-online.target: PocketAP itself makes the network, waiting for it could take two minutes
+After=network.target systemd-networkd.service NetworkManager.service
 
 [Service]
 Type=simple

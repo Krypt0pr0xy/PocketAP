@@ -86,6 +86,8 @@ DEFAULTS = {
     "timezone": "",               # e.g. "Europe/Zurich"; "" = leave the system setting
     # known WLANs for the client role, in order: [{"ssid", "psk"}]; PocketAP switches to the next one in range
     "uplinkShield": "auto",       # web GUI, HTTPS, SMB from the uplink: "on" blocked, "off" open, "auto" blocked in foreign networks
+    "mode": "normal",             # "tether": Wi-Fi stick as client -> internet for the PC on the USB port (tether.py)
+    "lowPower": True,             # in this mode: save power (board without its own power supply)
     "knownWifis": [],             # own WLAN opens by itself when the client WLAN is not reachable (no lock-out)
     "chatPort": 8081,             # own web GUI just for the Reticulum chat (0 = off)
     "chatSignup": True,           # people in the PocketAP network may create a chat account there
@@ -162,6 +164,7 @@ def valid(k, v):
         "rnsDisplayName": lambda: len(v) <= 40,
         "autoUpdateHour": lambda: 0 <= v <= 23,
         "timezone": lambda: v == "" or re.fullmatch(r"[A-Za-z]+(?:[/_+-][A-Za-z0-9_+-]+)*", v) is not None and len(v) <= 40,
+        "mode": lambda: v in ("normal", "tether"),
         "knownWifis": lambda: valid_wifis(v),
         "uplinkShield": lambda: v in ("auto", "on", "off"),
         "apSecurity": lambda: v in ("wpa2", "mixed", "wpa3"),
@@ -445,7 +448,14 @@ class Settings:
         tmp = self.path + ".tmp"
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump(self.data, f, indent=2, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())   # really on the card before it replaces the old file: the plug may be pulled any time
         os.replace(tmp, self.path)
+        d = os.open(os.path.dirname(self.path) or ".", os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
 
     def public(self):
         """Settings for the GUI (admin only): users without password hashes."""

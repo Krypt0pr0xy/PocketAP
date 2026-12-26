@@ -373,7 +373,8 @@ function ports() {
   const sel = S.portSel && list.find(p => p.name === S.portSel);  // also not plugged-in ports
   const st = S.status, running = st?.state === "RUNNING";
   const empty = t => `<div class="pt empty"><span class="dim">${t}</span></div>`;
-  let h = (feat("travel") ? netBanner() : "") + sitesCard() + setupBanner(true);
+  const tether = S.settings?.mode === "tether";
+  let h = (feat("travel") ? netBanner() : "") + (tether ? "" : sitesCard() + setupBanner(true)) + modeCard(d);
   for (const u of d.usbProblems || []) h += `<section class="card banner warnbox"><div class="row">${svg(u.kind === "power" ? "bolt" : "usb")}<div class="grow"><b>${esc(u.title)}</b>
     <div class="dim">${esc(u.text)}</div></div></div></section>`;
   const D = S.dev, scanning = S.netBusy || D?.progress >= 0;
@@ -387,7 +388,7 @@ function ports() {
     <div class="hubx ${running ? "on" : ""}"><img src="icon.svg" alt=""><b>PocketAP</b><span class="dim small">${running ? up.length ? "leitet weiter" : "offline" : esc(STATE[st?.state]?.[0] || "")}</span></div>
     <div class="col"><div class="colh">${svg("laptop", "sm")} Geräte hängen an</div>${dev.map(portTile).join("") || empty("Noch kein Netz für Geräte")}</div></div>
     ${rest.length ? `<div class="col restcol"><div class="colh">Nicht zugeordnet</div><div class="restgrid">${rest.map(portTile).join("")}</div></div>` : ""}
-    ${sel ? portSheet(sel) : `<div class="dim small sheethint">Anschluss antippen, um festzulegen, wofür er dient.</div>`}
+    ${sel && !tether ? portSheet(sel) : `<div class="dim small sheethint">Anschluss antippen, um festzulegen, wofür er dient.</div>`}
     <details class="tech usbs"><summary>Angeschlossene USB-Geräte (${(d.usb || []).length})</summary>
       ${(d.usb || []).map(u => `<div class="row">${svg("usb", "sm")}<span class="grow">${esc(u.name || "Unbekannt")}</span><span class="dim mono">${esc(u.ids)}</span></div>`).join("") || `<div class="dim">Keine</div>`}
       <div class="dim small">Ein Gerät steht hier, aber nicht oben? Dann fehlt der Treiber oder die Firmware. Fehlt es auch hier, bekommt es keinen Strom oder ist nicht eingesteckt.</div></details></section>`;
@@ -398,6 +399,28 @@ function ports() {
     <button class="btn text" data-act="dropRoles">Verwerfen</button>
     <button class="btn" data-act="saveRoles" ${probs.length || S.saving ? "disabled" : ""}>${svg("check", "sm")} ${S.saving ? "Wird übernommen …" : "Übernehmen"}</button></div>`;
   return h;
+}
+
+/** Operating mode: ports as assigned, or WLAN -> USB (board on the USB cable of a laptop). */
+function modeCard(d) {
+  const s = S.settings;
+  if (!has("mode") || !s) return "";
+  const on = s.mode === "tether", opt = (m, i, t, x) => `<button class="opt ${s.mode === m ? "on" : ""}" data-act="setMode" data-mode2="${m}" style="--c:${m === "tether" ? "#59a14f" : "#4e79a7"}">${svg(i, "sm")}<span>${t}<small>${x}</small></span></button>`;
+  let b = `<div class="opts">${opt("normal", "ports", "Normal", "Jeder Anschluss mit seiner Rolle")}${opt("tether", "usb", "WLAN → USB", "Der WLAN-Stick holt Internet für den PC am USB-Kabel")}</div>`;
+  if (on) {
+    const p = (d.ports || []).find(x => x.role === "sta"), nets = p ? S.wifiNets[p.name] : undefined, w = S.status?.wifi;
+    if (w) b += kv("WLAN-Stick", `<span class="${{ online: "good", captive: "warn", password: "bad", stuck: "bad", none: "bad" }[w.state] || ""}" id="stickState">${esc(w.text)}</span>`);
+    b += `<div class="colh">Bekannte WLANs (oben = Vorrang)</div>${s.knownWifis.map((k, i) => `<div class="row"><span class="grow">${i + 1}. ${esc(k.ssid)} ${k.psk ? svg("lock", "sm") : `<span class="dim small">offen</span>`}</span>
+      ${i ? `<button class="icon" data-act="tetherUse" data-i="${i}" title="Nach oben und verbinden">${svg("wifi", "sm")}</button>` : ""}
+      <button class="icon" data-act="tetherDel" data-i="${i}" title="Löschen">${svg("del", "sm")}</button></div>`).join("") || `<div class="dim small">Noch keine – WLAN suchen und auswählen.</div>`}`;
+    if (p) b += `<button class="btn outline" data-act="wifiScan" data-name="${esc(p.name)}">${svg("radar", "sm")} ${nets === null ? "Suche …" : "WLANs suchen"}</button>
+      ${nets?.length ? `<div class="wlist">${nets.map(n => `<button class="witem" data-act="tetherPick" data-ssid="${esc(n.ssid)}">${bars(n.signal)}<span class="grow">${esc(n.ssid)}</span>${n.secure ? svg("lock", "sm") : ""}</button>`).join("")}</div>` : ""}`;
+    b += `<form id="tetherWifi" class="grid2"><label class="field"><span>WLAN-Name</span><input class="in" name="ssid" maxlength="32" autocomplete="off" required value="${esc(S.tetherSsid || "")}"></label>
+      <label class="field"><span>Passwort (leer = offen)</span><input class="in" type="password" name="psk" maxlength="63" autocomplete="new-password"></label>
+      <button class="btn">Verbinden</button></form>
+      ${sw("lowPower", "Strom sparen", "Für Strom nur vom Laptop: 2,4 GHz, wenig Sendeleistung, langsamer Prozessortakt, LAN-Buchse ohne Kabel aus. Mit eigenem Netzteil ausschalten.", s.lowPower)}`;
+  }
+  return card("Betriebsart", b, { icon: "usb" });
 }
 
 /** "What is this port for?" – big choice buttons, the fields of the role and the technical details. */
@@ -1362,6 +1385,17 @@ document.addEventListener("click", async ev => {
     case "stop": await api("POST", "/api/stop").catch(e => toast(e.message)); setTimeout(() => refresh(true), 800); break;
     case "settings": S.dialog = settingsDialog; render(); break;
     case "closeDialog": S.dialog = null; render(); break;
+    case "setMode": {
+      const m = d.mode2;
+      if (m === S.settings.mode) break;
+      const go = async () => { await setSetting("mode", m); toast("Wird umgeschaltet …"); setTimeout(() => refresh(true), 1500); };
+      if (m === "tether") confirmDialog("WLAN → USB: Der Stick wird WLAN-Client, das eigene WLAN geht aus. Der PC am USB-Kabel bekommt das Internet.", "Umschalten", go); else await go();
+      render();
+      break;
+    }
+    case "tetherPick": S.tetherSsid = d.ssid; render(); document.querySelector("#tetherWifi [name=psk]")?.focus(); break;
+    case "tetherUse": await api("POST", "/api/wifi/connect", { ssid: S.settings.knownWifis[+d.i].ssid }).then(() => toast("Wird verbunden …"), e => toast(e.message)); await refresh(true); break;
+    case "tetherDel": await setSetting("knownWifis", S.settings.knownWifis.filter((_, i) => i !== +d.i)); render(); break;
     case "a2hsHide": localStorage.setItem("pa.a2hs", "1"); render(); break;
     case "logout": await api("POST", "/api/logout").catch(() => { }); S.dialog = null; S.me.role = null; render(); break;
     case "checkUpdate":
@@ -1498,6 +1532,15 @@ document.addEventListener("keydown", ev => {
 
 document.addEventListener("submit", async ev => {
   if (["rWifiAdd", "rFwdAdd"].includes(ev.target.id)) { await routerSubmit(ev); return; }
+  if (ev.target.id === "tetherWifi") {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    try {
+      await api("POST", "/api/wifi/connect", { ssid: f.get("ssid"), psk: f.get("psk") });
+      S.tetherSsid = ""; ev.target.reset(); toast("Gespeichert, wird verbunden …");
+    } catch (e) { toast(e.message); }
+    document.activeElement?.blur(); await refresh(true); return;
+  }
   if (ev.target.id === "addUser") {
     ev.preventDefault();
     const f = new FormData(ev.target);

@@ -44,7 +44,7 @@ class Net:
         return f"Net({self.iface}, {self.network})"
 
 
-NETWORKD_DIR = "/run/systemd/network"
+from .sta import NETWORKD_DIR  # noqa: E402
 
 
 def roles_of(s):
