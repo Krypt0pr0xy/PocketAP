@@ -930,6 +930,8 @@ function settingsDialog() {
     ${admin && feat("update") && !AND ? `<div class="row"><button class="btn outline" data-act="checkUpdate">Nach Updates suchen</button>
       <span class="small">${esc(updateText())}</span></div>
       ${S.update?.state === "found" ? `<button class="btn" data-act="installUpdate">Version ${esc(S.update.version)} installieren</button>` : ""}
+      <div class="row"><label class="btn outline">Update aus Datei (.deb)<input type="file" accept=".deb" data-updfile hidden></label>
+        <span class="small dim">Ohne Internet: Datei am PC oder Handy laden und hier wählen. Die Signatur wird geprüft.</span></div>
       ${has("autoUpdate") && S.settings ? sw("autoUpdate", "Automatisch aktualisieren", `Sucht alle 6 Stunden und installiert nachts um ${S.settings.autoUpdateHour ?? 3}:00 Uhr (kurzer Neustart)`, S.settings.autoUpdate) : ""}` : ""}
     ${AND ? `<div class="row wrap"><button class="btn outline" data-act="andUpdate">Nach Updates suchen</button>
       <button class="btn outline" data-act="andTether">USB-Tethering-Einstellungen</button></div>` : ""}
@@ -945,7 +947,23 @@ function settingsDialog() {
   </div></div>`;
 }
 const updateText = () => ({ idle: "", current: "Die installierte Version ist aktuell.", found: `Version ${S.update?.version} ist verfügbar.`,
-  loading: "Update wird geladen …", installing: "Wird installiert, PocketAP startet neu …", failed: S.update?.error || "Fehlgeschlagen" }[S.update?.state || "idle"] || "");
+  upload: "Datei wird übertragen und geprüft …", loading: "Update wird geladen …", installing: "Wird installiert, PocketAP startet neu …", failed: S.update?.error || "Fehlgeschlagen" }[S.update?.state || "idle"] || "");
+
+/** Update without internet: upload the .deb, PocketAP checks the signature, then ask and install. */
+async function updateFile(f) {
+  S.update = { state: "upload" }; S.dialog = settingsDialog; render();
+  try {
+    const u = await api("POST", "/api/update/upload", f, true);
+    S.update = null;
+    confirmDialog(u.older ? `Version ${u.version} ist älter als die installierte ${u.installed}. Trotzdem installieren?`
+      : `PocketAP ${u.version} installieren? Die Signatur ist echt, installiert ist ${u.installed}. PocketAP startet danach neu.`, "Installieren", async () => {
+      try { S.update = await api("POST", "/api/update/install", { file: true, older: u.older }); }
+      catch (e) { S.update = { state: "failed", error: e.message }; }
+      S.dialog = settingsDialog; render();
+    });
+  } catch (e) { S.update = { state: "failed", error: e.message }; }
+  render();
+}
 
 async function wifiScanPause(name) {
   S.wifiNets[name] = null; S.dialog = null; render();
@@ -1449,6 +1467,7 @@ document.addEventListener("input", ev => {
 document.addEventListener("change", ev => {
   const t = ev.target;
   if (t.dataset.upload !== undefined) return upload([...t.files]);
+  if (t.dataset.updfile !== undefined) { const f = t.files[0]; t.blur(); if (f) updateFile(f); return; }
   if (t.dataset.vpn !== undefined) { AND?.vpn(t.checked); setTimeout(() => refresh(), 1500); return; }
   if (t.dataset.wiz) { S.wiz[t.dataset.wiz] = t.value; t.blur(); render(); return; }
   if (t.dataset.wizsw) { S.wiz[t.dataset.wizsw] = t.checked; render(); return; }

@@ -17,6 +17,7 @@ git -C "$TMP" init -q -b apk
 cp "$APK" "$TMP/PocketAP.apk"
 DEB=linux/$(scripts/build-deb.sh "$BUILD_ID")
 cp "$DEB" "$TMP/PocketAP.deb"
+(cd linux && python3 -c 'import sys; from pocketapd import debsign; debsign.verify(open(sys.argv[1], "rb").read())' "$TMP/PocketAP.deb") # nie unsigniert veröffentlichen
 PKG=linux/$(scripts/build-arch.sh "$BUILD_ID")
 cp "$PKG" "$TMP/PocketAP.pkg.tar.zst"
 LVER=$(cd linux && python3 -c 'import pocketapd; print(pocketapd.VERSION)')

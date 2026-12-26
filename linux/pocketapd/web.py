@@ -99,7 +99,7 @@ class ApiError(Exception):
 class Handler(BaseHTTPRequestHandler):
     server_version = "PocketAP"
     protocol_version = "HTTP/1.1"
-    STREAM_BODY = {"api_put_file", "api_post_speed_up"}   # read self.rfile themselves
+    STREAM_BODY = {"api_put_file", "api_post_speed_up", "api_post_update_upload"}   # read self.rfile themselves
 
     def log_message(self, fmt, *args):
         pass
@@ -483,9 +483,33 @@ class Handler(BaseHTTPRequestHandler):
         return self.d.check_update()
 
     def api_post_update_install(self):
+        """Without a body: the version found on the internet. {"file": true}: the uploaded package ("older": true
+        allows a version older than the installed one)."""
         self._need("admin")
+        j = self._json()
+        if j.get("file") is True:
+            return dict(self.d.install_upload(j.get("older") is True), state="installing")
         threading.Thread(target=self.d.install_update, daemon=True).start()
         return {"state": "loading"}
+
+    def api_post_update_upload(self):
+        """The .deb as body (update without internet). Only stored and checked here, installed with /api/update/install."""
+        self._need("admin")
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= self.d.UPLOAD_MAX:
+            self.close_connection = True   # the body is not read
+            raise ApiError(413, "Datei leer oder zu gross")
+        path = self.d._upload_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(os.open(path + ".part", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "wb") as f:
+            while n > 0:
+                b = self.rfile.read(min(n, 1 << 18))
+                if not b:
+                    raise ApiError(400, "Übertragung abgebrochen")
+                f.write(b)
+                n -= len(b)
+        os.replace(path + ".part", path)
+        return self.d.check_upload()
 
     # ------------------------------------------------------------ users (admin)
     def api_get_users(self):

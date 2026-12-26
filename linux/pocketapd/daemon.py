@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.request
 
-from . import VERSION, ap, discover, extras, netcheck, netinfo, rtl, scan, setup, smb, sta, travel, web, wifiowner
+from . import VERSION, ap, debsign, discover, extras, netcheck, netinfo, rtl, scan, setup, smb, sta, travel, web, wifiowner
 from .mesh import Mesh
 from .runner import Runner, SimRunner
 from .settings import RNS_KEYS, Settings
@@ -877,19 +877,66 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
             os.remove(path)
             self.update = {"state": "failed", "error": "SHA-256 stimmt nicht"}
             raise ValueError("SHA-256 stimmt nicht")
-        self.log(f"Update {j.get('version')} wird installiert, PocketAP startet neu")
-        self.update = {"state": "installing", "version": j.get("version")}
+        self._run_installer(path, j.get("version"), arch)
+
+    UPLOAD_MAX = 60 * 1024 * 1024
+
+    def _upload_path(self):
+        return f"{self.rundir}/update-upload.deb"
+
+    def check_upload(self):
+        """A .deb brought by the admin (update without internet): signature, package name, version. ValueError if
+        it is not PocketAP's own, unchanged package. The file is deleted then."""
+        path = self._upload_path()
+        try:
+            if _is_arch():
+                raise ValueError("Update aus einer Datei geht nur mit .deb-Paketen (Debian, Raspberry Pi OS, Ubuntu)")
+            with open(path, "rb") as f:
+                debsign.verify(f.read(self.UPLOAD_MAX + 1), self.update_keys)
+            code, out = self.r.run(["dpkg-deb", "-f", path, "Package", "Version"])
+            kv = dict(l.split(": ", 1) for l in out.splitlines() if ": " in l) if code == 0 else {}
+            if kv.get("Package") != "pocketap" or not kv.get("Version"):
+                raise ValueError("das ist kein PocketAP-Paket")
+        except OSError:
+            raise ValueError("keine Datei hochgeladen")
+        except ValueError:
+            os.remove(path)
+            raise
+        v = kv["Version"]
+        return {"version": v, "installed": VERSION, "older": _vtuple(v) < _vtuple(VERSION)}
+
+    update_keys = None   # tests: other public keys
+
+    def install_upload(self, older=False):
+        info = self.check_upload()   # again: the file that is installed is the one that was checked
+        if info["older"] and not older:
+            raise ValueError(f"Version {info['version']} ist älter als die installierte {VERSION}")
+        # without internet: no optional extra packages, those could not be loaded
+        self._run_installer(self._upload_path(), info["version"], extra=["--no-install-recommends"])
+        return info
+
+    def _run_installer(self, path, version, arch=False, extra=()):
+        self.log(f"Update {version} wird installiert, PocketAP startet neu")
+        self.update = {"state": "installing", "version": version}
         # the package restarts the service: run the installer outside of this process.
         # apt-get also installs new dependencies, dpkg is the fallback.
         if arch:
             cmd = ["pacman", "-U", "--noconfirm", path]
         else:
-            cmd = ["apt-get", "install", "-y", "--allow-downgrades", path] if shutil.which("apt-get") else ["dpkg", "-i", path]
+            cmd = ["apt-get", "install", "-y", "--allow-downgrades", *extra, path] if shutil.which("apt-get") else ["dpkg", "-i", path]
         if shutil.which("systemd-run"):
             self.r.run(["systemd-run", "--unit", f"pocketap-update-{int(time.time())}", "--collect",
                         "--setenv=DEBIAN_FRONTEND=noninteractive"] + cmd)
         else:
             self.r.spawn(cmd, f"{self.rundir}/update.log")
+
+        def still_here():
+            # the package restarts PocketAP: if this process still runs after 5 minutes, it was not installed
+            if not self._stop.wait(300) and self.update.get("state") == "installing":
+                self.update = {"state": "failed", "error": "nicht installiert (Details: journalctl -u 'pocketap-update-*')"}
+                self.log(f"Update {version} wurde nicht installiert")
+        if not self.r.simulate:
+            threading.Thread(target=still_here, daemon=True).start()
 
 
 def _is_arch():

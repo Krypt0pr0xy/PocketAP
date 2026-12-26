@@ -59,4 +59,12 @@ Description: WLAN-Access-Point, Dateifreigabe, RTL-SDR-Server und Reticulum-Knot
 TXT
 OUT=build/pocketap_${VER}_all.deb
 fakeroot dpkg-deb -Zxz --build "$R" "$OUT" >/dev/null
+# Signatur für Updates ohne Internet (pocketapd/debsign.py). Der private Schlüssel liegt nur auf dem Build-Server.
+KEY=${POCKETAP_SIGN_KEY:-$HOME/.config/pocketap/update-key.pem}
+if [ -s "$KEY" ]; then
+  python3 -c 'import sys; from pocketapd import debsign as d; d.sign(sys.argv[1], sys.argv[2]); d.verify(open(sys.argv[1], "rb").read())' "$OUT" "$KEY" \
+    || { echo "Signieren fehlgeschlagen (passt der Schlüssel zu PUBLIC_KEYS?)" >&2; exit 1; }
+else
+  echo "WARNUNG: kein Signaturschlüssel ($KEY) – Paket ist unsigniert, Installation aus Datei im Web-GUI geht damit nicht" >&2
+fi
 echo "$OUT"

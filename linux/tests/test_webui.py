@@ -516,6 +516,41 @@ class WebGuiTest(unittest.TestCase):
             self.d.sta.problem.clear()
             self.reset_roles()
 
+    def test_update_from_file(self):
+        """Settings: choose a .deb, the check runs, a question with the version, then install; a foreign file is refused."""
+        b = self.b
+        done = []
+        self.d.check_upload = lambda: {"version": "99.0.0", "installed": "0.9.0", "older": False}
+        self.d.install_upload = lambda older=False: done.append(older) or {"version": "99.0.0"}
+        f = os.path.join(self.tmp.name, "PocketAP.deb")
+        with open(f, "wb") as h:
+            h.write(b"!<arch>\n" + b"x" * 5000)
+
+        def choose():
+            self.click("header.top [data-act=settings]")
+            root = b.call("DOM.getDocument")["root"]["nodeId"]
+            node = b.call("DOM.querySelector", nodeId=root, selector="[data-updfile]")["nodeId"]
+            b.call("DOM.setFileInputFiles", files=[f], nodeId=node)
+        try:
+            self.view = "phone"
+            self.open("phone")
+            choose()
+            self.assertTrue(b.wait("document.querySelector('.dialog')?.innerText.includes('99.0.0 installieren')"),
+                            f"Rückfrage fehlt: {b.js('document.querySelector(`.dialog`)?.innerText')!r} {b.errors} {self.d.update}")
+            self.assertEqual(done, [])
+            self.assertEqual(os.path.getsize(self.d._upload_path()), 5008)
+            self.click(".dialog [data-confirm]")
+            self.assertTrue(b.wait("document.querySelector('.dialog')?.innerText.includes('Wird installiert')"))
+            self.assertEqual(done, [False])
+            self.click(".dialog .actions [data-act=closeDialog]")
+            del self.d.check_upload
+            choose()
+            self.assertTrue(b.wait("document.querySelector('.dialog')?.innerText.includes('beschädigte .deb')"), "Fehler fehlt")
+            self.assertEqual(b.errors, [])
+        finally:
+            for n in ("check_upload", "install_upload"):
+                self.d.__dict__.pop(n, None)
+
     def test_rules_page(self):
         """Block a device, times, port forwarding, guest WLAN switch."""
         self.view = "desktop"
