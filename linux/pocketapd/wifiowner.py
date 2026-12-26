@@ -2,12 +2,14 @@
 wpa_supplicant at the same time; all of them scan and switch the stick on and off, and some chips (rtw88) crash
 from that. While PocketAP uses a stick, the others are stopped; afterwards they run again as before."""
 from . import netinfo
+from .runner import Memo
 
 
 class WifiOwner:
-    def __init__(self, runner, log):
+    def __init__(self, runner, log, rundir="/run/pocketap"):
         self.r, self.log = runner, log
-        self.stopped = []   # systemd units PocketAP stopped
+        self.memo = Memo(runner, f"{rundir}/stopped-services.json")
+        self.stopped = [u for u in self.memo.load().get("units", []) if isinstance(u, str)]   # systemd units PocketAP stopped
 
     def _active(self, unit):
         code, out = self.r.run(["systemctl", "is-active", unit])
@@ -31,11 +33,13 @@ class WifiOwner:
         if unit not in self.stopped and self._active(unit):
             self.r.run(["systemctl", "stop", unit])
             self.stopped.append(unit)
+            self.memo.save({"units": self.stopped})
             self.log(f"{unit} angehalten – sonst steuern mehrere Programme denselben WLAN-Stick")
 
     def _start(self, unit):
         if unit in self.stopped:
             self.stopped.remove(unit)
+            self.memo.save({"units": self.stopped} if self.stopped else {})
             self.r.run(["systemctl", "start", unit])
 
     def take(self, ours, clients, nm):
@@ -44,7 +48,7 @@ class WifiOwner:
             return self.release()
         for i in sorted(ours):
             self._stop(f"wpa_supplicant@{i}.service")
-        for u in [u for u in self.stopped if u.startswith("wpa_supplicant@") and u[15:-8] not in ours]:
+        for u in [u for u in list(self.stopped) if u.startswith("wpa_supplicant@") and u[15:-8] not in ours]:
             self._start(u)
         if clients and nm and self.nm_uses_iwd():
             self._start("iwd.service")     # here iwd is NetworkManager's own tool: one chain, no rivals

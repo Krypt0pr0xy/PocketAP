@@ -7,6 +7,7 @@ import os
 import time
 
 from . import netcheck, netinfo, setup
+from .runner import Memo
 
 GOVERNOR = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
 
@@ -14,10 +15,15 @@ GOVERNOR = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
 class LowPower:
     """Saves USB power: slow processor clock, network socket without a cable off. Restored afterwards."""
 
-    def __init__(self, runner, log):
+    def __init__(self, runner, log, rundir="/run/pocketap"):
         self.r, self.log = runner, log
-        self.governor = None
-        self.eth = []
+        self.memo = Memo(runner, f"{rundir}/low-power.json")
+        old = self.memo.load()
+        self.governor = old.get("governor")
+        self.eth = [i for i in old.get("eth", []) if isinstance(i, str)]
+
+    def _save(self):
+        self.memo.save({"governor": self.governor, "eth": self.eth} if self.governor or self.eth else {})
 
     def apply(self, on, ethernet):
         """[ethernet]: ports that may be switched off when no cable is plugged in."""
@@ -31,6 +37,7 @@ class LowPower:
             if i not in self.eth and (self.r.read(f"/sys/class/net/{i}/carrier") or "").strip() == "0":
                 self.r.run(["ip", "link", "set", i, "down"])
                 self.eth.append(i)
+        self._save()
 
     def _set(self, value):
         try:
@@ -45,13 +52,14 @@ class LowPower:
         for i in self.eth:
             self.r.run(["ip", "link", "set", i, "up"])
         self.eth = []
+        self._save()
 
 
 class TetherMixin:
     DEMO_STICK = "wlan0"   # simulated system without Wi-Fi hardware
 
     def tether_init(self):
-        self.low = LowPower(self.r, self.log)
+        self.low = LowPower(self.r, self.log, self.rundir)
         self._gate_ok = 0.0
         self._stick = None        # name of the stick (wlan0, wlan24 …); kept while it is unplugged
 

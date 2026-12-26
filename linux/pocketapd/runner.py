@@ -1,4 +1,5 @@
 """Runs system commands. Tests and the demo mode use a simulated runner that only records them."""
+import json
 import os
 import subprocess
 import threading
@@ -51,6 +52,24 @@ class Runner:
                 return f.read()
         except OSError:
             return default
+
+
+class Memo:
+    """What has to be undone later, kept in /run: after a crash the restarted service still knows it."""
+
+    def __init__(self, runner, path):
+        self.r, self.path = runner, path
+
+    def load(self):
+        try:
+            d = json.loads(self.r.read(self.path) or "{}")
+            return d if isinstance(d, dict) else {}
+        except ValueError:
+            return {}
+
+    def save(self, data):
+        if data != self.load():
+            self.r.write(self.path, json.dumps(data), 0o600) if data else self.r.remove(self.path)
 
 
 class FakeProc:

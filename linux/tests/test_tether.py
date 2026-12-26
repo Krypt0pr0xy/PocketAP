@@ -109,6 +109,19 @@ class TetherModeTest(Base):
         finally:
             netinfo.list_ports = ports
 
+    def test_after_a_crash_everything_is_still_undone(self):
+        g = tether.GOVERNOR
+        dm, r = self.make({"systemctl is-active iwd.service": (0, "active")},
+                          {g: "schedutil", g.replace("scaling_governor", "scaling_available_governors"): "powersave schedutil"})
+        self.assertEqual(r.files[g], "powersave")
+        r.answers.clear()
+        dm2 = daemon.Daemon(Settings(f"{self.d}/settings.json"), r, f"{self.d}/run", f"{self.d}/state", "")   # kill -9, new start
+        dm2.start()
+        dm2.stop()
+        self.assertEqual(r.files[g], "schedutil")
+        self.assertIn(["systemctl", "start", "iwd.service"], r.calls)
+        self.assertFalse([f for f in r.files if f.endswith(("low-power.json", "stopped-services.json"))])
+
     def test_socket_with_a_cable_stays_on(self):
         r = SimRunner()
         r.files["/sys/class/net/eth0/carrier"] = "1"
@@ -328,6 +341,33 @@ class RealUsbNetworkTest(unittest.TestCase):
         self.ap.set_gate(False)
         time.sleep(4)
         self.assertNotIn("new_routers", self.lease())
+
+    def test_address_survives_crash_stop_and_restart(self):
+        """192.168.7.2 answers all the time: crash (kill -9), start, normal stop, start."""
+        self.start()
+        self.sh("ip addr add 192.168.7.9/24 dev pc0", self.b)
+        mon = subprocess.Popen(["ip", "netns", "exec", self.a, "ip", "-4", "-o", "monitor", "address"], stdout=subprocess.PIPE, text=True)
+        ping = subprocess.Popen(["ip", "netns", "exec", self.b, "ping", "-i", "0.1", "-c", "110", "-W", "1", "192.168.7.2"], stdout=subprocess.PIPE, text=True)
+        try:
+            from pocketapd import ap
+            for p in self.ap.procs.values():
+                p.kill()
+                p.wait()
+            again = ap.AccessPoint(self.ap.r, self.tmp.name, lambda t: None)    # knows nothing of the crashed one
+            again.iface_exists = lambda n: True
+            self.ap.stop = lambda: None
+            self.ap = again
+            self.start()
+            self.assertIn("dnsmasq", self.ap.procs)
+            again.stop()
+            self.assertIn("192.168.7.2/24", self.sh("ip -4 addr show usb0", self.a)[1])
+            self.start()
+            out = ping.communicate(timeout=30)[0]
+        finally:
+            mon.terminate()
+            log = mon.communicate()[0]
+        self.assertIn(" 0% packet loss", out)
+        self.assertNotIn("Deleted", log)
 
     def test_ipv6_router_too(self):
         self.sh("sysctl -qw net.ipv6.conf.pc0.accept_ra=2", self.b)

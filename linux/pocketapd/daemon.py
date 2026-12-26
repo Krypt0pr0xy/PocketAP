@@ -47,7 +47,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
         self.mesh = Mesh(statedir, self.log)
         self.scan_state = {"progress": -1, "hosts": []}
         self.sta = sta.Station(runner, rundir, self.log)
-        self.owner = wifiowner.WifiOwner(runner, self.log)
+        self.owner = wifiowner.WifiOwner(runner, self.log, rundir)
         self.found = {}  # ip -> host from the last device discovery (ARP, mDNS, NetBIOS, UPnP, ports)
         self.disc = {"progress": -1, "time": 0, "nets": []}
         self.traffic = {}
