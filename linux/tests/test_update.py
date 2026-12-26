@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -182,6 +183,42 @@ class UpdateFileTest(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn("älter", j["error"])
         self.assertEqual(self.call("/api/update/install", {"file": True, "older": True}, c)[0], 200)
+
+    def bundle(self, arch, key=None):
+        """iPhone package: a signed shell with Debian packages in it."""
+        r = f"{self.d}/iph-{arch}-{bool(key)}"
+        os.makedirs(f"{r}/usr/share/pocketap-iphone")
+        os.makedirs(f"{r}/DEBIAN")
+        with open(f"{r}/usr/share/pocketap-iphone/usbmuxd_1_{arch}.deb", "wb") as f:
+            f.write(b"x")
+        with open(f"{r}/DEBIAN/control", "w") as f:
+            f.write(f"Package: pocketap-iphone\nVersion: 20261226\nArchitecture: {arch}\nMaintainer: x <x@example.org>\nDescription: x\n")
+        subprocess.run(["dpkg-deb", "-Zxz", "--root-owner-group", "--build", r, r + ".deb"], check=True, capture_output=True)
+        if key:
+            debsign.sign(r + ".deb", key)
+        with open(r + ".deb", "rb") as f:
+            return f.read()
+
+    def test_iphone_package(self):
+        c = self.login()
+        self.r.answers["dpkg --print-architecture"] = (0, "armhf\n")
+        self.assertEqual(self.call("/api/update/upload", self.bundle("armhf"), c)[0], 400, "nicht signiert")
+        code, j, _ = self.call("/api/update/upload", self.bundle("arm64", self.key), c)
+        self.assertEqual(code, 400)
+        self.assertIn("armhf", j["error"])
+        good = self.bundle("armhf", key=self.key) if not os.path.exists(f"{self.d}/iph-armhf-True") else None
+        code, j, _ = self.call("/api/update/upload", good, c)
+        self.assertEqual((code, j["kind"]), (200, "iphone"), j)
+        self.assertEqual(self.call("/api/update/install", {"file": True}, c)[0], 200)
+        for _ in range(100):
+            if self.dm.update.get("state") in ("done", "failed"):
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.dm.update, dict(self.dm.update, state="done"))
+        inst = self.installs()
+        self.assertEqual(len(inst), 1)
+        self.assertTrue(inst[0][-1].endswith("usbmuxd_1_armhf.deb"))
+        self.assertFalse([x for x in self.r.calls if "systemd-run" in x], "PocketAP startet nicht neu")
 
     def test_no_private_key_in_the_repository(self):
         root = os.path.join(os.path.dirname(__file__), "..", "..")

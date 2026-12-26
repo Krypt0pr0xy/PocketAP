@@ -510,6 +510,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
                 self.watch_wifi()
                 self.watch_tether()
                 self.watch_phone()
+                self.watch_iphone()
                 self.watch_source()
                 self.watch_gate()
                 self.watch_rescue()
@@ -932,17 +933,22 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
                 raise ValueError("Update aus einer Datei geht nur mit .deb-Paketen (Debian, Raspberry Pi OS, Ubuntu)")
             with open(path, "rb") as f:
                 debsign.verify(f.read(self.UPLOAD_MAX + 1), self.update_keys)
-            code, out = self.r.run(["dpkg-deb", "-f", path, "Package", "Version"])
+            code, out = self.r.run(["dpkg-deb", "-f", path, "Package", "Version", "Architecture"])
             kv = dict(l.split(": ", 1) for l in out.splitlines() if ": " in l) if code == 0 else {}
-            if kv.get("Package") != "pocketap" or not kv.get("Version"):
+            if kv.get("Package") not in ("pocketap", "pocketap-iphone") or not kv.get("Version"):
                 raise ValueError("das ist kein PocketAP-Paket")
+            if kv["Package"] == "pocketap-iphone":
+                arch = self.r.run(["dpkg", "--print-architecture"])[1].strip()
+                if kv.get("Architecture") != arch:
+                    raise ValueError(f"das iPhone-Paket ist für {kv.get('Architecture')}, dieses Gerät braucht {arch}")
+                return {"kind": "iphone", "version": kv["Version"], "installed": "ja" if self.iphone_tools() else "", "older": False}
         except OSError:
             raise ValueError("keine Datei hochgeladen")
         except ValueError:
             os.remove(path)
             raise
         v = kv["Version"]
-        return {"version": v, "installed": VERSION, "older": _vtuple(v) < _vtuple(VERSION)}
+        return {"kind": "pocketap", "version": v, "installed": VERSION, "older": _vtuple(v) < _vtuple(VERSION)}
 
     update_keys = None   # tests: other public keys
 
@@ -950,9 +956,37 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
         info = self.check_upload()   # again: the file that is installed is the one that was checked
         if info["older"] and not older:
             raise ValueError(f"Version {info['version']} ist älter als die installierte {VERSION}")
+        if info["kind"] == "iphone":
+            self.update = {"state": "installing", "version": info["version"], "kind": "iphone"}
+            threading.Thread(target=self._install_iphone, daemon=True).start()
+            return info
         # without internet: no optional extra packages, those could not be loaded
         self._run_installer(self._upload_path(), info["version"], extra=["--no-install-recommends"])
         return info
+
+    def _install_iphone(self):
+        """The packages inside the (signed) iPhone package, without internet. PocketAP goes on running."""
+        d = os.path.join(self.statedir, "iphone-pakete")
+        try:
+            self.r.run(["rm", "-rf", d])
+            os.makedirs(self.statedir, exist_ok=True)
+            code, out = self.r.run(["dpkg-deb", "-x", self._upload_path(), d], timeout=120)
+            debs = [os.path.join(p, f) for p, _, fs in os.walk(d) for f in sorted(fs) if f.endswith(".deb")]
+            if code != 0 or not debs:
+                raise ValueError(out.strip()[-200:] or "Paket ist leer")
+            self.log(f"iPhone-Unterstützung wird installiert ({len(debs)} Pakete)")
+            code, out = self.r.run(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends", *debs], timeout=900)
+            if code != 0:
+                raise ValueError(next((l for l in out.splitlines() if l.startswith("E:")), out.strip()[-200:]))
+            self.r.run(["udevadm", "control", "--reload"])
+            self._pair_next = 0.0
+            self.update = {"state": "done", "kind": "iphone", "version": VERSION}
+            self.log("iPhone-Unterstützung installiert")
+        except (OSError, ValueError) as e:
+            self.update = {"state": "failed", "error": f"iPhone-Unterstützung: {e}"}
+            self.log(self.update["error"])
+        finally:
+            self.r.run(["rm", "-rf", d, self._upload_path()])
 
     def _run_installer(self, path, version, arch=False, extra=()):
         self.log(f"Update {version} wird installiert, PocketAP startet neu")

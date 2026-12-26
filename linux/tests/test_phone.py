@@ -195,6 +195,96 @@ class AndroidTest(Base):
         self.assertEqual(dm.phone_state()[0]["text"], "Android-Handy verbunden, online")
 
 
+class IPhoneTest(Base):
+    """iPhone: programs, pairing ("Trust"), personal hotspot, online – every step with its hint."""
+    UDID = "00008110-000A1B2C3D4E"
+    NOT = (1, f"ERROR: Device {UDID} is not paired with this host\n")
+    ASK = (1, f"ERROR: Please accept the trust dialog on the screen of device {UDID}, then attempt to pair again.\n")
+    CODE = (1, f"ERROR: Could not validate with device {UDID} because a passcode is set. Please enter the passcode on the device and retry.\n")
+    NO = (1, f"ERROR: Device {UDID} said that the user denied the trust dialog.\n")
+    GONE = (1, "No device found.\n")
+    OK = (0, f"SUCCESS: Validated pairing with device {UDID}\n")
+
+    def iphone(self, iface=""):
+        self.found = [{"kind": "iphone", "name": "iPhone", "iface": iface, "id": "1-1/9"}]
+
+    def look(self, dm, r, validate, pair=None):
+        r.answers["idevicepair validate"] = validate
+        r.answers["idevicepair pair"] = pair or validate
+        dm._pair_next, dm._pair_busy = 0.0, False
+        self.assertTrue(dm.watch_iphone())
+        for _ in range(100):
+            if not dm._pair_busy:
+                break
+            time.sleep(0.01)
+        return dm.phone_state()[0]
+
+    def test_detection(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = UsbTree(d)
+            t.add("1-1", "05ac", "12a8", "iPhone", [("ff", "fd", "01", "Apple USB Ethernet", "ipheth", "enx1", "02:00:00:00:00:01")])
+            t.add("1-2", "05ac", "12a8", "iPhone")
+            t.add("1-3", "05ac", "0250", "Tastatur", [("03", "01", "01", "", "usbhid", "", "")])
+            self.assertEqual([(p["kind"], p["iface"]) for p in phone.find_phones(d)], [("iphone", "enx1"), ("iphone", "")])
+
+    def test_messages_of_idevicepair(self):
+        for (code, out), want in ((self.OK, "paired"), (self.NOT, "trust"), (self.ASK, "trust"), (self.CODE, "locked"), (self.NO, "denied"), (self.GONE, "absent"),
+                                  ((0, f"SUCCESS: Paired with device {self.UDID}"), "paired")):
+            self.assertEqual(phone.pairing(code, out), want, out)
+
+    def test_every_step(self):
+        dm, r = self.make()
+        self.iphone()
+        dm.watch_phone()
+        dm._tools = set()
+        self.assertEqual(dm.phone_state()[0]["state"], "tools")
+        self.assertFalse(dm.watch_iphone(), "ohne Programme nichts aufrufen")
+        dm._tools = {"usbmuxd", "idevicepair"}
+        self.assertEqual(self.look(dm, r, self.GONE)["state"], "connecting")
+        self.assertIn(["systemctl", "start", "usbmuxd"], r.calls)
+        self.assertEqual(self.look(dm, r, self.NOT, self.ASK)["text"], "iPhone entsperren und ‚Vertrauen‘ antippen")
+        self.assertIn(["idevicepair", "pair"], r.calls, "löst die Frage am iPhone aus")
+        self.assertEqual(self.look(dm, r, self.CODE)["state"], "trust")
+        self.assertEqual(self.look(dm, r, self.NO)["state"], "denied")
+        self.assertEqual(self.look(dm, r, self.OK)["text"], "Persönlichen Hotspot einschalten")
+        self.iphone("enx1")
+        dm.watch_phone()
+        self.assertEqual(dm.phone_state()[0]["text"], "Persönlichen Hotspot einschalten", "Schnittstelle da, Hotspot aus")
+        self.assertIn(["dhcpcd", "-4", "-L", "-b", "enx1"], r.calls)
+        r.files["/sys/class/net/enx1/carrier"] = "1"
+        r.answers.update(self.router("enx1", "172.20.10.1"))
+        dm.choose_source(lambda i, dns: ("online", "", None))
+        dm.net["state"] = "online"
+        self.assertEqual(dm.phone_state()[0]["text"], "iPhone verbunden, online")
+        r.calls.clear()
+        dm._pair_next = 0
+        self.assertFalse(dm.watch_iphone(), "online: nicht mehr nachfragen")
+        # unplugged and back: paired already, no question
+        self.found = []
+        dm.watch_phone()
+        dm.watch_iphone()
+        self.iphone()
+        dm.watch_phone()
+        r.calls.clear()
+        self.look(dm, r, self.OK)
+        self.assertNotIn(["idevicepair", "pair"], r.calls)
+
+    def test_not_asked_all_the_time(self):
+        dm, r = self.make()
+        self.iphone()
+        dm.watch_phone()
+        self.look(dm, r, self.NOT)
+        self.assertFalse(dm.watch_iphone())
+        self.assertGreater(dm._pair_next - time.monotonic(), 3)
+
+    def test_leftover_role_of_a_network_card(self):
+        dm, r = self.make(ifaceRoles={"eth1": {"role": "lan", "ip": "10.11.0.1/24"}, "usb0": {"role": "lan", "ip": "192.168.7.2/24"}})
+        self.iphone("eth1")
+        dm.watch_phone()
+        self.assertNotIn("eth1", [n.iface for n in dm.ap.nets], "kein DHCP-Server im Netz des iPhones")
+        self.assertIn('"eth1"', r.files[f"{self.d}/run/nat.nft"])
+
+
 class SourcesTest(Base):
     """Several internet sources: order of the user, change-over when one fails, and back."""
 

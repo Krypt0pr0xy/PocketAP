@@ -99,6 +99,8 @@ sequenceDiagram
 | `extras.py` | VPN (WireGuard, OpenVPN), Tailscale/ZeroTier, DNS über TLS (stubby), Tor, UPnP, QoS (cake), Routen-Metriken, Datenverbrauch und Geräte-Regeln, LEDs/Taster, HTTPS-Zertifikat, Sicherung/Reset |
 | `netcheck.py` | Netzwerk-Sicherheit des Uplinks (WLAN, Fake-Hotspot, ARP, DNS mit eigenem kleinen Resolver, HTTPS-Zertifikate, IPv6-Router), Risiko-Stufe, Sperre im fremden Netz |
 | `tether.py` | Betriebsart WLAN → USB: Rollen über den gespeicherten (`effective()`), Gateway-Freigabe, Zustand des Sticks, Strom sparen |
+| `phone.py` | Handy am USB-Anschluss (Android, iPhone mit Kopplung), Wahl zwischen mehreren Internetquellen: jede wird über ihren Anschluss mit ihrem DNS geprüft, die gewählte bekommt eine Route mit Metrik 5 vor allen anderen |
+| `dhcp.py` | DHCP-Client an Uplinks, genau einer pro Anschluss |
 | `cli.py` | Befehl `pocketap`: gleiche API wie das Web-GUI über den lokalen Socket (`web.ControlServer`) |
 | `debsign.py` | Ed25519-Signatur in der `.deb` (vierter ar-Teil `_pocketapsig` über alle Bytes davor); öffentlicher Schlüssel im Code, privater nur auf dem Build-Server |
 | `wifiowner.py` | Während PocketAP einen WLAN-Stick benutzt, sind iwd und `wpa_supplicant@…` angehalten, danach wieder wie vorher |

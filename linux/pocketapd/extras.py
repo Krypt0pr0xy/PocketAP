@@ -19,8 +19,10 @@ TOR_TRANS, TOR_DNS = 9040, 9053
 MOBILE_DRIVERS = ("rndis_host", "ipheth", "cdc_ncm", "cdc_mbim", "qmi_wwan", "huawei_cdc_ncm", "cdc_ether", "option")
 PACKAGES = {  # what can be installed from the web GUI: package -> binary that shows it is there
     "wireguard-tools": "wg-quick", "openvpn": "openvpn", "tor": "tor", "stubby": "stubby",
-    "miniupnpd-nftables": "miniupnpd", "iproute2": "tc",
+    "miniupnpd-nftables": "miniupnpd", "iproute2": "tc", "iphone": "idevicepair",
 }
+SETS = {"iphone": ["usbmuxd", "libimobiledevice-utils"]}   # name in PocketAP -> packages
+ARCH_SETS = {"iphone": ["usbmuxd", "libimobiledevice"]}
 ARCH_NAMES = {"miniupnpd-nftables": "miniupnpd"}   # Debian package name -> Arch package name
 WG_KEEP = {"interface": {"address", "privatekey", "listenport", "mtu", "dns"},
            "peer": {"publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"}}
@@ -168,9 +170,9 @@ class ExtrasMixin:
         if name not in PACKAGES:
             raise ValueError("Paket nicht erlaubt")
         if shutil.which("pacman") and not shutil.which("apt-get"):   # Arch Linux
-            cmd = ["pacman", "-S", "--needed", "--noconfirm", ARCH_NAMES.get(name, name)]
+            cmd = ["pacman", "-S", "--needed", "--noconfirm", *ARCH_SETS.get(name, [ARCH_NAMES.get(name, name)])]
         else:
-            cmd = ["apt-get", "install", "-y", "--no-install-recommends", name]
+            cmd = ["apt-get", "install", "-y", "--no-install-recommends", *SETS.get(name, [name])]
         self.log(f"Installiere {name} …")
         self.tool_jobs[name] = time.time()
         if shutil.which("systemd-run") and not self.r.simulate:

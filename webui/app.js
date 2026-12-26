@@ -408,7 +408,7 @@ function ports() {
 }
 
 const PHONE_CLS = { online: "good", standby: "good", connected: "warn", connecting: "warn" };
-const phoneText = f => `<span class="${PHONE_CLS[f.state] || "warn"}">${esc(f.text)}</span>`;
+const phoneText = f => `<span class="${PHONE_CLS[f.state] || "warn"}">${esc(f.text)}</span>${f.state === "tools" ? ` <a href="https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP-iPhone-armhf.deb" target="_blank" rel="noopener">iPhone-Paket (BeagleBone)</a>` : ""}`;
 const ethPort = d => (d.ports || []).find(p => p.kind === "ETHERNET" && !p.phone && p.bus !== "usb")?.name;
 const SOURCES = { cable: "Kabel", phone: "Handy", wifi: "WLAN" };
 /** Which internet source comes first when there are several. */
@@ -975,7 +975,7 @@ function settingsDialog() {
     ${admin && feat("update") && !AND ? `<div class="row"><button class="btn outline" data-act="checkUpdate">Nach Updates suchen</button>
       <span class="small">${esc(updateText())}</span></div>
       ${S.update?.state === "found" ? `<button class="btn" data-act="installUpdate">Version ${esc(S.update.version)} installieren</button>` : ""}
-      <div class="row"><label class="btn outline">Update aus Datei (.deb)<input type="file" accept=".deb" data-updfile hidden></label>
+      <div class="row"><label class="btn outline">Update oder iPhone-Paket aus Datei (.deb)<input type="file" accept=".deb" data-updfile hidden></label>
         <span class="small dim">Ohne Internet: Datei am PC oder Handy laden und hier wählen. Die Signatur wird geprüft.</span></div>
       ${has("autoUpdate") && S.settings ? sw("autoUpdate", "Automatisch aktualisieren", `Sucht alle 6 Stunden und installiert nachts um ${S.settings.autoUpdateHour ?? 3}:00 Uhr (kurzer Neustart)`, S.settings.autoUpdate) : ""}` : ""}
     ${AND ? `<div class="row wrap"><button class="btn outline" data-act="andUpdate">Nach Updates suchen</button>
@@ -992,7 +992,7 @@ function settingsDialog() {
   </div></div>`;
 }
 const updateText = () => ({ idle: "", current: "Die installierte Version ist aktuell.", found: `Version ${S.update?.version} ist verfügbar.`,
-  upload: "Datei wird übertragen und geprüft …", loading: "Update wird geladen …", installing: "Wird installiert, PocketAP startet neu …", failed: S.update?.error || "Fehlgeschlagen" }[S.update?.state || "idle"] || "");
+  upload: "Datei wird übertragen und geprüft …", loading: "Update wird geladen …", installing: S.update?.kind === "iphone" ? "iPhone-Unterstützung wird installiert …" : "Wird installiert, PocketAP startet neu …", done: "iPhone-Unterstützung ist installiert.", failed: S.update?.error || "Fehlgeschlagen" }[S.update?.state || "idle"] || "");
 
 /** Update without internet: upload the .deb, PocketAP checks the signature, then ask and install. */
 async function updateFile(f) {
@@ -1000,7 +1000,7 @@ async function updateFile(f) {
   try {
     const u = await api("POST", "/api/update/upload", f, true);
     S.update = null;
-    confirmDialog(u.older ? `Version ${u.version} ist älter als die installierte ${u.installed}. Trotzdem installieren?`
+    confirmDialog(u.kind === "iphone" ? `iPhone-Unterstützung installieren? Die Signatur ist echt. PocketAP läuft dabei weiter.` : u.older ? `Version ${u.version} ist älter als die installierte ${u.installed}. Trotzdem installieren?`
       : `PocketAP ${u.version} installieren? Die Signatur ist echt, installiert ist ${u.installed}. PocketAP startet danach neu.`, "Installieren", async () => {
       try { S.update = await api("POST", "/api/update/install", { file: true, older: u.older }); }
       catch (e) { S.update = { state: "failed", error: e.message }; }

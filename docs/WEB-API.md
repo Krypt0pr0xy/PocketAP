@@ -98,6 +98,9 @@ Einstellungen: `mode` (`"normal"` | `"tether"`), `lowPower` (true). `GET /api/st
 USB-Kabel bekommt Gateway und DNS), `net` (`state`, `portal`, `ssid`) und `wifi` = `{"state","text","ssid","iface"}` mit `state`:
 `none` (kein Stick) · `setup` (kein WLAN gewählt) · `search` · `password` · `connected` · `captive` · `online` · `stuck` (neu einstecken).
 
+Handy und Quellen: `phones` = `[{"kind": "android"|"iphone", "name", "state", "text", "iface"}]`, `source` (Anschluss, über den das
+Internet gerade kommt), Einstellung `uplinkOrder` (`["cable","phone","wifi"]`), `stickAwake` (true: rtw88-Sticks nie in den Leerlauf).
+
 | Methode | Pfad | Inhalt |
 |---|---|---|
 | POST | `/api/wifi/connect` | `{"ssid","psk"?}`: WLAN speichern, bevorzugen und verbinden (nur `mode` = `tether`; ohne `psk` das gespeicherte) |

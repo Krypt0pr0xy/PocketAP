@@ -519,6 +519,19 @@ def cmd_update_install(api, a):
                 u = json.loads(api.open("POST", "/api/update/upload", f, size=n, timeout=300).read())
         except OSError as e:
             raise Fail(f"{a.file}: {e.strerror}", USAGE)
+        if u.get("kind") == "iphone":
+            confirm(a, "Signatur echt. iPhone-Unterstützung installieren? PocketAP läuft dabei weiter.")
+            api("POST", "/api/update/install", {"file": True})
+            note("Wird installiert (einige Minuten) …")
+            end = time.time() + a.timeout
+            while time.time() < end:
+                time.sleep(1)
+                st = api("GET", "/api/update")
+                if st.get("state") == "failed":
+                    raise Fail(st.get("error") or "Installation fehlgeschlagen")
+                if st.get("state") == "done":
+                    return emit(a, {"iphone": True, "installed": True}, lambda: say("iPhone-Unterstützung ist installiert"))
+            raise Fail("Dauert zu lange – siehe: pocketap logs", TIMEOUT)
         confirm(a, f"Signatur echt. PocketAP {u['version']} installieren? Installiert ist {old}" + (" – die Datei ist ÄLTER." if u["older"] else "."))
         api("POST", "/api/update/install", {"file": True, "older": u["older"]})
     else:

@@ -48,7 +48,7 @@ Maintainer: PocketAP <pocketap@users.noreply.github.com>
 Installed-Size: $SIZE
 Depends: python3 (>= 3.9), python3-cryptography, python3-serial, hostapd, dnsmasq-base, samba, nftables, iw, iproute2, procps
 Recommends: rtl-sdr, iputils-ping, firmware-realtek, firmware-mediatek, firmware-atheros, firmware-misc-nonfree, openssl, gpiod
-Suggests: wireguard-tools, openvpn, tor, stubby, miniupnpd-nftables, tailscale, zerotier-one
+Suggests: usbmuxd, libimobiledevice-utils, wireguard-tools, openvpn, tor, stubby, miniupnpd-nftables, tailscale, zerotier-one
 Section: net
 Priority: optional
 Homepage: https://github.com/Krypt0pr0xy/PocketAP

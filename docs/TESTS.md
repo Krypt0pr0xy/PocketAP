@@ -126,6 +126,10 @@ Rollen, Vorrang, Strom sparen, Stick unter jedem Namen, alle Zustände, hängend
 nft und DHCP-Client in getrennten Netzen: DHCP-Optionen, IPv6-Router, Erreichbarkeit von 192.168.7.2 bei Absturz und Neustart. Der
 Gesamttest baut PC, Board und fremdes WLAN mit Anmeldeseite nach (nur der Funk ist ersetzt) und verändert den Testrechner nicht.
 
+`tests/test_phone.py`: Android an allen drei Treibern und unter jedem Namen, Netzwerkkarten sind keine Handys, iPhone-Kopplung mit den
+echten Meldungen von `idevicepair`, Reihenfolge und Wechsel der Quellen. Der Gesamttest prüft Laptop und Gerät an `eth0` gleichzeitig,
+Tethering aus und ein und den Wechsel auf das WLAN mit echter Weiterleitung.
+
 ### 1.3a Mesh mit echtem Reticulum (`linux/tests/test_mesh.py`)
 
 Braucht `rns` und `lxmf` (Build-Server: dieselben Wheels wie im Paket, `pip install --no-deps linux/build/cache/*.whl`).
@@ -171,6 +175,9 @@ IPv6, Web-Server (Sitzungen, Rollen, Pfade), Proxy, rtl_tcp, Sperrliste.
 | 18c | Stick im Betrieb ab- und anstecken | kommt von selbst zurück |
 | 18d | Kein WLAN in Reichweite | Internet des Laptops über andere Wege bleibt ungestört |
 | 18e | 60 Minuten unter Last | kein Eingriff nötig |
+| 18f | Android mit USB-Tethering | Laptop (usb0) und Gerät an eth0 haben gleichzeitig Internet; aus/ein und ab/an: kommt von selbst zurück |
+| 18g | iPhone mit Hotspot | nach einmaligem „Vertrauen“ wie 18f, auch nach Neustart ohne erneute Frage |
+| 18h | Je 60 Minuten mit Android und iPhone, Strom vom Laptop | kein Neustart, kein Stromeinbruch |
 | 19 | Sicherung herunterladen, Werkseinstellung, Sicherung einspielen | alles wieder wie vorher |
 
 Bekannt: Der USB-Port des BeagleBone liefert wenig Strom. WLAN-Sticks (z. B. RTL8812BU) und mehrere Adapter

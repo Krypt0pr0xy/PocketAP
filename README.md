@@ -161,6 +161,22 @@ Oder im Web-GUI: *Netzwerk → Betriebsart → WLAN → USB* (`http://192.168.7.
 - **„Stick hängt – bitte neu einstecken“:** Der Treiber kann den Stick nicht mehr starten. PocketAP fasst ihn dann nicht weiter an.
 - Den Stick direkt ans Board stecken. An einem Hub ohne eigenes Netzteil bricht die Spannung ein.
 
+### Handy per USB als Internetquelle
+
+Handy in die USB-Buchse des Boards stecken – es wird ohne Einstellung zur Internetquelle, auch neben WLAN und Kabel.
+
+- **Android:** USB-Tethering am Handy einschalten. Keine Zusatzprogramme nötig.
+- **iPhone:** Einmal die Programme installieren – mit Internet `sudo pocketap packages --install iphone`, ohne Internet das
+  [iPhone-Paket](https://github.com/Krypt0pr0xy/PocketAP/raw/apk/PocketAP-iPhone-armhf.deb) (Debian 13, BeagleBone) im Web-GUI unter
+  *Einstellungen → Aus Datei* oder mit `pocketap update install`. Dann iPhone entsperren, „Vertrauen“ antippen (nur beim ersten Mal)
+  und den persönlichen Hotspot einschalten. Web-GUI und `pocketap status` zeigen, was gerade fehlt.
+- **Laptop und LAN-Buchse gleichzeitig:** `sudo pocketap role eth0 lan`. Ohne diese Rolle gibt `eth0` nie Adressen aus, damit kein
+  fremdes Netz gestört wird.
+- **Mehrere Quellen:** Reihenfolge mit `sudo pocketap mode --order handy,wlan,kabel` oder im Web-GUI. Fällt eine aus, übernimmt die
+  nächste; ist die bevorzugte wieder da, geht es zurück.
+- **Strom:** Das Handy lädt am Board. Wie viel es zieht, bestimmt das Handy; der BeagleBone kann das nicht begrenzen. Meldet PocketAP
+  einen Stromeinbruch, hilft ein USB-Hub mit eigenem Netzteil.
+
 ### Bedienung im Terminal: `pocketap`
 
 Alle Funktionen des Web-GUI gehen auch auf der Kommandozeile – über SSH oder die serielle Konsole, auch wenn das Web-GUI

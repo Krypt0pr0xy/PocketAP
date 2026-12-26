@@ -245,6 +245,8 @@ const D = {
   "WLAN-Stick:": "Wi-Fi stick:", "kein Stick": "no stick", "Stick hängt – bitte neu einstecken": "Stick has crashed – please replug it", "kein WLAN gewählt": "no Wi-Fi chosen",
   "USB-Tethering am Handy einschalten": "Turn on USB tethering on the phone", "Android-Handy verbunden, online": "Android phone connected, online", "Handy als Internetquelle": "Phone as internet source",
   "LAN-Buchse gibt auch Internet weiter": "Network socket shares the internet too", "Reihenfolge der Internetquellen (fällt eine aus, übernimmt die nächste)": "Order of the internet sources (if one fails, the next takes over)",
+  "iPhone entsperren und ‚Vertrauen‘ antippen": "Unlock the iPhone and tap ‘Trust’", "Persönlichen Hotspot einschalten": "Turn on Personal Hotspot", "iPhone verbunden, online": "iPhone connected, online",
+  "iPhone-Unterstützung ist installiert.": "iPhone support is installed.",
   // login
   "Anmelden": "Log in", "Passwort vergessen? Auf dem Gerät:": "Forgot the password? On the device:",
 };

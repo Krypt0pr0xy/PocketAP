@@ -1,9 +1,13 @@
 """A phone on the USB socket of the board as internet source, and the choice between several sources.
 
 Android: "USB tethering" makes the phone a network card (drivers rndis_host, cdc_ncm, cdc_ether). It gets the role
-"Internet" by itself, whatever its name is; the port to the PC (USB gadget) is never taken for a phone."""
+"Internet" by itself, whatever its name is; the port to the PC (USB gadget) is never taken for a phone.
+
+iPhone: the personal hotspot over USB (driver ipheth) works only after the user has tapped "Trust" once. usbmuxd and
+libimobiledevice do the pairing and keep it in /var/lib/lockdown, so the question comes only the first time."""
 import json
 import os
+import threading
 import time
 
 from . import ap, dhcp, netcheck, netinfo
@@ -35,6 +39,24 @@ def _android(d, nets):
         any(n["driver"] in NET_DRIVERS and n["mac"][:2] and int(n["mac"][:2], 16) & 2 for n in nets)
 
 
+def _iphone(d):
+    """iPhone or iPad with mobile data (the products usbmuxd takes care of)."""
+    return d["vendor"] == "05ac" and d["product"][:3] in ("129", "12a")
+
+
+def pairing(code, out):
+    """Output of idevicepair -> paired | locked | trust | denied | absent."""
+    if "SUCCESS" in out:
+        return "paired"
+    if "passcode is set" in out:
+        return "locked"
+    if "denied the trust dialog" in out:
+        return "denied"
+    if "No device found" in out or "Could not connect to lockdownd" in out:
+        return "absent"
+    return "trust"     # "is not paired with this host", "Please accept the trust dialog"
+
+
 def find_phones(sysfs="/sys/bus/usb/devices"):
     """[{"kind": "android", "name", "iface" ("" = tethering is off), "id"}] of the phones plugged into the board."""
     out = []
@@ -58,7 +80,10 @@ def find_phones(sysfs="/sys/bus/usb/devices"):
                                  "mac": _read(f"{q}/net/{net}/address")})
             except OSError:
                 pass
-        if _android(d, nets):
+        if _iphone(d):
+            out.append({"kind": "iphone", "name": _read(f"{p}/product") or "iPhone", "iface": next((x["iface"] for x in nets), ""),
+                        "id": f"{n}/{_read(f'{p}/devnum')}"})
+        elif _android(d, nets):
             out.append({"kind": "android", "name": _read(f"{p}/product") or "Android-Handy", "iface": next((x["iface"] for x in nets), ""),
                         "id": f"{n}/{_read(f'{p}/devnum')}"})
     return out
@@ -73,6 +98,9 @@ class PhoneMixin:
         self.dhcp = dhcp.Dhcp(self.r, self.rundir)
         self.phone_dhcp = {}      # iface -> entry of the DHCP client
         self.auto_wan = None      # cable that was the uplink before the phone came, without an own role
+        self.pair = ""            # iPhone: result of the last look at the pairing (pairing())
+        self._pair_next = 0.0
+        self._pair_busy = False
         self.source = None        # port the internet comes from now
         self.sources = {}         # port -> state of the last check
         self._pref = None         # (port, gateway) of the preferred route
@@ -107,6 +135,57 @@ class PhoneMixin:
         self._restart_async()
         return True
 
+    # ------------------------------------------------------------ iPhone
+    def iphone_tools(self):
+        return self.has_tool("usbmuxd") and self.has_tool("idevicepair")
+
+    def watch_iphone(self, now=None):
+        """An iPhone is plugged in and not yet online: look at the pairing in its own thread (it can take seconds) and
+        bring up the question "Trust this computer?" on its screen. Once paired it stays so."""
+        now = time.monotonic() if now is None else now
+        phone_ = next((p for p in self.phones if p["kind"] == "iphone"), None)
+        if self.state != "RUNNING" or phone_ is None:
+            self.pair, self._pair_next = "", 0.0
+            return False
+        online = phone_["iface"] and self.source == phone_["iface"]
+        if self._pair_busy or online or now < self._pair_next or not self.iphone_tools():
+            return False
+        self._pair_next = now + (30 if self.pair == "paired" else 5)
+        self._pair_busy = True
+        threading.Thread(target=self._pair_iphone, daemon=True).start()
+        return True
+
+    def _pair_iphone(self):
+        try:
+            st = pairing(*self.r.run(["idevicepair", "validate"], timeout=20))
+            if st in ("trust", "locked"):
+                st = pairing(*self.r.run(["idevicepair", "pair"], timeout=20))
+            if st == "absent":
+                # plugged in before the programs were installed: udev has not started the service for it
+                self.r.run(["systemctl", "start", "usbmuxd"])
+            if st == "paired" and self.pair != "paired":
+                self.log("iPhone gekoppelt")
+                if not self.r.simulate:
+                    os.sync()   # the pairing is on the card before somebody pulls the plug
+            self.pair = st
+        finally:
+            self._pair_busy = False
+
+    def _iphone_text(self, p):
+        if not self.iphone_tools():
+            return {"state": "tools", "text": "Für das iPhone fehlen Programme: mit Internet „pocketap packages --install iphone“, ohne Internet das iPhone-Paket hochladen"}
+        if p["iface"] and self.source == p["iface"] and self.net["state"] == "online":
+            return {"state": "online", "text": "iPhone verbunden, online"}
+        if self.pair == "denied":
+            return {"state": "denied", "text": "Am iPhone wurde „Nicht vertrauen“ gewählt: ab- und wieder anstecken"}
+        if self.pair in ("trust", "locked"):
+            return {"state": "trust", "text": "iPhone entsperren und ‚Vertrauen‘ antippen"}
+        if self.pair != "paired":
+            return {"state": "connecting", "text": "iPhone erkannt, wird verbunden"}
+        if not p["iface"] or (self.r.read(f"/sys/class/net/{p['iface']}/carrier") or "").strip() != "1" and not self.gateway_of(p["iface"]):
+            return {"state": "hotspot", "text": "Persönlichen Hotspot einschalten"}
+        return self._link_text(p["iface"], "iPhone")
+
     def with_phones(self, s):
         """The phones get the role "Internet" (unless the user gave the port another one)."""
         ports = self.phone_ports()
@@ -116,7 +195,8 @@ class PhoneMixin:
         if self.auto_wan and not ap.roles_of(s)[2]:
             roles[self.auto_wan] = {"role": "wan"}
         for i in ports:
-            if roles.get(i, {}).get("role", "auto") == "auto":
+            # a role left over from a network card with this name does not count: our DHCP server has no business there
+            if roles.get(i, {}).get("role", "auto") != "off":
                 roles[i] = {"role": "wan"}
         return dict(s, ifaceRoles=roles)
 
@@ -223,6 +303,8 @@ class PhoneMixin:
         return [dict(self._phone_text(p), kind=p["kind"], name=p["name"], iface=p["iface"]) for p in self.phones]
 
     def _phone_text(self, p):
+        if p["kind"] == "iphone":
+            return self._iphone_text(p)
         if not p["iface"]:
             return {"state": "tethering_off", "text": "USB-Tethering am Handy einschalten"}
         return self._link_text(p["iface"], "Android-Handy")
