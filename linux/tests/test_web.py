@@ -258,7 +258,7 @@ class WebTest(unittest.TestCase):
         self.assertIn("t", a.call("GET", "/api/speed/ping")[1])
         code, hw = a.call("GET", "/api/hardware")
         self.assertEqual(code, 200)
-        for k in ("board", "cpu", "temps", "mem", "disk", "net", "wifi", "usbWarning"):
+        for k in ("board", "cpu", "temps", "mem", "disk", "net", "wifi", "usbProblems"):
             self.assertIn(k, hw)
         self.assertGreater(hw["mem"]["total"], 0)
         self.assertTrue(a.call("GET", "/api/info")[1]["features"]["speedtest"])

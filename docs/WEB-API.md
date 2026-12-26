@@ -47,7 +47,7 @@ Android liefert dieselben Pfade (Einstellungen mit den Android-Schlüsseln, sieh
 | `POST /api/settings` `{Schlüssel: Wert, …}` | `{"changed": [...], "settings"}`; ungültige Werte werden ignoriert (nicht in `changed`) |
 | `POST /api/start`, `POST /api/stop` | Dienste starten / stoppen und alles zurücksetzen |
 | `GET /api/logs` | `{"logs", "conns" (DNS-Anfragen), "traffic" (pro Gerät)}` |
-| `GET /api/interfaces` | `{"interfaces": [Adressen], "ports": [{"name","kind","label","up","ips","role","roleIp","ssid","psk","wireless","driver","bus","speed","carrier","apCapable","link"}], "roles": true\|false, "usb", "wifi", "usbWarning"}` – `ports`/`roles`/`usbWarning` nur Linux |
+| `GET /api/interfaces` | `{"interfaces": [Adressen], "ports": [{"name","kind","label","up","ips","role","roleIp","ssid","psk","wireless","driver","bus","speed","carrier","apCapable","link"}], "roles": true\|false, "usb", "wifi", "usbProblems"}` – `ports`/`roles`/`usbProblems` (`[{"kind": "power"\|"stick"\|"device", "title", "text"}]`) nur Linux |
 | `GET /api/setup` (Linux) | Assistent: `{"ports", "suggestion", "reasons", "gateway": {"ip","mac","iface"}, "knownSite", "setupDone", "site", "sites", "ssid", "passphrase", "nat", "apNet"}` |
 | `POST /api/setup` `{"name","roles","ssid","passphrase","nat","remember"}` (Linux) | Standort speichern und mit diesen Rollen starten; `remember` merkt die Router-MAC |
 | `POST /api/sites/activate` `{"name"}`, `DELETE /api/sites?name=…` (Linux) | Standort laden / löschen |
@@ -60,7 +60,7 @@ Android liefert dieselben Pfade (Einstellungen mit den Android-Schlüsseln, sieh
 | `DELETE /api/users?name=…` | Benutzer löschen inkl. LXMF-Adresse, Chats und (Linux) Samba-Konto; seine Sitzungen enden sofort |
 | `GET /api/scan`, `POST /api/scan` `{"target"?}` | Netzwerkscan (Fortschritt, Hosts mit offenen Ports) |
 | `GET /api/update`, `POST /api/update/check`, `POST /api/update/install` | Update suchen und installieren |
-| `GET /api/hardware` (Linux) | Hardware-Status: `board` (Modell, System, Kernel, Laufzeit, Last), `cpu` (Typ, Kerne, Takt, Auslastung %), `temps`, `mem`, `disk`, `power`, `rpi` (Unterspannung), `net` (Anschlüsse mit Byte-Zählern), `wifi` (Kanal, Breite, Sendeleistung, verbundene Geräte mit Signal/Bitrate), `usbWarning` |
+| `GET /api/hardware` (Linux) | Hardware-Status: `board` (Modell, System, Kernel, Laufzeit, Last), `cpu` (Typ, Kerne, Takt, Auslastung %), `temps`, `mem`, `disk`, `power`, `rpi` (Unterspannung), `net` (Anschlüsse mit Byte-Zählern), `wifi` (Kanal, Breite, Sendeleistung, verbundene Geräte mit Signal/Bitrate), `usbProblems` (`[{"kind": "power"\|"stick"\|"device", "title", "text"}]`) |
 | `GET /api/speed/ping`, `GET /api/speed/down?mb=…` (max. 500), `POST /api/speed/up` (Rohdaten, Antwort `{"bytes","seconds"}`) (Linux) | Speedtest zwischen Browser und PocketAP |
 | `POST /api/speed/internet` (Linux) | PocketAP misst sein Internet (Cloudflare): `{"down","up","ping"}` in Mbit/s bzw. ms; 409 wenn schon ein Test läuft, 502 ohne Internet |
 

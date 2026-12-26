@@ -198,7 +198,7 @@ def disk(paths):
     return out
 
 
-_dmesg = (-1e9, "")
+_dmesg = (-1e9, [])
 
 
 def snapshot(runner, share_dir="", root=""):
@@ -206,15 +206,15 @@ def snapshot(runner, share_dir="", root=""):
     from . import netinfo
     global _dmesg
     if not root and time.monotonic() - _dmesg[0] > 30:   # the kernel log is large, read it at most every 30 s
-        _dmesg = (time.monotonic(), netinfo.usb_power_warning(runner.run(["dmesg"])[1]))
-    usb = _dmesg[1] if not root else ""
+        _dmesg = (time.monotonic(), netinfo.usb_problems(runner.run(["dmesg"])[1]))
+    usb = _dmesg[1] if not root else []
     nets = net_counters(root)
     return {"board": board(root), "cpu": {**cpu_info(root), "usage": cpu_usage(root)}, "temps": temperatures(root),
             "mem": meminfo(root), "disk": [dict(x, path="/") if x["label"] == "System" else x
                      for x in disk([("System", root or "/")] + ([("Freigabe", share_dir)] if share_dir else []))],
             "power": power(root), "rpi": rpi_throttled(runner), "net": nets,
             "wifi": wifi(runner, [x["name"] for x in nets if x["wireless"]]),
-            "usbWarning": usb, "time": time.time()}
+            "usbProblems": usb, "time": time.time()}
 
 
 # ------------------------------------------------------------ internet speed test (from PocketAP itself)

@@ -212,23 +212,67 @@ def parse_wifi_scan(text):
     return sorted(nets.values(), key=lambda n: -n["signal"])
 
 
-# kernel messages of a USB port that switched off or of a device that does not get enough power
+# Kernel messages about USB trouble. Three different things, told apart:
+#  power:  the port itself reports a voltage drop or too much current (certain)
+#  stick:  the Wi-Fi driver gets no answer from the stick (driver, crash of the stick, cable – or power, not certain)
+#  device: something does not even log in at the port (cable, defect, power)
+_USB_DIP = re.compile(r"VBUS_ERROR in a_host|over-?current (?:condition|change)|overcurrent (?:condition|change)", re.I)
 _USB_OFF = re.compile(r"VBUS_ERROR|over-?current|overcurrent", re.I)
-_USB_WEAK = re.compile(r"mac power on failed|failed to power on|status: -71|error -71|device descriptor read.*error|unable to enumerate", re.I)
+_USB_STICK = re.compile(r"mac power on failed|failed to power on mac|failed to leave (?:ips|idle) state|leave idle state failed"
+                        r"|(?:status|failed with|error|ret)[:=]? ?-71\b", re.I)
+_USB_DEVICE = re.compile(r"device descriptor read.*error|unable to enumerate|device not accepting address", re.I)
 _USB_NEW = re.compile(r"New USB device found|new (?:high|full|low|super)-speed USB device", re.I)
+_STAMP = re.compile(r"^\[\s*(\d+\.\d+)\]")
+DIP_REPORT = 2 * 3600   # s: how long a voltage drop is shown after it happened
 
 
-def usb_power_warning(text):
-    """Plain-language warning from the kernel log (dmesg) when USB devices lack power, or "".
-    Only problems after the last successfully connected USB device count."""
-    lines = text.splitlines()[-400:]
+def _uptime():
+    try:
+        return float(_read("/proc/uptime").split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def usb_problems(text, now=None):
+    """[{"kind", "title", "text"}] from the kernel log (dmesg), most important first.
+
+    A voltage drop makes the device log in again right after it, so it counts for two hours, also when everything
+    works again. The other messages only count if no device has logged in since. [now]: seconds since boot."""
+    now = _uptime() if now is None else now
+    lines = (text or "").splitlines()
     last_new = max((i for i, l in enumerate(lines) if _USB_NEW.search(l)), default=-1)
     recent = lines[last_new + 1:]
-    if any(_USB_OFF.search(l) for l in recent):
-        return ("Der USB-Anschluss hat sich wegen zu hohem Stromverbrauch abgeschaltet – angeschlossene Netzwerkkarten "
-                "und WLAN-Sticks sind dadurch unsichtbar. Einen USB-Hub mit eigenem Netzteil verwenden und den Hub neu einstecken "
-                "(oder das Gerät neu starten).")
-    if any(_USB_WEAK.search(l) for l in recent):
-        return ("Ein USB-Gerät bekommt zu wenig Strom (USB-Fehler im Kernel-Log). Einen USB-Hub mit eigenem Netzteil "
-                "verwenden oder weniger Geräte gleichzeitig anschließen.")
-    return ""
+    out = []
+    dips = []
+    for l in lines:
+        if _USB_DIP.search(l):
+            m = _STAMP.match(l)
+            age = now - float(m.group(1)) if m and now is not None else 0
+            if 0 <= age <= DIP_REPORT:
+                dips.append(age)
+    hub = "Einen USB-Hub mit eigenem Netzteil oder ein stärkeres Netzteil für das Gerät verwenden."
+    if dips:
+        ago = min(dips)
+        when = "gerade eben" if ago < 90 else f"vor {round(ago / 60)} min" if ago < 5400 else f"vor {round(ago / 3600)} h"
+        out.append({"kind": "power", "title": "USB: Stromeinbruch",
+                    "text": f"Die Spannung am USB-Anschluss ist eingebrochen (zuletzt {when}"
+                            + (f", {len(dips)}×" if len(dips) > 1 else "") + "). Angeschlossene Sticks starten dabei neu. " + hub})
+    elif any(_USB_OFF.search(l) for l in recent):
+        out.append({"kind": "power", "title": "USB: zu wenig Strom",
+                    "text": "Der USB-Anschluss hat sich wegen zu hohem Stromverbrauch abgeschaltet – angeschlossene Netzwerkkarten "
+                            "und WLAN-Sticks sind dadurch unsichtbar. " + hub + " Danach den Hub neu einstecken."})
+    if any(_USB_STICK.search(l) for l in recent if not _USB_DEVICE.search(l)):
+        out.append({"kind": "stick", "title": "WLAN-Stick antwortet nicht",
+                    "text": "Der Treiber bekommt keine Antwort vom Stick (USB-Fehler im Kernel-Log). Das ist meist der Treiber oder ein "
+                            "abgestürzter Stick: aus- und wieder einstecken."
+                            + ("" if out else " Ein Stromeinbruch wurde nicht gemeldet.")})
+    if any(_USB_DEVICE.search(l) for l in recent):
+        out.append({"kind": "device", "title": "USB-Gerät meldet sich nicht an",
+                    "text": "Ein USB-Gerät wird nicht erkannt: anderes Kabel oder anderen Anschluss probieren"
+                            + (", oder es bekommt zu wenig Strom." if not out else ".")})
+    return out
+
+
+def usb_warning(text, now=None):
+    """The most important USB problem as one text, or ""."""
+    return next((f"{p['title']} – {p['text']}" for p in usb_problems(text, now)), "")

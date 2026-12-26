@@ -646,18 +646,20 @@ class WebGuiTest(unittest.TestCase):
     def test_search_and_usb_warning(self):
         """'Neu suchen' runs without errors; a USB power problem is shown on the Netzwerk page."""
         from pocketapd import netinfo
-        orig = netinfo.usb_power_warning
-        netinfo.usb_power_warning = lambda text: "Ein USB-Anschluss wurde wegen zu hohem Strom abgeschaltet."
+        orig = netinfo.usb_problems
+        netinfo.usb_problems = lambda text, now=None: [{"kind": "power", "title": "USB: zu wenig Strom", "text": "Anschluss abgeschaltet."},
+                                                       {"kind": "stick", "title": "WLAN-Stick antwortet nicht", "text": "Aus- und wieder einstecken."}]
         try:
             self.ports_page("phone")
             self.assertTrue(self.b.wait("!!document.querySelector('.warnbox')"), "USB-Warnung fehlt")
             self.assertIn("zu wenig Strom", self.b.js("document.querySelector('.warnbox').textContent"))
+            self.assertIn("WLAN-Stick antwortet nicht", self.b.js("document.querySelectorAll('.warnbox')[1].textContent"))
             self.click("[data-act=reloadPorts]")
             self.assertTrue(self.b.wait("document.querySelectorAll('.pt[data-port]').length >= 3"))
             self.assertEqual(self.squeezed(), [])
             self.assertEqual(self.b.errors, [])
         finally:
-            netinfo.usb_power_warning = orig
+            netinfo.usb_problems = orig
 
     def test_more_back_button(self):
         """Pages behind 'Mehr' have a back button to the list (phone)."""

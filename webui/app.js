@@ -374,8 +374,8 @@ function ports() {
   const st = S.status, running = st?.state === "RUNNING";
   const empty = t => `<div class="pt empty"><span class="dim">${t}</span></div>`;
   let h = (feat("travel") ? netBanner() : "") + sitesCard() + setupBanner(true);
-  if (d.usbWarning) h += `<section class="card banner warnbox"><div class="row">${svg("bolt")}<div class="grow"><b>USB: zu wenig Strom</b>
-    <div class="dim">${esc(d.usbWarning)}</div></div></div></section>`;
+  for (const u of d.usbProblems || []) h += `<section class="card banner warnbox"><div class="row">${svg(u.kind === "power" ? "bolt" : "usb")}<div class="grow"><b>${esc(u.title)}</b>
+    <div class="dim">${esc(u.text)}</div></div></div></section>`;
   const D = S.dev, scanning = S.netBusy || D?.progress >= 0;
   const own = new Set(D?.self?.ips || []), found = (D?.hosts || []).filter(x => !own.has(x.ip)).length;
   h += `<section class="card flowcard"><div class="row searchrow">${svg("radar", `sm ${scanning ? "spin" : ""}`)}<span class="grow dim small">${scanning
@@ -1078,7 +1078,7 @@ function hwView() {
   const memUsed = m.total ? 100 * (1 - m.available / m.total) : 0;
   let out = "";
   const warn = [];
-  if (h.usbWarning) warn.push(h.usbWarning);
+  for (const u of h.usbProblems || []) warn.push(`${u.title}: ${u.text}`);
   if (temp && temp.c >= 80) warn.push(`Sehr warm: ${temp.c} °C – Kühlung oder Gehäuse prüfen.`);
   if (h.rpi?.underVoltage) warn.push("Unterspannung: Netzteil zu schwach.");
   else if (h.rpi?.underVoltageSinceBoot) warn.push("Seit dem Start gab es Unterspannung (Netzteil zu schwach).");

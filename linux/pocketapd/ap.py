@@ -936,7 +936,7 @@ class AccessPoint:
     def wifi_hint(self):
         """Plain-language cause of a Wi-Fi failure from the kernel log (USB sticks without enough power)."""
         try:
-            return netinfo.usb_power_warning(self.r.run(["dmesg"])[1])
+            return netinfo.usb_warning(self.r.run(["dmesg"])[1])
         except Exception:
             return ""
 

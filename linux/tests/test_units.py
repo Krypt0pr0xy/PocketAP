@@ -346,22 +346,53 @@ class DiscoveryParseTest(unittest.TestCase):
         self.assertEqual(dc.ptr_answer(ans), "truenas.local")
 
 
-class UsbPowerTest(unittest.TestCase):
-    """Kernel-log hints shown on the Netzwerk page and as access-point error."""
+class UsbProblemTest(unittest.TestCase):
+    """Kernel-log hints on the Netzwerk page: voltage drop and silent stick are different things."""
+    DIP = "[ 9000.100000] musb-hdrc musb-hdrc.1: VBUS_ERROR in a_host (88, <AValid), retry #1, port1 00000507\n"
+    NEW = "[ 9003.000000] usb 1-1: new high-speed USB device number 5 using musb-hdrc\n" \
+          "[ 9003.200000] usb 1-1: New USB device found, idVendor=2357, idProduct=012d, bcdDevice= 2.10\n"
+    STICK = "[ 9100.000000] rtw88_8822bu 1-1:1.0: failed to leave ips state\n"
+
+    def kinds(self, log, now=9200):
+        return [p["kind"] for p in netinfo.usb_problems(log, now)]
+
+    def test_dip_is_reported_although_the_stick_is_back(self):
+        p = netinfo.usb_problems(self.DIP + self.NEW, 9600)
+        self.assertEqual([x["kind"] for x in p], ["power"])
+        self.assertIn("vor 10 min", p[0]["text"])
+        p = netinfo.usb_problems(self.DIP + self.DIP.replace("9000", "9001") + self.NEW, 9010)
+        self.assertIn("gerade eben, 2×", p[0]["text"])
+
+    def test_old_dip_is_forgotten(self):
+        self.assertEqual(self.kinds(self.DIP + self.NEW, 9000 + 3 * 3600), [])
+
+    def test_silent_stick_is_not_called_a_power_problem(self):
+        for line in (self.STICK, "[9100.0] rtw88_8822bu 1-1:1.0: mac power on failed\n",
+                     "[9100.0] rtw88_8822bu 1-1:1.0: read register 0x1 failed, status: -71\n",
+                     "[9100.0] rtw88_8822bu 1-1:1.0: write register 0xc4 failed with -71\n"):
+            p = netinfo.usb_problems(self.NEW + line, 9200)
+            self.assertEqual([x["kind"] for x in p], ["stick"], line)
+            self.assertNotIn("zu wenig Strom", p[0]["title"] + p[0]["text"])
+            self.assertIn("Stromeinbruch wurde nicht gemeldet", p[0]["text"])
+
+    def test_both_at_once(self):
+        self.assertEqual(self.kinds(self.DIP + self.NEW + self.STICK), ["power", "stick"])
 
     def test_port_switched_off(self):
-        log = "[1.0] usb 1-1: new high-speed USB device number 2 using musb-hdrc\n" \
-              "[9.0] musb-hdrc musb-hdrc.1: VBUS_ERROR in a_suspend (88, <AValid), retry #0, port1 00000507\n"
-        self.assertIn("abgeschaltet", netinfo.usb_power_warning(log))
+        log = self.NEW + "[ 9050.0] musb-hdrc musb-hdrc.1: VBUS_ERROR in a_suspend (88, <AValid), retry #0, port1 00000507\n"
+        self.assertEqual(self.kinds(log), ["power"])
+        self.assertIn("abgeschaltet", netinfo.usb_warning(log, 9200))
+        self.assertEqual(self.kinds("[ 5.0] musb-hdrc musb-hdrc.1: VBUS_ERROR in a_idle (80, <SessEnd), retry #3\n" + self.NEW), [], "beim Start ohne Gerät")
 
-    def test_weak_device(self):
-        log = "[5.0] rtw_8822bu 1-1.4:1.0: mac power on failed\n"
-        self.assertIn("zu wenig Strom", netinfo.usb_power_warning(log))
+    def test_device_does_not_log_in(self):
+        self.assertEqual(self.kinds("[9100.0] usb 1-1: device descriptor read/64, error -71\n"), ["device"])
 
     def test_fixed_after_replug(self):
-        log = "[9.0] rtw_8822bu 1-1.4:1.0: mac power on failed\n[20.0] usb 1-1.4: new high-speed USB device number 9 using musb-hdrc\n"
-        self.assertEqual(netinfo.usb_power_warning(log), "")
-        self.assertEqual(netinfo.usb_power_warning(""), "")
+        self.assertEqual(self.kinds(self.STICK + self.NEW.replace("9003", "9150")), [])
+        self.assertEqual(netinfo.usb_warning(""), "")
+
+    def test_harmless_numbers(self):
+        self.assertEqual(self.kinds("[1.0] foo: error -7100\n[2.0] rtw88_8822bu 1-1:1.0: Firmware version 27.2.0\n"), [])
 
 
 class DiscoveryMemoryTest(unittest.TestCase):
