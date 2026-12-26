@@ -92,6 +92,18 @@ Eigener Server mit eigener Sitzung (Cookie `pachat`). Er liefert `chat.html` und
 
 Chat-Konten (`chatOnly` in `GET /api/users`) werden im Haupt-GUI mit `403` abgewiesen und bekommen kein Samba-Konto.
 
+### Betriebsart WLAN → USB und Anmeldeseite (Linux)
+
+Einstellungen: `mode` (`"normal"` | `"tether"`), `lowPower` (true). `GET /api/status` liefert dazu `mode`, `usbInternet` (der PC am
+USB-Kabel bekommt Gateway und DNS), `net` (`state`, `portal`, `ssid`) und `wifi` = `{"state","text","ssid","iface"}` mit `state`:
+`none` (kein Stick) · `setup` (kein WLAN gewählt) · `search` · `password` · `connected` · `captive` · `online` · `stuck` (neu einstecken).
+
+| Methode | Pfad | Inhalt |
+|---|---|---|
+| POST | `/api/wifi/connect` | `{"ssid","psk"?}`: WLAN speichern, bevorzugen und verbinden (nur `mode` = `tether`; ohne `psk` das gespeicherte) |
+| POST | `/api/login/page` | „Jetzt anmelden“: Gateway für den PC am USB-Kabel 10 Minuten freigeben |
+| GET | `/api/login/page` | `{"url","ready","state"}`; `ready` = dieses Gerät hat das Gateway übernommen |
+
 ### Update aus Datei und lokaler Socket (Linux)
 
 | Methode | Pfad | Inhalt |

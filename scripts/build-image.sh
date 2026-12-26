@@ -33,8 +33,7 @@ dd if="$OUT" of="$WORK/root.ext4" bs=$SEC skip=$START count=$SIZE status=none
 cat > "$WORK/pocketap-firstboot.service" <<'EOF'
 [Unit]
 Description=PocketAP installieren (erster Start)
-Wants=network-online.target
-After=network-online.target
+After=network.target
 ConditionPathExists=/opt/pocketap-image/PocketAP.deb
 
 [Service]

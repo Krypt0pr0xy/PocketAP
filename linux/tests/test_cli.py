@@ -135,7 +135,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.dm.state, "RUNNING")
 
     # ------------------------------------------------------------ Wi-Fi
-    def links(self, ssid, after=1.0):
+    def links(self, ssid, after=1.0, iface="wlan1"):
         """The simulated stick is connected a moment after the command."""
         orig = self.dm.ports
         t0 = []
@@ -143,7 +143,7 @@ class CliTest(unittest.TestCase):
         def ports():
             ps = orig()
             for p in ps:
-                if p["name"] == "wlan1" and p["role"] == "sta":
+                if p["name"] == iface and p["role"] == "sta":
                     t0.append(time.time())
                     if time.time() - t0[0] > after:
                         p["link"] = {"ssid": ssid, "signal": -50}
@@ -181,6 +181,29 @@ class CliTest(unittest.TestCase):
     def test_own_wlan_is_not_cut_without_asking(self):
         self.run_("wifi", "connect", "Hotel", "--iface", "wlan0", inp=PW + "\n", code=2)
         self.assertEqual(self.dm.s["ifaceRoles"]["wlan0"]["role"], "ap")
+
+    def test_mode_tether(self):
+        self.assertEqual(self.js("mode")["mode"], "normal")
+        self.assertEqual(self.js("mode", "tether"), {"mode": "tether", "lowPower": True})
+        self.assertEqual([n.iface for n in self.dm.ap.nets], ["usb0"])
+        self.assertIn("keine – verbinden mit", self.run_("mode"))
+        out = self.run_("status")
+        self.assertIn("kein WLAN gewählt", out)
+        self.assertIn("noch kein Internet", out)
+        # connect: the simulated wpa_supplicant is connected at once
+        self.r.answers[f"wpa_cli -p {self.d}/run/wpa -i wlan0 status"] = (0, "ssid=Hotel\nwpa_state=COMPLETED\n")
+        self.links("Hotel", iface="wlan0")
+        d = self.js("wifi", "connect", "Hotel", inp=PW + "\n")
+        self.assertTrue(d["connected"])
+        self.assertEqual(self.dm.s["knownWifis"], [{"ssid": "Hotel", "psk": PW}])
+        self.assertEqual(self.dm.s["ifaceRoles"], ROLES, "gespeicherte Rollen unverändert")
+        self.assertNotIn(PW, "\n".join(self.dm.logs))
+        for c in (["role", "eth1", "lan"], ["wifi", "disconnect"]):
+            self.assertIn("mode normal", self.js(*c, code=2)["error"])
+        self.assertFalse(self.js("mode", "--low-power", "off")["lowPower"])
+        self.run_("mode", "normal")
+        self.assertEqual(self.dm.ap.iface, "wlan0")
+        self.run_("mode", "quatsch", code=2)
 
     def test_login_page(self):
         self.assertIn("Keine Anmeldung", self.run_("login"))

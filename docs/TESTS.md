@@ -120,6 +120,12 @@ Datei, ältere Version, kein privater Schlüssel im Repository. Kommandozeile: d
 Socket, jede Seite des Web-GUI, Exit-Codes, unsichtbare Eingabe an einem echten Terminal (pty), keine Passwörter in Ausgabe und Log,
 `logs -f`, Zugriff nur für root, Betrieb bei belegtem Web-Port. Ein Test meldet neue API-Funktionen, die dem Befehl fehlen.
 
+### 1.3e WLAN → USB (`tests/test_tether.py`, `tests/test_tether_real.py`)
+
+Rollen, Vorrang, Strom sparen, Stick unter jedem Namen, alle Zustände, hängender Stick, Gateway-Freigabe, Anmeldung; mit echtem dnsmasq,
+nft und DHCP-Client in getrennten Netzen: DHCP-Optionen, IPv6-Router, Erreichbarkeit von 192.168.7.2 bei Absturz und Neustart. Der
+Gesamttest baut PC, Board und fremdes WLAN mit Anmeldeseite nach (nur der Funk ist ersetzt) und verändert den Testrechner nicht.
+
 ### 1.3a Mesh mit echtem Reticulum (`linux/tests/test_mesh.py`)
 
 Braucht `rns` und `lxmf` (Build-Server: dieselben Wheels wie im Paket, `pip install --no-deps linux/build/cache/*.whl`).
@@ -161,6 +167,10 @@ IPv6, Web-Server (Sitzungen, Rollen, Pfade), Proxy, rtl_tcp, Sperrliste.
 | 17 | HTTPS-Port 8443 | Browser zeigt den Fingerabdruck wie im GUI |
 | 18 | LEDs / Taster | USR1–3 zeigen Internet, WLAN, VPN; kurzer Druck öffnet das Notfall-WLAN |
 | 18a | Offenes WLAN als Uplink, Unterwegs → Netzwerk-Sicherheit | Stufe 3–4, VPN „nötig“, Web-GUI aus dem fremden Netz gesperrt |
+| 18b | WLAN → USB: Kaltstart mit gestecktem Stick | Laptop hat ohne Eingriff Internet (bei Anmeldeseite nach der Bestätigung) |
+| 18c | Stick im Betrieb ab- und anstecken | kommt von selbst zurück |
+| 18d | Kein WLAN in Reichweite | Internet des Laptops über andere Wege bleibt ungestört |
+| 18e | 60 Minuten unter Last | kein Eingriff nötig |
 | 19 | Sicherung herunterladen, Werkseinstellung, Sicherung einspielen | alles wieder wie vorher |
 
 Bekannt: Der USB-Port des BeagleBone liefert wenig Strom. WLAN-Sticks (z. B. RTL8812BU) und mehrere Adapter

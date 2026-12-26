@@ -138,6 +138,29 @@ Fertiges SD-Karten-Image (experimentell): `scripts/build-image.sh raspios-lite.i
 in ein Debian- oder Raspberry-Pi-OS-Image; beim ersten Start mit Internet (Ethernet/USB) installiert es sich selbst.
 Ausprobieren ohne Systemänderungen: `pocketapd --demo --port 8080 --config /tmp/pa.json --state /tmp/pa --run /tmp/pa-run`.
 
+### WLAN → USB: Internet für den Laptop (Plug and Play)
+
+Board per USB an den Laptop, WLAN-Stick direkt ans Board, fertig: Das Board verbindet sich mit einem bekannten WLAN und gibt dem
+Laptop über das USB-Kabel Internet. Kein Netzteil, keine Handarbeit nach dem Einstecken.
+
+```bash
+sudo pocketap mode tether                 # einmal einschalten, bleibt nach Neustart und Stromausfall
+sudo pocketap wifi connect WIFIonICE      # WLAN merken (Vorrang = zuletzt verbunden); weitere mit „wifi add“
+sudo pocketap status                      # sucht, verbunden, Anmeldung nötig, online, Passwort falsch, Stick hängt …
+```
+
+Oder im Web-GUI: *Netzwerk → Betriebsart → WLAN → USB* (`http://192.168.7.2`).
+
+- **Der Laptop bleibt ungestört:** Er bekommt Gateway und DNS erst, wenn das Board wirklich online ist, und verliert sie wieder, wenn
+  das WLAN länger als etwa 30 s weg ist. Dabei geht der USB-Anschluss kurz (2 s) aus, damit der Laptop es sofort merkt – ausser es
+  ist gerade eine SSH-Verbindung offen, dann dauert es bis zu 1 Minute.
+- **WLAN mit Anmeldeseite** (Bahn, Hotel): Das Web-GUI zeigt auf jeder Seite „Anmeldung nötig“. *Jetzt anmelden* gibt dem Laptop das
+  Gateway und öffnet dann `http://neverssl.com`, das zur Anmeldeseite führt. Bestätigen musst du selbst. Im Terminal: `pocketap login`.
+- **Strom sparen** (Standard, für Strom nur vom Laptop): 2,4 GHz mit schmalen Kanälen, 10 dBm, Prozessortakt „powersave“,
+  Netzwerkbuchse ohne Kabel aus. Mit eigenem Netzteil ausschalten: `pocketap mode --low-power off`.
+- **„Stick hängt – bitte neu einstecken“:** Der Treiber kann den Stick nicht mehr starten. PocketAP fasst ihn dann nicht weiter an.
+- Den Stick direkt ans Board stecken. An einem Hub ohne eigenes Netzteil bricht die Spannung ein.
+
 ### Bedienung im Terminal: `pocketap`
 
 Alle Funktionen des Web-GUI gehen auch auf der Kommandozeile – über SSH oder die serielle Konsole, auch wenn das Web-GUI
@@ -150,6 +173,8 @@ sudo pocketap role eth1 lan               # wan | lan | ap | sta | off | auto
 sudo pocketap wifi scan
 sudo pocketap wifi connect "Hotel Gast"   # fragt das Passwort unsichtbar ab
 sudo pocketap wifi disconnect
+sudo pocketap mode tether                 # Betriebsart: normal | tether (WLAN → USB)
+sudo pocketap login                       # WLAN mit Anmeldeseite
 sudo pocketap start                       # startet auch den Dienst, wenn er nicht läuft
 sudo pocketap stop
 sudo pocketap logs -f                     # laufende Meldungen, Ende mit Strg+C

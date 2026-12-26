@@ -53,6 +53,12 @@ Benutzerkonten sehen nur Dateien und Mesh, Freigabe-Benutzer nur Dateien – ohn
 - **USB**: Warnung „zu wenig Strom“, wenn der Kernel einen abgeschalteten USB-Anschluss oder ein unterversorgtes Gerät meldet; Liste der angeschlossenen USB-Geräte (steht ein Gerät dort, aber nicht oben, fehlt Treiber/Firmware).
 - Android: das System legt die Rollen fest; die Seite zeigt Schnittstellen und USB-Geräte.
 
+### Betriebsart WLAN → USB und Anmeldeseite
+
+| Betriebsart | Hinweis bei WLAN mit Anmeldeseite (auf jeder Seite) |
+|---|---|
+| ![](menus/web_tether_phone.png) | ![](menus/web_login_phone.png) |
+
 ### Einrichtung (Standort-Assistent)
 
 | Handy | Desktop |

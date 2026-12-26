@@ -98,6 +98,7 @@ sequenceDiagram
 | `travel.py` | Internet-/Captive-Portal-Check, Uhrzeit und Zeitzone, bekannte WLANs mit Wechsel, MAC-Klonen, Benachrichtigungen |
 | `extras.py` | VPN (WireGuard, OpenVPN), Tailscale/ZeroTier, DNS über TLS (stubby), Tor, UPnP, QoS (cake), Routen-Metriken, Datenverbrauch und Geräte-Regeln, LEDs/Taster, HTTPS-Zertifikat, Sicherung/Reset |
 | `netcheck.py` | Netzwerk-Sicherheit des Uplinks (WLAN, Fake-Hotspot, ARP, DNS mit eigenem kleinen Resolver, HTTPS-Zertifikate, IPv6-Router), Risiko-Stufe, Sperre im fremden Netz |
+| `tether.py` | Betriebsart WLAN → USB: Rollen über den gespeicherten (`effective()`), Gateway-Freigabe, Zustand des Sticks, Strom sparen |
 | `cli.py` | Befehl `pocketap`: gleiche API wie das Web-GUI über den lokalen Socket (`web.ControlServer`) |
 | `debsign.py` | Ed25519-Signatur in der `.deb` (vierter ar-Teil `_pocketapsig` über alle Bytes davor); öffentlicher Schlüssel im Code, privater nur auf dem Build-Server |
 | `wifiowner.py` | Während PocketAP einen WLAN-Stick benutzt, sind iwd und `wpa_supplicant@…` angehalten, danach wieder wie vorher |
@@ -124,6 +125,10 @@ Im Web-GUI liegen die Seiten Unterwegs/Regeln/System in `webui/router.js`, die e
 Umschalten ohne Neustart (`Daemon.switch`): Bei neuen Rollen oder WLAN-Einstellungen gibt `ap.release` nur die nicht mehr
 benutzten Anschlüsse frei, `ap.start(switch=True)` ändert nur, was anders ist: unveränderte Adressen, hostapd, dnsmasq,
 Samba und WLAN-Client laufen weiter, die Firewall wird in einem Schritt ersetzt. Klappt das nicht, normaler Neustart.
+
+Gateway für den PC am USB-Kabel (`ap.gate`): `watch_gate` öffnet nur bei `online` (oder 10 Minuten nach „Jetzt anmelden“) und nur, wenn
+die Firewall-Regeln wirklich geladen sind. Geschlossen schickt dnsmasq weder Router noch DNS (auch IPv6: Router-Lebensdauer 0). Lease
+2 Minuten; beim Wechsel geht `usb0` für 2 s auf „down“, das meldet der USB-Gadget-Treiber dem PC als gezogenes Kabel.
 
 USB-Gadget (BeagleBone `usb0`): Die Adresse wird beim Stoppen nicht gelöscht, der Anschluss nie an NetworkManager übergeben
 (ausser er hatte dort ein eigenes Profil), und nach der Rückgabe an systemd-networkd wird geprüft, dass wieder eine Adresse da ist.
