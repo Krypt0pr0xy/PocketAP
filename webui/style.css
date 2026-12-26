@@ -454,3 +454,9 @@ label.btn input[type=file] { display: none; }
 .pw .eye:hover, .pw .eye[aria-pressed=true] { color: var(--accent); }
 .pw .eye:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; border-radius: 10px; }
 input::-ms-reveal, input::-ms-clear { display: none; } /* Edge has its own eye: only one */
+
+/* WLAN with a login page: notice above every page */
+.loginbar { display: flex; gap: 12px; align-items: flex-start; margin: 10px 12px 0; padding: 14px 16px; border-radius: var(--rL); border: 2px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 18%, var(--s1)); color: var(--text); }
+.loginbar .row { margin-top: 10px; align-items: center; }
+.loginbar .sel { user-select: all; }

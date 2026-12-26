@@ -3,7 +3,7 @@
 import { PALETTES } from "./themes.js";
 import { svg } from "./icons.js";
 import { Graph, guessType, devName, TYPES, groupColor } from "./netmap.js";
-import { initRouter, travelView, rulesView, systemView, routerAct, routerChange, routerSubmit, netBanner } from "./router.js";
+import { initRouter, travelView, rulesView, systemView, routerAct, routerChange, routerSubmit, netBanner, loginBar } from "./router.js";
 import { lang, setLang, translate } from "./i18n.js";
 
 // ------------------------------------------------------------------ state, helpers
@@ -151,7 +151,7 @@ function overview() {
   let h = `<section class="card hero ${cls}"><div class="hero-main">
       <div class="pulse ${cls}"></div>
       <div class="grow"><div class="dim">Status</div><div class="big">${txt}</div>
-        <div class="small ${st.upstream === "offline" ? "warn" : "dim"}">${svg(st.upstream === "offline" ? "unlink" : "globe", "sm")} Internet: ${esc(st.upstream)}</div></div>
+        <div class="small ${st.upstream === "offline" ? "warn" : "dim"}">${svg(st.upstream === "offline" ? "unlink" : "globe", "sm")} Internet: ${esc(st.upstream)}${{ online: ` · <span class="good" id="netState">online</span>`, captive: ` · <span class="warn" id="netState">Anmeldung nötig</span>`, offline: st.upstream === "offline" ? "" : ` · <span class="warn" id="netState">kein Internet</span>` }[st.net?.state] || ""}</div></div>
       ${run ? `<button class="btn danger" data-act="stop">${svg("power", "sm")} Stoppen</button>` : `<button class="btn" data-act="start">${svg("power", "sm")} Starten</button>`}
     </div>
     ${st.error ? `<div class="bad small" style="margin-top:8px">${esc(st.error)}</div>` : ""}
@@ -1198,7 +1198,7 @@ function render() {
       ${isAdmin() && S.status ? `<span class="spill ${stCls}" title="${esc(S.status.upstream || "")}"><i></i>${esc(stTxt)}</span>` : ""}
       <button class="icon" data-act="settings" title="Einstellungen">${svg("gear")}</button>
       ${isAdmin() && isRunning() ? `<button class="icon" data-act="stop" title="Stoppen" style="color:var(--bad)">${svg("power")}</button>` : ""}
-    </header><main class="${mainCls}">${view}</main></div>
+    </header>${isAdmin() && feat("travel") ? loginBar() : ""}<main class="${mainCls}">${view}</main></div>
     ${tabs.length > 1 ? `<nav class="bottom"><div class="wrap">${navItems("bn")}</div></nav>` : ""}</div>
     ${typeof S.dialog === "function" ? S.dialog() : S.dialog || ""}`;
   // keep opened <details> (USB devices, technical details) open across the refresh

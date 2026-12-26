@@ -3,6 +3,7 @@ MAC cloning. Mixed into the Daemon (uses self.s, self.r, self.log, self.ap, self
 import email.utils
 import hashlib
 import http.client
+import ipaddress
 import re
 import socket
 import threading
@@ -13,8 +14,10 @@ import urllib.request
 
 from . import ap, netcheck, netinfo
 
+LOGIN_URL = "http://neverssl.com"   # never https: a login page can only step in front of an unencrypted one
+NEVERSSL = LOGIN_URL + "/"
 CHECK_URL = "http://connectivitycheck.gstatic.com/generate_204"
-CHECK_URLS = (CHECK_URL, "http://www.msftconnecttest.com/connecttest.txt")
+CHECK_URLS = (NEVERSSL, CHECK_URL, "http://www.msftconnecttest.com/connecttest.txt")
 MAC_RE = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 TZ_RE = re.compile(r"[A-Za-z]+(?:[/_+-][A-Za-z0-9_+-]+)*")
 
@@ -85,12 +88,25 @@ def internet_check(opener=None, timeout=6):
             code, headers, body = e.code, e.headers, b""
         except Exception:
             continue
+        if code >= 500:
+            continue   # the server has a problem, that says nothing about the WLAN
         date = _date(headers.get("Date"))
+        if url == NEVERSSL:
+            host = urllib.parse.urlsplit(headers.get("Location") or "").hostname or ""
+            if 300 <= code < 400 and (host == "neverssl.com" or host.endswith(".neverssl.com")) or code == 200 and b"neverssl" in body.lower():
+                return "online", "", date
         if url == CHECK_URL and code == 204 or url != CHECK_URL and code == 200 and body.strip() == b"Microsoft Connect Test":
             return "online", "", date
         portal = headers.get("Location") or _meta_refresh(body) or url
         return "captive", portal, date
     return "offline", "", None
+
+
+def ip_in(ip, network):
+    try:
+        return ipaddress.ip_address(ip.split("%")[0]) in network
+    except ValueError:
+        return False
 
 
 def _date(v):
@@ -194,11 +210,55 @@ class TravelMixin:
                                "captive": "WLAN verlangt eine Anmeldung"}[state])
         else:
             self.net.update(checked=now, portal=portal)
+        self.net["ssid"] = self.client_ssid() if state != "offline" else ""
         if date and state != "offline":
             self.set_clock(date, "Internet")
         if state != before:
             self._rules_t = 0.0   # DNS servers and firewall now, not in a minute
         return state
+
+    def client_ssid(self):
+        """Name of the WLAN PocketAP is connected to, or ""."""
+        for n, e in self.sta.active.items():
+            if e.get("up"):
+                return e["now"]
+        for n, *_ in ap.stas_of(self.effective()):
+            code, out = self.r.run(["iw", "dev", n, "link"])
+            m = re.search(r"SSID: (.*)", out or "") if code == 0 else None
+            if m:
+                return m.group(1).strip()
+        return ""
+
+    # ------------------------------------------------------------ login page of the WLAN
+    LOGIN_TIME = 600     # s the PC on the USB cable gets the router for logging in
+    _login_at = 0.0      # when the user pressed "Jetzt anmelden" (monotonic)
+
+    def login_start(self):
+        """The user wants to log in: the PC on the USB cable needs PocketAP as its router for that. Nothing is
+        confirmed automatically, the terms of the WLAN are accepted by the user."""
+        self._login_at = time.monotonic()
+        self.login_until = self._login_at + self.LOGIN_TIME
+        self._net_check = 0.0
+        return {"url": LOGIN_URL, "ready": False}
+
+    def login_ready(self, ip):
+        """Can the device [ip] open the login page now? A PC on the USB cable only after it has renewed its lease with
+        the router in it (dnsmasq writes the end of the lease); a device that has a fixed address is not in the list."""
+        if self.net["state"] == "online":
+            return True
+        usb = next((n for n in self.ap.nets if n.usb and ip_in(ip, n.network)), None)
+        if not usb:
+            return True      # own WLAN, LAN: they always have the router
+        if not self.ap.gate:
+            return False
+        since = time.monotonic() - self.ap.gate_at
+        if since > ap.USB_LEASE / 2 + 15:
+            return True      # by now every PC has asked
+        for l in (self.r.read(f"{self.rundir}/dnsmasq.leases") or "").splitlines():
+            f = l.split()
+            if len(f) > 2 and f[2] == ip and f[0].isdigit():
+                return int(f[0]) - ap.USB_LEASE >= time.time() - since - 1
+        return since > 8
 
     def net_wait(self):
         """s until the next check: often while something is about to change."""

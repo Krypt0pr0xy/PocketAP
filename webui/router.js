@@ -17,15 +17,45 @@ const tool = (pkg, what) => {
 };
 
 // ------------------------------------------------------------------ status banner (Start + Netzwerk)
+// The address must stay http: a login page can only step in front of an unencrypted page.
+const LOGIN_URL = "http://neverssl.com";
+
+/** WLAN with a login page: a notice above every page until PocketAP is online. */
+export function loginBar() {
+  const n = C.S.status?.net, L = C.S.login;
+  if (n?.state !== "captive" || C.S.status.state !== "RUNNING") { C.S.login = null; return ""; }
+  const name = n.ssid ? ` ‚${n.ssid}‘` : "";
+  const open = `<a class="btn" id="loginLink" href="${LOGIN_URL}" target="_blank" rel="noopener">Anmeldeseite öffnen</a>`;
+  return `<section class="loginbar" role="alert"><span class="pico">${C.svg("lock")}</span><div class="grow">
+    <b>Anmeldung im WLAN${C.esc(name)} nötig.</b> <span>Öffne ${LOGIN_URL} und bestätige dort die Nutzung. Danach hast du Internet.</span>
+    <div class="row wrap">${!L ? `<button class="btn" data-act="loginNow">Jetzt anmelden</button>` : L === "wait" ? `<button class="btn" disabled>Einen Moment …</button>` : open}
+      <span class="mono sel" id="loginUrl">${LOGIN_URL}</span><button class="icon" data-copy="${LOGIN_URL}" title="Adresse kopieren">${C.svg("copy")}</button>
+      <button class="btn text" data-act="rNetCheck">Neu prüfen</button></div>
+    ${L === "wait" ? `<div class="small">Dieser Computer übernimmt gerade die Verbindung von PocketAP (bis zu 1 Minute), dann öffnet sich die Seite.</div>` : ""}
+    ${L === "blocked" ? `<div class="small">Der Browser hat das Fenster blockiert – auf den Knopf klicken.</div>` : ""}</div></section>`;
+}
+
+/** PocketAP gives this computer the router first (a PC on the USB cable has none before), then the page opens. */
+async function loginNow() {
+  const S = C.S, sleep = ms => new Promise(r => setTimeout(r, ms));
+  S.login = "wait"; C.render();
+  try { await C.api("POST", "/api/login/page"); } catch (e) { S.login = null; C.toast(e.message); C.render(); return; }
+  let ready = false;
+  for (const end = Date.now() + 100000; Date.now() < end && S.login === "wait";) {
+    // the USB network goes off for two seconds meanwhile: errors are normal
+    try { const r = await Promise.race([C.api("GET", "/api/login/page"), sleep(4000).then(() => ({}))]); if (r.ready) { ready = true; break; } } catch { /* try again */ }
+    await sleep(1000);
+  }
+  if (S.login !== "wait") return;
+  const w = window.open(LOGIN_URL, "_blank");
+  if (w) { try { w.opener = null; } catch { /* other origin */ } }
+  S.login = w ? "open" : "blocked"; C.render();
+}
+
 export function netBanner() {
   const n = C.S.status?.net;
   if (!n || C.S.status.state !== "RUNNING") return "";
-  if (n.state === "captive") {
-    return `<section class="card banner warn"><div class="row"><span class="pico">${C.svg("lock")}</span>
-      <div class="grow"><b>Das WLAN verlangt eine Anmeldung</b><div class="small">Hotel- oder Flughafen-WLAN: öffne die Login-Seite, melde dich an – danach haben alle Geräte Internet.</div></div></div>
-      <div class="row wrap" style="margin-top:10px"><a class="btn" href="${C.esc(n.portal || "http://neverssl.com")}" target="_blank" rel="noopener">Login-Seite öffnen</a>
-      <button class="btn text" data-act="rNetCheck">Neu prüfen</button></div></section>`;
-  }
+  if (n.state === "captive") return "";   // loginBar, on every page
   const nc = C.S.status?.netcheck;
   if (nc?.stage >= 3 && C.S.tab !== "travel") {
     return `<section class="card banner ${nc.stage >= 4 ? "bad" : "warn"}"><div class="row"><span class="pico">${C.svg("shield")}</span>
@@ -312,6 +342,7 @@ async function save(values) {
 export async function routerAct(act, t) {
   const S = C.S, s = S.settings;
   switch (act) {
+    case "loginNow": await loginNow(); return true;
     case "rNetCheck": C.toast("Prüfe Internet …"); try { S.status.net = await C.api("POST", "/api/internet/check"); } catch (e) { C.toast(e.message); } C.render(); return true;
     case "rNcRun":
       S.ncBusy = true; C.render();

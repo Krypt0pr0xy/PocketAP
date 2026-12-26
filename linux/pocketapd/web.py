@@ -19,7 +19,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, discover, hwinfo, netinfo, scan, settings
+from . import VERSION, discover, hwinfo, netinfo, scan, settings, travel
 
 SESSION_TTL = 7 * 24 * 3600
 
@@ -695,6 +695,16 @@ class Handler(BaseHTTPRequestHandler):
         self.d._net_check = 0
         self.d.watch_internet()
         return self.d.net
+
+    def api_post_login_page(self):
+        """The user pressed "Jetzt anmelden": the PC on the USB cable gets the router (10 minutes)."""
+        self._need("admin")
+        return self.d.login_start()
+
+    def api_get_login_page(self):
+        """{"ready"}: this device can open the login page now."""
+        self._need("admin")
+        return {"url": travel.LOGIN_URL, "ready": self.d.login_ready(self._client_ip()) if not self.server.control else self.d.ap.gate, "state": self.d.net["state"]}
 
     def api_get_netcheck(self):
         self._need("admin")

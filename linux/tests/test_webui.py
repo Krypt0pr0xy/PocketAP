@@ -336,15 +336,52 @@ class WebGuiTest(unittest.TestCase):
         self.click("[data-act=rWifiDel][data-i='0']")
         self.assertEqual([w["ssid"] for w in self.d.s["knownWifis"]], ["Hotel Lobby"])
         self.assertIn("Uhrzeit von PocketAP", b.js("document.querySelector('main').innerText"))
-        # hotel WLAN with a login page
-        self.d.net = {"state": "captive", "portal": "http://login.hotel.example/", "checked": time.time(), "since": time.time()}
-        b.call("Page.reload")
-        self.assertTrue(b.wait("!!document.querySelector('.banner a[href=\"http://login.hotel.example/\"]')"), "Login-Banner fehlt")
-        b.screenshot(os.path.join(self.out, "web_travel_captive_phone.png"))
-        self.tab("overview")
-        self.assertTrue(b.wait("document.querySelector('main').innerText.includes('verlangt eine Anmeldung')"), "Banner auf Start fehlt")
-        self.d.net = {"state": "online", "portal": "", "checked": time.time(), "since": time.time()}
         self.assertEqual(b.errors, [])
+
+    def test_login_page_notice(self):
+        """WLAN with a login page: notice on every page, "Jetzt anmelden" opens the page only when this computer has the
+        router, blocked window -> link, gone by itself when online, back when the login has run out."""
+        b, d = self.b, self.d
+        captive = {"state": "captive", "portal": "https://login.wifionice.de/", "checked": time.time(), "since": time.time(), "ssid": "WIFIonICE"}
+        ready = []
+        d.login_ready = lambda ip: bool(ready)
+        try:
+            for view in ("phone", "desktop"):
+                self.view = view
+                d.net, d.login_until = dict(captive), 0
+                ready.clear()
+                self.open(view)
+                self.assertTrue(b.wait("!!document.querySelector('.loginbar')"), "Hinweis fehlt")
+                text = b.js("document.querySelector('.loginbar').innerText").replace("\n", " ")
+                self.assertIn("Anmeldung im WLAN ‚WIFIonICE‘ nötig. Öffne http://neverssl.com und bestätige dort die Nutzung. Danach hast du Internet.", text)
+                for tab in ("ports", "map", "files", "security", "travel", "rules", "system", "log", "overview"):
+                    self.tab(tab)
+                    self.assertTrue(b.js("!!document.querySelector('.loginbar')"), f"fehlt auf {tab}")
+                    self.assertFalse(b.js("document.documentElement.scrollWidth > innerWidth + 1"), tab)
+                self.assertEqual(b.js("document.querySelector('#loginUrl').textContent"), "http://neverssl.com")
+                b.screenshot(os.path.join(self.out, f"web_login_{view}.png"))
+                blocked = view == "phone"
+                b.js(f"window.__op = []; window.open = u => {{ window.__op.push(u); return {'null' if blocked else '{}'}; }}; 1")
+                self.click("[data-act=loginNow]")
+                time.sleep(2)
+                self.assertEqual(b.js("window.__op.length"), 0, "zu früh geöffnet")
+                self.assertGreater(d.login_until, time.monotonic(), "Gateway nicht freigegeben")
+                self.assertIn("übernimmt", b.js("document.querySelector('.loginbar').innerText"))
+                ready.append(1)
+                self.assertTrue(b.wait("window.__op.length === 1", 10))
+                self.assertEqual(b.js("window.__op[0]"), "http://neverssl.com")
+                self.assertTrue(b.wait("!!document.querySelector('#loginLink')"))
+                self.assertEqual(b.js("document.querySelector('#loginLink').getAttribute('href')"), "http://neverssl.com")
+                self.assertEqual("blockiert" in b.js("document.querySelector('.loginbar').innerText"), blocked)
+                d.net = {"state": "online", "portal": "", "checked": time.time(), "since": time.time(), "ssid": "WIFIonICE"}
+                self.assertTrue(b.wait("!document.querySelector('.loginbar')", 10), "Hinweis bleibt stehen")
+                self.assertTrue(b.wait("document.querySelector('#netState')?.textContent === 'online'"))
+                d.net = dict(captive)
+                self.assertTrue(b.wait("!!document.querySelector('.loginbar [data-act=loginNow]')", 10), "kommt nicht wieder")
+            self.assertEqual(b.errors, [])
+        finally:
+            del d.login_ready
+            d.net = {"state": "online", "portal": "", "checked": time.time(), "since": time.time()}
 
     def test_network_security(self):
         """Unterwegs: risk stage, findings, what is needed (VPN, DNS, shield, Tor); check again; shield via advice."""

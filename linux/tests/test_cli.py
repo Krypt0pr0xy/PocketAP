@@ -182,6 +182,15 @@ class CliTest(unittest.TestCase):
         self.run_("wifi", "connect", "Hotel", "--iface", "wlan0", inp=PW + "\n", code=2)
         self.assertEqual(self.dm.s["ifaceRoles"]["wlan0"]["role"], "ap")
 
+    def test_login_page(self):
+        self.assertIn("Keine Anmeldung", self.run_("login"))
+        self.dm.net = {"state": "captive", "portal": "https://login.wifionice.de/", "checked": 0, "since": 0, "ssid": "WIFIonICE"}
+        out = self.run_("status")
+        self.assertIn("Anmeldung im WLAN ‚WIFIonICE‘ nötig. Öffne http://neverssl.com", out)
+        self.dm.ap.gate = True
+        self.assertEqual(self.js("login")["url"], "http://neverssl.com")
+        self.assertGreater(self.dm.login_until, time.monotonic())
+
     # ------------------------------------------------------------ passwords
     def test_passwords_never_shown_or_accepted_as_argument(self):
         self.dm.s.update({"passphrase": PW, "ifaceRoles": dict(ROLES, wlan1={"role": "sta", "ssid": "Hotel", "psk": PW}),

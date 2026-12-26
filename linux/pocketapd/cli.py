@@ -172,8 +172,10 @@ def cmd_status(api, a):
         if st.get("error"):
             say("Hinweis:    ", st["error"])
         say("Internet:   ", f"{st.get('upstream')} ({ {'online': 'online', 'captive': 'Anmeldung nötig', 'offline': 'kein Internet'}.get((st.get('net') or {}).get('state'), 'wird geprüft') })")
-        if (st.get("net") or {}).get("portal"):
-            say("Login-Seite:", st["net"]["portal"])
+        if (st.get("net") or {}).get("state") == "captive":
+            name = f" ‚{st['net']['ssid']}‘" if st["net"].get("ssid") else ""
+            say(f"\nAnmeldung im WLAN{name} nötig. Öffne http://neverssl.com und bestätige dort die Nutzung. Danach hast du Internet.")
+            say("Am PC am USB-Kabel vorher: pocketap login\n")
         if ap.get("ssid"):
             say("Eigenes WLAN:", f"„{ap['ssid']}“ auf {ap.get('iface')}, {len(ap.get('clientList') or [])} Gerät(e)")
         for e in st.get("endpoints") or []:
@@ -675,6 +677,20 @@ def cmd_internet(api, a):
     return OK if n["state"] == "online" else FAILED
 
 
+def cmd_login(api, a):
+    """WLAN with a login page: the PC on the USB cable gets the router, then the user opens the page himself."""
+    st = api("GET", "/api/status")
+    if (st.get("net") or {}).get("state") != "captive":
+        emit(a, {"state": st["net"]["state"]}, lambda: say("Keine Anmeldung nötig"))
+        return OK
+    r = api("POST", "/api/login/page", {})
+    end = time.time() + 20
+    while not api("GET", "/api/login/page")["ready"] and time.time() < end:
+        time.sleep(0.5)
+    emit(a, r, lambda: say(f"Jetzt im Browser öffnen: {r['url']} (nicht https) und die Nutzung bestätigen.\n"
+                           "Der PC am USB-Kabel bekommt dafür 10 Minuten lang das Netz; bis er es merkt, kann es 1 Minute dauern."))
+
+
 def cmd_vpn(api, a):
     if a.action == "import":
         try:
@@ -918,6 +934,7 @@ def parser():
     c = add(sub, "security", cmd_security, "Sicherheit des verbundenen Netzes mit Risiko-Stufe")
     c.add_argument("--check", action="store_true", help="jetzt neu prüfen")
     add(sub, "internet", cmd_internet, "Internet jetzt prüfen (Login-Seite?)", more="Exit-Code 0 nur, wenn das Internet erreichbar ist.")
+    add(sub, "login", cmd_login, "WLAN mit Anmeldeseite: Anmeldung am PC ermöglichen und Adresse zeigen")
     g = group("vpn", "VPN (WireGuard, OpenVPN)")
     for n, t in (("status", "Zustand"), ("on", "Einschalten"), ("off", "Ausschalten")):
         add(g, n, cmd_vpn, t)

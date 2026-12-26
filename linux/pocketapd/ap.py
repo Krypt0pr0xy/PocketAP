@@ -371,6 +371,7 @@ class AccessPoint:
         self.info = {}
         self._dns_pos = 0
         self.gate = False          # router and DNS server for the PC on the USB cable (dnsmasq_conf)
+        self.gate_at = 0.0         # when it changed (monotonic)
         self._pulsed = 0.0
         self.nat_error = ""        # the firewall rules were refused: no forwarding
         self.phys = None           # Wi-Fi interface of the own WLAN (self.iface can be a second one on top of it)
@@ -820,7 +821,7 @@ class AccessPoint:
         works over it with SSH: then it notices by itself within a minute."""
         if on == self.gate:
             return False
-        self.gate = on
+        self.gate, self.gate_at = on, time.monotonic()
         usb = [n for n in self.nets if n.usb]
         if not usb or not self.restart_dnsmasq(self.servers):
             return False

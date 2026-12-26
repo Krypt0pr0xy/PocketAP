@@ -82,9 +82,55 @@ class InternetCheckTest(unittest.TestCase):
         page = Resp(200, H(), b'<html><meta http-equiv="refresh" content="0; url=http://10.0.0.1/portal"></html>')
         self.assertEqual(travel.internet_check(opener_for({travel.CHECK_URL: page}))[:2], ("captive", "http://10.0.0.1/portal"))
         # first URL blocked, second one answers right
-        ms = opener_for({travel.CHECK_URLS[1]: Resp(200, H(), b"Microsoft Connect Test")})
+        ms = opener_for({travel.CHECK_URLS[-1]: Resp(200, H(), b"Microsoft Connect Test")})
         self.assertEqual(travel.internet_check(ms)[0], "online")
         self.assertEqual(travel.internet_check(opener_for({}))[0], "offline")
+
+    def test_neverssl(self):
+        """The first check: a redirect to another host is a login page; the real page or its own subdomain is not."""
+        date = email.utils.formatdate(1_797_000_000, usegmt=True)
+        err = lambda code, **h: urllib.error.HTTPError(travel.NEVERSSL, code, "x", H(Date=date, **h), io.BytesIO())
+        chk = lambda a, **more: travel.internet_check(opener_for({travel.NEVERSSL: a, **more}))[:2]
+        self.assertEqual(travel.CHECK_URLS[0], "http://neverssl.com/")
+        self.assertEqual(chk(err(302, Location="https://login.wifionice.de/?x=1")), ("captive", "https://login.wifionice.de/?x=1"))
+        self.assertEqual(chk(Resp(200, H(), b"<title>NeverSSL - Connecting ... </title>")), ("online", ""))
+        self.assertEqual(chk(err(302, Location="http://abc.neverssl.com/online")), ("online", ""))
+        self.assertEqual(chk(err(302, Location="http://neverssl.com.boese.example/"))[0], "captive")
+        self.assertEqual(chk(Resp(200, H(), b"<html>Willkommen im Hotel</html>"))[0], "captive")
+        self.assertEqual(chk(err(503), **{travel.CHECK_URL: Resp(204, H())})[0], "online", "Seite gestört: andere fragen")
+
+    def test_direct_check_over_the_port(self):
+        """Real HTTP over a chosen port with the DNS server of the WLAN."""
+        import http.server
+        import threading
+
+        class Portal(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.server.host = self.headers["Host"]
+                self.send_response(302)
+                self.send_header("Location", "https://login.wifionice.de/")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Portal)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        orig = travel.netcheck.dns_query
+        asked = []
+        travel.netcheck.dns_query = lambda s, n, t=3, **k: asked.append((s, n)) or (0, ["127.0.0.1"])
+        try:
+            r = travel.DirectOpener("lo", ["172.16.0.1"]).open(urllib.request.Request(f"http://neverssl.com:{srv.server_port}/"), 3)
+            self.assertEqual((r.status, r.headers["Location"]), (302, "https://login.wifionice.de/"))
+            self.assertEqual(asked, [("172.16.0.1", "neverssl.com")])
+            self.assertTrue(srv.host.startswith("neverssl.com"))
+            travel.netcheck.dns_query = lambda *a, **k: None
+            self.assertEqual(travel.internet_check(travel.DirectOpener("lo", ["172.16.0.1"]))[0], "offline")
+        except PermissionError:
+            self.skipTest("SO_BINDTODEVICE braucht root")
+        finally:
+            travel.netcheck.dns_query = orig
+            srv.shutdown()
+            srv.server_close()
 
     def test_watch_internet_states_and_clock(self):
         with tempfile.TemporaryDirectory() as d:

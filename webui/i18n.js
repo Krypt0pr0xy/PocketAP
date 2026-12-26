@@ -238,6 +238,10 @@ const D = {
   "Betriebsart": "Operating mode", "WLAN → USB": "Wi-Fi → USB", "Jeder Anschluss mit seiner Rolle": "Each port with its own role",
   "Der WLAN-Stick holt Internet für den PC am USB-Kabel": "The Wi-Fi stick gets internet for the PC on the USB cable", "Strom sparen": "Save power",
   "Verbinden": "Connect", "Umschalten": "Switch", "Bekannte WLANs (oben = Vorrang)": "Known Wi-Fis (top = priority)",
+  "Jetzt anmelden": "Log in now", "Anmeldeseite öffnen": "Open login page", "Einen Moment …": "One moment …", "Neu prüfen": "Check again", "Adresse kopieren": "Copy address",
+  "Öffne http://neverssl.com und bestätige dort die Nutzung. Danach hast du Internet.": "Open http://neverssl.com and accept the terms there. Then you have internet.",
+  "Dieser Computer übernimmt gerade die Verbindung von PocketAP (bis zu 1 Minute), dann öffnet sich die Seite.": "This computer is taking over the connection of PocketAP (up to 1 minute), then the page opens.",
+  "Der Browser hat das Fenster blockiert – auf den Knopf klicken.": "The browser blocked the window – click the button.", "Anmeldung nötig": "login needed", "kein Internet": "no internet",
   // login
   "Anmelden": "Log in", "Passwort vergessen? Auf dem Gerät:": "Forgot the password? On the device:",
 };
@@ -248,7 +252,7 @@ const re = new Map(keys.map(k => [k, new RegExp(`(?<![\\p{L}])${esc(k)}(?![\\p{L
 // texts with numbers in them
 const PAT = [
   [/^(\d+) Gerät\(e\) verbunden$/, "$1 device(s) connected"], [/^(\d+) Geräte?$/, "$1 devices"], [/^(\d+) Ports?$/, "$1 ports"],
-  [/^vor (\d+) (s|min|h)$/, "$1 $2 ago"], [/^(\d+) Clients?$/, "$1 clients"], [/^(\d+) aktiv$/, "$1 active"], [/^frei (.+)$/, "$1 free"], [/^Ordner (.+)$/, "Folder $1"], [/^Freigabe: (.+)$/, "Share: $1"], [/^Risiko: (.+)$/, "Risk: $1"], [/^\(Stufe (\d) von 4\)$/, "(level $1 of 4)"], [/^Mit deinem Schutz: (.+)$/, "With your protection: $1"], [/^Unsicheres Netz – Risiko (.+)$/, "Unsafe network – risk $1"], [/^Kabel \((.+)\)$/, "Cable ($1)"], [/^Neuer Anschluss: (.+)$/, "New port: $1"],
+  [/^vor (\d+) (s|min|h)$/, "$1 $2 ago"], [/^(\d+) Clients?$/, "$1 clients"], [/^(\d+) aktiv$/, "$1 active"], [/^frei (.+)$/, "$1 free"], [/^Ordner (.+)$/, "Folder $1"], [/^Freigabe: (.+)$/, "Share: $1"], [/^Anmeldung im WLAN ‚(.+)‘ nötig\.$/, "Login needed in the Wi-Fi ‘$1’."], [/^Anmeldung im WLAN nötig\.$/, "Login needed in the Wi-Fi."], [/^Risiko: (.+)$/, "Risk: $1"], [/^\(Stufe (\d) von 4\)$/, "(level $1 of 4)"], [/^Mit deinem Schutz: (.+)$/, "With your protection: $1"], [/^Unsicheres Netz – Risiko (.+)$/, "Unsafe network – risk $1"], [/^Kabel \((.+)\)$/, "Cable ($1)"], [/^Neuer Anschluss: (.+)$/, "New port: $1"],
 ];
 // still German after a partial translation? then the whole text stays German instead of a mix
 const GERMAN = /[äöüß]|\b(der|die|das|und|nicht|kein|keine|ein|eine|mit|für|von|auf|ist|wird|sind|oder|nur|sonst|dann|beim|zur|zum|im|hier|sich|auch|ihre?)\b/i;

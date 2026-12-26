@@ -247,6 +247,41 @@ class GateTest(Base):
         dm.watch_gate(1000)
         self.assertFalse(dm.ap.gate)
 
+    def test_login_opens_it_for_the_pc(self):
+        dm, r = self.make()
+        now = time.monotonic()
+        dm.net["state"] = "captive"
+        dm.watch_gate(now)
+        self.assertFalse(dm.login_ready("192.168.7.10"))
+        self.assertTrue(dm.login_ready("192.168.49.5"), "Geräte im eigenen WLAN haben den Router schon")
+        self.assertEqual(dm.login_start()["url"], "http://neverssl.com")
+        self.assertEqual(dm.net_wait(), 5, "prüft jetzt oft")
+        self.assertTrue(dm.watch_gate())
+        lease = f"{self.d}/run/dnsmasq.leases"
+        r.files[lease] = f"{int(time.time()) + 60} aa:bb:cc:00:00:01 192.168.7.10 laptop *\n"      # before: half used up
+        self.assertFalse(dm.login_ready("192.168.7.10"), "hat den Router noch nicht")
+        r.files[lease] = f"{int(time.time()) + 121} aa:bb:cc:00:00:01 192.168.7.10 laptop *\n"
+        self.assertTrue(dm.login_ready("192.168.7.10"))
+        r.files[lease] = ""
+        self.assertFalse(dm.login_ready("192.168.7.77"))
+        dm.ap.gate_at -= 80
+        self.assertTrue(dm.login_ready("192.168.7.77"), "spätestens nach der Lease-Zeit")
+        # not confirmed: closed again after 10 minutes
+        dm.watch_gate(time.monotonic() + 601)
+        self.assertFalse(dm.ap.gate)
+        # confirmed -> online: stays open, no second break of the link
+        dm.login_start()
+        dm.watch_gate()
+        r.calls.clear()
+        dm.net["state"] = "online"
+        self.assertIsNone(dm.watch_gate())
+        self.assertTrue(dm.ap.gate)
+        self.assertEqual(r.calls, [])
+        # the login runs out later
+        dm.net["state"], dm.login_until = "captive", 0
+        dm.watch_gate()
+        self.assertFalse(dm.ap.gate)
+
     def test_ssh_is_not_cut(self):
         dm, r = self.make({"ss -Htn state established src 192.168.7.2:22": (0, "0 0 192.168.7.2:22 192.168.7.10:50123\n")})
         dm.net["state"] = "online"
