@@ -1023,6 +1023,11 @@ class WrongPasswordTest(unittest.TestCase):
         st = sta.Station(r, "/run/pa", self.logs.append)
         return st
 
+    def test_name_of_the_wlan(self):
+        from pocketapd import sta
+        self.assertEqual(sta.wrong_key(self.BAD), "Hotel")
+        self.assertEqual(sta.wrong_key(self.BAD.replace('"Hotel"', '"Caf\\xc3\\xa9 \\"1\\""')), 'Café "1"')
+
     def test_wpa_supplicant(self):
         from pocketapd import sta
         self.assertTrue(sta.wrong_key(self.BAD))

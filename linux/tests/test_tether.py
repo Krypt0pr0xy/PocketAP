@@ -213,6 +213,82 @@ class TetherModeTest(Base):
         self.assertEqual(Runner().run(["cat"], input="ü"), (0, "ü"))
 
 
+class StickStateTest(Base):
+    NEW = "[ 10.0] usb 1-1: new high-speed USB device number 5 using musb-hdrc\n"
+    BAD = "[ 20.0] rtw88_8822bu 1-1:1.0: mac power on failed\n"
+    FW = "[ 21.0] rtw88_8822bu 1-1:1.0: failed to download firmware\n"
+
+    def test_every_state(self):
+        dm, r = self.make()
+        key = f"wpa_cli -p {self.d}/run/wpa -i wlan0 status"
+        st = lambda: dm.status()["wifi"]["state"]
+        self.assertEqual(st(), "search")
+        self.assertIn("WIFIonICE", dm.wifi_state()["text"])
+        r.answers[key] = (0, "ssid=WIFIonICE\nwpa_state=COMPLETED\n")
+        dm.watch_sta()
+        self.assertEqual(st(), "connected")
+        dm.net["state"] = "captive"
+        self.assertEqual(st(), "captive")
+        dm.net["state"] = "online"
+        self.assertEqual((st(), dm.wifi_state()["ssid"]), ("online", "WIFIonICE"))
+        dm.ap.nat_error = "x"
+        self.assertEqual(st(), "connected", "ohne Weiterleitung nicht online")
+        dm.ap.nat_error = ""
+        r.answers[key] = (0, "wpa_state=SCANNING\n")
+        r.files[f"{self.d}/run/wpa-wlan0.log"] = 'wlan0: CTRL-EVENT-SSID-TEMP-DISABLED id=1 ssid="Zuhause" auth_failures=1 duration=10 reason=WRONG_KEY\n'
+        dm.watch_sta()
+        self.assertEqual((st(), dm.wifi_state()["text"]), ("password", "Passwort falsch für „Zuhause“"))
+        self.names = []
+        self.assertEqual(st(), "none")
+        self.names = ["wlan0"]
+        dm.apply_settings({"knownWifis": []})
+        self.assertEqual(st(), "setup")
+        dm.apply_settings({"mode": "normal", "ifaceRoles": {"usb0": SAVED["usb0"]}})
+        self.assertIsNone(dm.status()["wifi"])
+
+    def test_detection(self):
+        h = netinfo.stick_hangs
+        self.assertTrue(h(self.NEW + self.BAD + self.FW))
+        self.assertFalse(h(self.NEW + self.BAD), "einmal kommt vor")
+        self.assertFalse(h(self.NEW + self.BAD + self.BAD + self.NEW), "neu eingesteckt")
+        self.assertFalse(h(""))
+        self.assertEqual([p["kind"] for p in netinfo.usb_problems(self.NEW + self.FW, 30)], ["stick"])
+
+    def test_hands_off_until_replugged(self):
+        dm, r = self.make({"dmesg": (0, self.NEW + self.BAD + self.BAD)})
+        self.assertTrue(dm.watch_stuck())
+        self.assertEqual(dm.status()["wifi"], {"state": "stuck", "text": "Stick hängt – bitte neu einstecken", "ssid": "", "iface": "wlan0"})
+        self.assertEqual(dm.sta.active, {}, "kein wpa_supplicant mehr")
+        self.assertEqual([n.iface for n in dm.ap.nets], ["usb0"], "usb0 läuft weiter")
+        r.calls.clear()
+        for t in range(2000, 2100, 4):
+            dm.watch_sta(t)
+            dm.watch_tether()
+            dm.watch_stuck()
+        self.assertFalse([c for c in r.calls if c[0] in ("wpa_supplicant", "iw") or c[:3] == ["ip", "link", "set"]], "nicht weiter probieren")
+        self.assertNotIn("authorized", " ".join(" ".join(c) for c in r.calls) + " ".join(r.files))
+        r.answers["dmesg"] = (0, self.NEW + self.BAD + self.BAD + self.NEW)
+        r.files["/sys/class/net/wlan0/ifindex"] = "8"
+        self.assertFalse(dm.watch_stuck())
+        self.assertFalse(dm.stuck)
+        self.assertEqual(list(dm.sta.active), ["wlan0"])
+
+    def test_connected_stick_is_never_called_stuck(self):
+        dm, r = self.make({"dmesg": (0, self.BAD + self.BAD), "wpa_cli": (0, "ssid=WIFIonICE\nwpa_state=COMPLETED\n")})
+        dm.watch_sta()
+        self.assertIsNone(dm.watch_stuck())
+
+    def test_own_wlan_does_not_fight_a_crashed_stick(self):
+        dm, r = self.make({"dmesg": (0, self.NEW + self.BAD + self.FW)}, mode="normal")
+        dm.ap.procs["hostapd"].returncode = 1
+        dm.stuck = True
+        dm._wifi_check = 0
+        r.calls.clear()
+        dm.watch_wifi()
+        self.assertEqual(dm.error, "Stick hängt – bitte neu einstecken")
+        self.assertFalse(r.commands("hostapd"))
+
+
 class GateTest(Base):
     """The PC gets router and DNS server only when PocketAP is online."""
 

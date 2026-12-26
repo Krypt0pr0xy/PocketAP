@@ -242,6 +242,7 @@ const D = {
   "Öffne http://neverssl.com und bestätige dort die Nutzung. Danach hast du Internet.": "Open http://neverssl.com and accept the terms there. Then you have internet.",
   "Dieser Computer übernimmt gerade die Verbindung von PocketAP (bis zu 1 Minute), dann öffnet sich die Seite.": "This computer is taking over the connection of PocketAP (up to 1 minute), then the page opens.",
   "Der Browser hat das Fenster blockiert – auf den Knopf klicken.": "The browser blocked the window – click the button.", "Anmeldung nötig": "login needed", "kein Internet": "no internet",
+  "WLAN-Stick:": "Wi-Fi stick:", "kein Stick": "no stick", "Stick hängt – bitte neu einstecken": "Stick has crashed – please replug it", "kein WLAN gewählt": "no Wi-Fi chosen",
   // login
   "Anmelden": "Log in", "Passwort vergessen? Auf dem Gerät:": "Forgot the password? On the device:",
 };

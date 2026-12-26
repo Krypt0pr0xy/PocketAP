@@ -98,7 +98,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
             self.log("Starte PocketAP …")
             protect = self._protect(s)
             _ap, lans, _wan, _svc, _off = ap.roles_of(s)
-            stas = ap.stas_of(s)
+            stas = [] if self.stuck else ap.stas_of(s)
             self.own_wifi(s)
             try:
                 self.apply_macs(s)
@@ -171,6 +171,8 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
 
     def _sta_state(self, s):
         """{iface: (ssid, psk, MAC)} of the client WLANs."""
+        if self.stuck:
+            return {}   # hands off the crashed stick
         return {n: (ssid, psk, self.mac_for(n, s["ifaceRoles"][n]), repr(self.sta_options(s).get(n))) for n, ssid, psk in ap.stas_of(s)}
 
     def switch(self):
@@ -446,7 +448,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
         clients = self.ap.clients() if self.ap.iface else []
         st = {
             "state": self.state, "error": self.error or (f"Keine Weiterleitung ins Internet: {self.ap.nat_error}" if self.ap.nat_error else None),
-            "usbInternet": self.ap.gate, "platform": "linux", "mode": s["mode"],
+            "usbInternet": self.ap.gate, "wifi": self.wifi_state(), "platform": "linux", "mode": s["mode"],
             "upstream": self.upstream(),
             "ap": dict(self.ap.info, clients=[c["name"] or c["ip"] or c["mac"] for c in clients], clientList=clients),
             "endpoints": self.endpoints(),
@@ -510,6 +512,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
                 if self._ticks % 5 == 0:
                     self.update_leds()
                     self.watch_nat()
+                    self.watch_stuck()
                     if self.state == "RUNNING" and self.lock.acquire(blocking=False):
                         try:
                             self.ap.guard_addresses()
@@ -566,6 +569,9 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
             self._rep_tried = True
             return self._restart_async()
         if self.state != "RUNNING" or not s["apEnabled"] or time.time() - self._wifi_check < wait:
+            return
+        if self.stuck:
+            self.error = self.STUCK_TEXT
             return
         hp = self.ap.procs.get("hostapd")
         # stick gone (USB reset): hostapd may keep running on the vanished interface

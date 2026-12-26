@@ -172,6 +172,10 @@ def cmd_status(api, a):
         if st.get("error"):
             say("Hinweis:    ", st["error"])
         say("Internet:   ", f"{st.get('upstream')} ({ {'online': 'online', 'captive': 'Anmeldung nötig', 'offline': 'kein Internet'}.get((st.get('net') or {}).get('state'), 'wird geprüft') })")
+        if st.get("wifi"):
+            say("WLAN-Stick: ", st["wifi"]["text"])
+        if st.get("mode") == "tether":
+            say("PC an USB:  ", "bekommt Internet" if st.get("usbInternet") else "nur Zugriff auf PocketAP (noch kein Internet)")
         if (st.get("net") or {}).get("state") == "captive":
             name = f" ‚{st['net']['ssid']}‘" if st["net"].get("ssid") else ""
             say(f"\nAnmeldung im WLAN{name} nötig. Öffne http://neverssl.com und bestätige dort die Nutzung. Danach hast du Internet.")

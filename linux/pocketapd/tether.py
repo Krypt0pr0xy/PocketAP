@@ -136,6 +136,58 @@ class TetherMixin:
         elif not self.apply_settings({"knownWifis": new[:20]}):
             raise ValueError("WLAN-Name oder Passwort ungültig (Passwort 8 bis 63 Zeichen)")
 
+    # ------------------------------------------------------------ state of the stick
+    stuck = False   # crashed, only unplugging helps: nothing touches it until a device logs in again
+    STUCK_TEXT = "Stick hängt – bitte neu einstecken"
+
+    def watch_stuck(self):
+        """Every 10 s while a WLAN stick is wanted but has no connection."""
+        s = self.effective()
+        wanted = [n for n, r in s["ifaceRoles"].items() if r.get("role") in ("sta", "ap")] or s["apEnabled"]
+        if self.state != "RUNNING" or not wanted or not self.stuck and (self.client_port() or self.ap.iface and self.ap.running):
+            return None
+        code, out = self.r.run(["dmesg"])
+        if code != 0 or netinfo.stick_hangs(out) == self.stuck:
+            return None
+        self.stuck = not self.stuck
+        self.log(f"WLAN: {self.STUCK_TEXT}" if self.stuck else "WLAN-Stick neu eingesteckt")
+        self._retry_wait = 0
+        self._restart_async()
+        return self.stuck
+
+    def wifi_state(self):
+        """State of the client stick for the web GUI and the command line, or None (no client wanted):
+        none | setup | stuck | password | search | connected | captive | online."""
+        roles = self.effective()["ifaceRoles"]
+        tether = self.tethering()
+        iface = next((n for n, r in sorted(roles.items()) if r.get("role") == "sta"), None)
+        if iface is None and not tether:
+            return None
+        r, active = roles.get(iface, {}), self.sta.active.get(iface, {})
+        there = iface is not None and (iface in self.sticks() if tether else self.ap.iface_exists(iface))
+        up = active.get("up") if active.get("how") == "wpa" else there and bool(active) and self.sta_connected(iface)
+        ssid = (active.get("now") if active.get("how") == "wpa" else r.get("ssid")) if up else ""
+        if self.stuck:
+            st, text = "stuck", self.STUCK_TEXT
+        elif not there:
+            st, text = "none", "kein Stick"
+        elif not r.get("ssid"):
+            st, text = "setup", "kein WLAN gewählt"
+        elif up:
+            net = self.net["state"]
+            st = {"online": "online", "captive": "captive"}.get(net, "connected")
+            text = {"online": f"online über „{ssid}“", "captive": f"mit „{ssid}“ verbunden, Anmeldung nötig"}.get(
+                net, f"mit „{ssid}“ verbunden, " + ("kein Internet" if net == "offline" else "Internet wird geprüft"))
+            if st == "online" and self.ap.nat_error:
+                st, text = "connected", f"mit „{ssid}“ verbunden, aber keine Weiterleitung: {self.ap.nat_error}"
+        elif self.sta.problem.get(iface) == "password":
+            ssid = self.sta.refused.get(iface, r["ssid"])
+            st, text = "password", f"Passwort falsch für „{ssid}“"
+        else:
+            names = [n for n, _ in r.get("nets") or [(r["ssid"], "")]]
+            st, text = "search", "sucht " + ", ".join(f"„{n}“" for n in names[:3]) + (" …" if len(names) > 3 else "")
+        return {"state": st, "text": text, "ssid": ssid or "", "iface": iface or ""}
+
     # ------------------------------------------------------------ router for the PC only when online
     GATE_HOLD = 25     # s: a short break of the WLAN does not take the router away
     login_until = 0.0  # login page: the user pressed "Jetzt anmelden", the PC needs the router for it (travel.py)

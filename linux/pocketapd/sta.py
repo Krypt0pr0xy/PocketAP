@@ -34,9 +34,11 @@ def wpa_conf(ssid, psk, ctrl_dir, nets=None, low=False):
 
 
 def wrong_key(log):
-    """wpa_supplicant log: the router refused the password, and no connection worked since."""
+    """wpa_supplicant log: the router refused the password, and no connection worked since. Returns its name (True if
+    the log does not say it), or ""."""
     log = log[log.rfind("CTRL-EVENT-CONNECTED") + 1:]
-    return "reason=WRONG_KEY" in log or "4-Way Handshake failed" in log
+    m = re.findall(r'SSID-TEMP-DISABLED id=\d+ ssid="(.*)" auth_failures=\d+ duration=\d+ reason=WRONG_KEY', log)
+    return _unescape(m[-1]) if m else "reason=WRONG_KEY" in log or "4-Way Handshake failed" in log
 
 
 def _unescape(s):
@@ -58,6 +60,7 @@ class Station:
         self.r, self.rundir, self.log = runner, rundir, log
         self.tries = {}    # iface -> number of connects started (the command line waits for the result of its own)
         self.problem = {}  # iface -> "password": the router refuses it (kept until new data or a connection)
+        self.refused = {}  # iface -> name of the WLAN that refused the password
         self.active = {}  # iface -> {"how": "nm"|"wpa", "dhcp": entry or None, "proc": Popen}
 
     def _one_dhcp(self, iface, client):
@@ -150,6 +153,7 @@ class Station:
     def _refused(self, iface, ssid):
         if self.problem.get(iface) != "password":
             self.problem[iface] = "password"
+            self.refused[iface] = ssid
             self.log(f"WLAN-Client {iface}: „{ssid}“ lehnt das Passwort ab")
 
     def _cli(self, iface, *cmd):
@@ -205,8 +209,9 @@ class Station:
                     self.log(f"WLAN-Client {iface}: Verbindung verloren, sucht weiter")
                 if e["lost"] is None:
                     e["lost"] = now
-                if wrong_key((self.r.read(f"{self.rundir}/wpa-{iface}.log") or "")[e["log"]:]):
-                    self._refused(iface, e["ssid"])
+                bad = wrong_key((self.r.read(f"{self.rundir}/wpa-{iface}.log") or "")[e["log"]:])
+                if bad:
+                    self._refused(iface, bad if isinstance(bad, str) else e["ssid"])
             want = 5 if e["lost"] is None else next(s for t, s in self.SCAN_STEPS if now - e["lost"] < t)
             if want != e["interval"]:
                 e["interval"] = want

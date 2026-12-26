@@ -134,6 +134,7 @@ const STATE = { STOPPED: ["Gestoppt", "dim"], STARTING: ["Startet …", "warn"],
 // iPhone/iPad in Safari (not yet on the home screen): how to add PocketAP as an app
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
 const STANDALONE = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const WIFI_CLS = { online: "good", captive: "warn", connected: "warn", password: "bad", stuck: "bad", none: "bad", setup: "warn" };
 function homeScreenHint() {
   if (AND || !IOS || STANDALONE || localStorage.getItem("pa.a2hs")) return "";
   return `<section class="card banner"><div class="row"><span class="pico">${svg("down")}</span>
@@ -154,6 +155,7 @@ function overview() {
         <div class="small ${st.upstream === "offline" ? "warn" : "dim"}">${svg(st.upstream === "offline" ? "unlink" : "globe", "sm")} Internet: ${esc(st.upstream)}${{ online: ` · <span class="good" id="netState">online</span>`, captive: ` · <span class="warn" id="netState">Anmeldung nötig</span>`, offline: st.upstream === "offline" ? "" : ` · <span class="warn" id="netState">kein Internet</span>` }[st.net?.state] || ""}</div></div>
       ${run ? `<button class="btn danger" data-act="stop">${svg("power", "sm")} Stoppen</button>` : `<button class="btn" data-act="start">${svg("power", "sm")} Starten</button>`}
     </div>
+    ${st.wifi ? `<div class="small" style="margin-top:6px" id="wifiState">WLAN-Stick: <span class="${WIFI_CLS[st.wifi.state] || ""}">${esc(st.wifi.text)}</span></div>` : ""}
     ${st.error ? `<div class="bad small" style="margin-top:8px">${esc(st.error)}</div>` : ""}
     ${st.upstream === "offline" ? `<div class="dim" style="margin-top:6px">Offline-Modus: Dateiaustausch und Mesh funktionieren trotzdem.</div>` : ""}
     ${st.restartPending ? `<div class="warn small">Neustart läuft …</div>` : ""}</section>`;
@@ -345,6 +347,8 @@ function portState(p) {
     if (st?.ap?.iface === p.name) { const n = st.ap?.clientList?.length ?? st.ap?.clients?.length ?? 0; return [true, `„${st.ap.ssid}“ · ${n} Gerät${n === 1 ? "" : "e"}`]; }
     return [false, p.up ? "WLAN startet nicht" : "WLAN-Stick nicht bereit"];
   }
+  const w = st?.wifi;
+  if (e.role === "sta" && w && w.iface === p.name && !S.roleDraft[p.name] && ["stuck", "none"].includes(w.state)) return [false, w.text];
   if (e.role === "sta") return p.link ? [true, `mit „${p.link.ssid}“ verbunden`] : [false, !S.roleDraft[p.name] && p.staError === "password" ? "Passwort falsch" : e.ssid ? `sucht „${e.ssid}“` : "WLAN wählen"];
   if (!p.up) return [false, "aus"];
   if (p.carrier === false && !p.wireless) return [false, "kein Kabel"];
@@ -409,7 +413,7 @@ function modeCard(d) {
   let b = `<div class="opts">${opt("normal", "ports", "Normal", "Jeder Anschluss mit seiner Rolle")}${opt("tether", "usb", "WLAN → USB", "Der WLAN-Stick holt Internet für den PC am USB-Kabel")}</div>`;
   if (on) {
     const p = (d.ports || []).find(x => x.role === "sta"), nets = p ? S.wifiNets[p.name] : undefined, w = S.status?.wifi;
-    if (w) b += kv("WLAN-Stick", `<span class="${{ online: "good", captive: "warn", password: "bad", stuck: "bad", none: "bad" }[w.state] || ""}" id="stickState">${esc(w.text)}</span>`);
+    if (w) b += kv("WLAN-Stick", `<span class="${WIFI_CLS[w.state] || ""}" id="stickState">${esc(w.text)}</span>`);
     b += `<div class="colh">Bekannte WLANs (oben = Vorrang)</div>${s.knownWifis.map((k, i) => `<div class="row"><span class="grow">${i + 1}. ${esc(k.ssid)} ${k.psk ? svg("lock", "sm") : `<span class="dim small">offen</span>`}</span>
       ${i ? `<button class="icon" data-act="tetherUse" data-i="${i}" title="Nach oben und verbinden">${svg("wifi", "sm")}</button>` : ""}
       <button class="icon" data-act="tetherDel" data-i="${i}" title="Löschen">${svg("del", "sm")}</button></div>`).join("") || `<div class="dim small">Noch keine – WLAN suchen und auswählen.</div>`}`;
