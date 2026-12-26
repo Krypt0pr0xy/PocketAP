@@ -18,12 +18,12 @@ from .runner import Runner, SimRunner
 from .settings import RNS_KEYS, Settings
 
 UPDATE_URL = "https://raw.githubusercontent.com/Krypt0pr0xy/PocketAP/apk/linux-version.json"
-AP_KEYS = {"mode", "lowPower", "apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "apIp", "apPrefix", "ipv6", "nat",
+AP_KEYS = {"mode", "lowPower", "stickAwake", "apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "apIp", "apPrefix", "ipv6", "nat",
            "serveUsb", "serveEthernet", "ifaceRoles", "rescueAp", "apSecurity", "apHidden", "apIsolate", "txPower",
            "guestEnabled", "guestSsid", "guestPassphrase", "guestIp", "vpnEnabled", "vpnType", "vpnKill", "vpnUser", "vpnPass",
            "dnsMode", "dnsServers", "dnsProvider", "dnsForce", "torEnabled", "upnpEnabled", "qosEnabled", "qosDown", "qosUp"}
 # of these, a change while running only touches the port or WLAN concerned (Daemon.switch), no restart
-SWITCH_KEYS = {"mode", "lowPower", "apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "serveUsb", "serveEthernet", "ifaceRoles",
+SWITCH_KEYS = {"mode", "lowPower", "stickAwake", "apEnabled", "wifiIface", "ssid", "passphrase", "band5GHz", "country", "serveUsb", "serveEthernet", "ifaceRoles",
                "rescueAp", "apSecurity", "apHidden", "apIsolate", "txPower", "guestEnabled", "guestSsid", "guestPassphrase", "guestIp"}
 RULE_KEYS = {"deviceRules", "portForwards", "usagePerDevice", "uplinkShield"}
 SMB_KEYS = {"smbEnabled", "smbUser", "smbPassword", "smbGuest", "shareName", "readOnly", "shareDir"}
@@ -173,7 +173,7 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin, tet
         """{iface: (ssid, psk, MAC)} of the client WLANs."""
         if self.stuck:
             return {}   # hands off the crashed stick
-        return {n: (ssid, psk, self.mac_for(n, s["ifaceRoles"][n]), repr(self.sta_options(s).get(n))) for n, ssid, psk in ap.stas_of(s)}
+        return {n: (ssid, psk, self.mac_for(n, s["ifaceRoles"][n]), repr((self.sta_options(s).get(n), s["stickAwake"]))) for n, ssid, psk in ap.stas_of(s)}
 
     def switch(self):
         """New roles or WLAN settings while running: only the ports concerned change. The other networks,

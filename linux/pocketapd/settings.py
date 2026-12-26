@@ -88,6 +88,7 @@ DEFAULTS = {
     "uplinkShield": "auto",       # web GUI, HTTPS, SMB from the uplink: "on" blocked, "off" open, "auto" blocked in foreign networks
     "mode": "normal",             # "tether": Wi-Fi stick as client -> internet for the PC on the USB port (tether.py)
     "lowPower": True,             # in this mode: save power (board without its own power supply)
+    "stickAwake": True,           # rtw88 sticks as client: never let the chip go idle, waking up is what crashes it (sta.py)
     "knownWifis": [],             # own WLAN opens by itself when the client WLAN is not reachable (no lock-out)
     "chatPort": 8081,             # own web GUI just for the Reticulum chat (0 = off)
     "chatSignup": True,           # people in the PocketAP network may create a chat account there

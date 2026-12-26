@@ -216,6 +216,7 @@ class TetherModeTest(Base):
 class StickStateTest(Base):
     NEW = "[ 10.0] usb 1-1: new high-speed USB device number 5 using musb-hdrc\n"
     BAD = "[ 20.0] rtw88_8822bu 1-1:1.0: mac power on failed\n"
+    IPS = "[ 22.0] rtw88_8822bu 1-1:1.0: failed to leave ips state\n"
     FW = "[ 21.0] rtw88_8822bu 1-1:1.0: failed to download firmware\n"
 
     def test_every_state(self):
@@ -248,14 +249,15 @@ class StickStateTest(Base):
 
     def test_detection(self):
         h = netinfo.stick_hangs
-        self.assertTrue(h(self.NEW + self.BAD + self.FW))
-        self.assertFalse(h(self.NEW + self.BAD), "einmal kommt vor")
-        self.assertFalse(h(self.NEW + self.BAD + self.BAD + self.NEW), "neu eingesteckt")
+        self.assertTrue(h(self.NEW + self.BAD + self.FW + self.FW))
+        self.assertTrue(h(self.NEW + self.IPS * 2 + "[ 9.0] rtw88_8822bu 1-1:1.0: invalid fw checksum\n"))
+        self.assertFalse(h(self.NEW + self.BAD + self.IPS), "ein Fehlstart kommt vor")
+        self.assertFalse(h(self.NEW + self.BAD * 4 + self.NEW), "neu eingesteckt")
         self.assertFalse(h(""))
         self.assertEqual([p["kind"] for p in netinfo.usb_problems(self.NEW + self.FW, 30)], ["stick"])
 
     def test_hands_off_until_replugged(self):
-        dm, r = self.make({"dmesg": (0, self.NEW + self.BAD + self.BAD)})
+        dm, r = self.make({"dmesg": (0, self.NEW + self.BAD * 3)})
         self.assertTrue(dm.watch_stuck())
         self.assertEqual(dm.status()["wifi"], {"state": "stuck", "text": "Stick hängt – bitte neu einstecken", "ssid": "", "iface": "wlan0"})
         self.assertEqual(dm.sta.active, {}, "kein wpa_supplicant mehr")
@@ -267,16 +269,41 @@ class StickStateTest(Base):
             dm.watch_stuck()
         self.assertFalse([c for c in r.calls if c[0] in ("wpa_supplicant", "iw") or c[:3] == ["ip", "link", "set"]], "nicht weiter probieren")
         self.assertNotIn("authorized", " ".join(" ".join(c) for c in r.calls) + " ".join(r.files))
-        r.answers["dmesg"] = (0, self.NEW + self.BAD + self.BAD + self.NEW)
+        r.answers["dmesg"] = (0, self.NEW + self.BAD * 3 + self.NEW)
         r.files["/sys/class/net/wlan0/ifindex"] = "8"
         self.assertFalse(dm.watch_stuck())
         self.assertFalse(dm.stuck)
         self.assertEqual(list(dm.sta.active), ["wlan0"])
 
     def test_connected_stick_is_never_called_stuck(self):
-        dm, r = self.make({"dmesg": (0, self.BAD + self.BAD), "wpa_cli": (0, "ssid=WIFIonICE\nwpa_state=COMPLETED\n")})
+        dm, r = self.make({"dmesg": (0, self.BAD * 4), "wpa_cli": (0, "ssid=WIFIonICE\nwpa_state=COMPLETED\n")})
         dm.watch_sta()
+        dm.net["state"] = "online"
         self.assertIsNone(dm.watch_stuck())
+        dm.net["state"] = "offline"
+        self.assertTrue(dm.watch_stuck(), "meldet sich noch verbunden, aber nichts geht mehr")
+
+    def test_chip_is_kept_awake(self):
+        """rtw88: a monitor interface before the client goes up, so that the chip never gets idle; others do not need it."""
+        orig = netinfo.driver
+        netinfo.driver = lambda n, *a: "rtw88_8822bu"
+        try:
+            dm, r = self.make(files={"/sys/class/net/wlan0/phy80211/name": "phy3"})
+            add = ["iw", "phy", "phy3", "interface", "add", "pa-mon", "type", "monitor", "flags", "none"]
+            up = ["ip", "link", "set", "pa-mon", "up"]
+            order = [r.calls.index(x) for x in (add, up, ["ip", "link", "set", "wlan0", "up"])]
+            self.assertEqual(order, sorted(order))
+            self.assertIn(["iw", "phy", "phy3", "set", "antenna", "1", "1"], r.calls)
+            r.calls.clear()
+            dm.apply_settings({"stickAwake": False})
+            self.assertIn(["iw", "dev", "pa-mon", "del"], r.calls)
+            self.assertNotIn(add, r.calls)
+        finally:
+            netinfo.driver = orig
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("wlan0", "pa-mon", "pa-scan"):
+                os.makedirs(f"{d}/{n}/wireless")
+            self.assertEqual(self.orig(d), ["wlan0"], "Hilfs-Schnittstellen sind keine Anschlüsse")
 
     def test_own_wlan_does_not_fight_a_crashed_stick(self):
         dm, r = self.make({"dmesg": (0, self.NEW + self.BAD + self.FW)}, mode="normal")

@@ -103,7 +103,9 @@ class TetherMixin:
 
     def sta_options(self, s):
         """What the client start needs besides name and password, per port."""
-        return {n: {"nets": r["nets"], "low": r.get("low")} for n, r in s["ifaceRoles"].items() if r.get("nets")}
+        out = {n: {"nets": r["nets"], "low": r.get("low")} for n, r in s["ifaceRoles"].items() if r.get("nets")}
+        self.sta.awake = s["stickAwake"]
+        return out
 
     def low_power(self, s):
         eth = [p["name"] for p in netinfo.list_ports(self.r) if p["kind"] == "ETHERNET" and p["name"] not in s["ifaceRoles"]]
@@ -144,7 +146,7 @@ class TetherMixin:
         """Every 10 s while a WLAN stick is wanted but has no connection."""
         s = self.effective()
         wanted = [n for n, r in s["ifaceRoles"].items() if r.get("role") in ("sta", "ap")] or s["apEnabled"]
-        if self.state != "RUNNING" or not wanted or not self.stuck and (self.client_port() or self.ap.iface and self.ap.running):
+        if self.state != "RUNNING" or not wanted or not self.stuck and (self.client_port() and self.net["state"] in ("online", "captive") or self.ap.iface and self.ap.running):
             return None
         code, out = self.r.run(["dmesg"])
         if code != 0 or netinfo.stick_hangs(out) == self.stuck:

@@ -55,7 +55,7 @@ def parse_ip_addr(text, ap_iface=None):
     return out
 
 
-VIRTUAL = ("lo", "docker", "br-", "veth", "virbr", "vnet", "tailscale", "zt")
+VIRTUAL = ("lo", "pa-", "docker", "br-", "veth", "virbr", "vnet", "tailscale", "zt")
 
 
 def parse_ports(text):
@@ -114,9 +114,16 @@ def url_host(ip):
 
 def wifi_ifaces(sysfs="/sys/class/net"):
     try:
-        return sorted(n for n in os.listdir(sysfs) if os.path.isdir(os.path.join(sysfs, n, "wireless")))
+        # pa-…: helpers PocketAP puts on a stick itself
+        return sorted(n for n in os.listdir(sysfs) if os.path.isdir(os.path.join(sysfs, n, "wireless")) and not n.startswith("pa-"))
     except OSError:
         return []
+
+
+def driver(name, sysfs="/sys/class/net"):
+    """Kernel driver of a port, or ""."""
+    p = os.path.join(sysfs, name, "device", "driver")
+    return os.path.basename(os.path.realpath(p)) if os.path.exists(p) else ""
 
 
 def usb_devices(sysfs="/sys/bus/usb/devices"):
@@ -218,7 +225,7 @@ def parse_wifi_scan(text):
 #  device: something does not even log in at the port (cable, defect, power)
 _USB_DIP = re.compile(r"VBUS_ERROR in a_host|over-?current (?:condition|change)|overcurrent (?:condition|change)", re.I)
 _USB_OFF = re.compile(r"VBUS_ERROR|over-?current|overcurrent", re.I)
-_USB_STICK = re.compile(r"mac power on failed|failed to power on mac|failed to download firmware|failed to leave (?:ips|idle) state|leave idle state failed"
+_USB_STICK = re.compile(r"mac power on failed|failed to power on mac|failed to download firmware|invalid fw checksum|failed to leave (?:ips|idle) state|leave idle state failed"
                         r"|(?:status|failed with|error|ret)[:=]? ?-71\b", re.I)
 _USB_DEVICE = re.compile(r"device descriptor read.*error|unable to enumerate|device not accepting address", re.I)
 _USB_NEW = re.compile(r"New USB device found|new (?:high|full|low|super)-speed USB device", re.I)
@@ -226,16 +233,17 @@ _STAMP = re.compile(r"^\[\s*(\d+\.\d+)\]")
 DIP_REPORT = 2 * 3600   # s: how long a voltage drop is shown after it happened
 
 
-_USB_HUNG = re.compile(r"mac power on failed|failed to download firmware", re.I)
+_USB_HUNG = re.compile(r"mac power on failed|failed to download firmware|failed to leave ips state|invalid fw checksum", re.I)
 
 
 def stick_hangs(text):
-    """The Wi-Fi stick has crashed for good: the driver cannot start it again (twice since the last device logged in).
+    """The Wi-Fi stick has crashed for good: the driver cannot start it again (three messages since the last device logged in;
+    one failed start writes up to two, and a single one happens on sticks that go on working).
     More attempts do not help and can block the kernel, only unplugging does. No reset over "authorized": that hung in
     the kernel on the BeagleBone until a reboot."""
     lines = (text or "").splitlines()
     last_new = max((i for i, l in enumerate(lines) if _USB_NEW.search(l)), default=-1)
-    return sum(1 for l in lines[last_new + 1:] if _USB_HUNG.search(l)) >= 2
+    return sum(1 for l in lines[last_new + 1:] if _USB_HUNG.search(l)) >= 3
 
 
 def _uptime():

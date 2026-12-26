@@ -7,6 +7,8 @@ import re
 import shutil
 import time
 
+from . import netinfo
+
 
 FREQ_24 = " ".join(str(2407 + 5 * ch) for ch in range(1, 14))   # 2.4 GHz, channels 1-13
 
@@ -125,6 +127,9 @@ class Station:
             networkd = self._one_dhcp(iface, client)
             conf = f"{self.rundir}/wpa-{iface}.conf"
             self.r.write(conf, wpa_conf(ssid, psk, f"{self.rundir}/wpa", opt.get("nets"), opt.get("low")), 0o600)
+            if opt.get("low"):
+                self._one_antenna(iface)
+            awake = self._keep_awake(iface)
             self.r.run(["ip", "link", "set", iface, "up"], timeout=15)
             if opt.get("low"):
                 self._limit(iface)
@@ -132,7 +137,7 @@ class Station:
             proc = self.r.spawn(["wpa_supplicant", "-i", iface, "-c", conf, "-D", "nl80211,wext"], f"{self.rundir}/wpa-{iface}.log")
             entry = {"how": "wpa", "proc": proc, "dhcp": None, "lost": time.time(), "interval": 5, "ssid": ssid, "log": seen, "index": self._index(iface)}
             pid = f"{self.rundir}/dhcp-{iface}.pid"
-            entry.update(networkd=networkd, nm_had=nm_had, low=opt.get("low"), up=False, now="")
+            entry.update(awake=awake, networkd=networkd, nm_had=nm_had, low=opt.get("low"), up=False, now="")
             if client:
                 b, args, rel = client
                 self.r.run([b] + [a.format(i=iface, p=pid) for a in args])
@@ -142,6 +147,30 @@ class Station:
             self.active[iface] = entry
             names = [n for n, _ in opt.get("nets") or [(ssid, psk)]]
             self.log(f"WLAN-Client {iface} sucht " + ", ".join(f"„{n}“" for n in names[:5]) + (" …" if len(names) > 5 else ""))
+
+    MONITOR = "pa-mon"
+    awake = True
+
+    def _keep_awake(self, iface):
+        """rtw88 sticks: the driver switches the chip off whenever the WLAN is idle (searching, connection lost) and has
+        to load the firmware again to wake it – the step where they crash ("failed to leave ips state"). The kernel does
+        not call a device with a monitor interface idle, so an unused one keeps the chip on (mac80211,
+        __ieee80211_recalc_idle). "iw … power_save off" has no influence on this."""
+        if not self.awake or not netinfo.driver(iface).startswith(("rtw88", "rtw_")):
+            return False
+        phy = (self.r.read(f"/sys/class/net/{iface}/phy80211/name") or "").strip()
+        if not phy:
+            return False
+        code, out = self.r.run(["iw", "phy", phy, "interface", "add", self.MONITOR, "type", "monitor", "flags", "none"])
+        if code == 0:
+            code, out = self.r.run(["ip", "link", "set", self.MONITOR, "up"], timeout=15)
+        self.log(f"WLAN-Client {iface}: Chip bleibt wach" if code == 0 else f"WLAN-Client {iface}: Wachhalten nicht möglich ({out.strip()[-80:]})")
+        return code == 0
+
+    def _one_antenna(self, iface):
+        phy = (self.r.read(f"/sys/class/net/{iface}/phy80211/name") or "").strip()
+        if phy:
+            self.r.run(["iw", "phy", phy, "set", "antenna", "1", "1"])   # only works while the port is off; not every chip can
 
     def _limit(self, iface):
         self.r.run(["iw", "dev", iface, "set", "txpower", "limit", "1000"])   # 10 dBm
@@ -245,6 +274,8 @@ class Station:
                 except Exception:
                     p.kill()
             self.r.run(["ip", "addr", "flush", "dev", iface])
+            if e.get("awake"):
+                self.r.run(["iw", "dev", self.MONITOR, "del"])
             if e.get("networkd"):
                 self.r.remove(f"{NETWORKD_DIR}/00-pocketap-{iface}.network")
                 self.r.run(["networkctl", "reload"])
