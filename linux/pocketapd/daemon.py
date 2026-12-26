@@ -479,6 +479,11 @@ class Daemon(travel.TravelMixin, extras.ExtrasMixin, netcheck.NetCheckMixin):
                 self._ticks = getattr(self, "_ticks", 0) + 1
                 if self._ticks % 5 == 0:
                     self.update_leds()
+                    if self.state == "RUNNING" and self.lock.acquire(blocking=False):
+                        try:
+                            self.ap.guard_addresses()
+                        finally:
+                            self.lock.release()
             except Exception as e:
                 self.log(f"poll: {e}")
 

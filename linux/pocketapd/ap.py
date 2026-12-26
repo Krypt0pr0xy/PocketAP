@@ -3,6 +3,7 @@ nftables. Everything that is changed is remembered and undone in stop(): when Po
 system is as before."""
 import hashlib
 import ipaddress
+import json
 import os
 import re
 import time
@@ -357,6 +358,7 @@ class AccessPoint:
         self.info = {}
         self._dns_pos = 0
         self.phys = None           # Wi-Fi interface of the own WLAN (self.iface can be a second one on top of it)
+        self._taken = set()        # ports taken from NetworkManager / systemd-networkd
         self._addr = {}            # iface -> (cidr, ula) that PocketAP put there
         self._hostapd_want = None  # wanted hostapd configuration of the running own WLAN (before fallbacks)
 
@@ -406,11 +408,16 @@ class AccessPoint:
 
     # -------------------------------------------------------------- start / stop
     def _unmanage(self, iface):
-        if iface in self.nm_unmanaged or iface in self.nd_unmanaged:
+        if iface in self._taken:
             return  # already ours (roles switched while running)
+        self._taken.add(iface)
         if self._nm():
-            self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
-            self.nm_unmanaged.append(iface)
+            code, st = self.r.run(["nmcli", "-g", "GENERAL.STATE", "device", "show", iface])
+            if not (code == 0 and st.split()[:1] == ["10"]):   # 10 = unmanaged: it was never NetworkManager's
+                give_back = not self.is_gadget(iface) or self._nm_own_profile(iface)
+                self.r.run(["nmcli", "device", "set", iface, "managed", "no"])
+                if give_back:
+                    self.nm_unmanaged.append(iface)
         code, out = self.r.run(["systemctl", "is-active", "systemd-networkd"])
         if code == 0 and out.strip() == "active":
             # systemd-networkd (BeagleBone images) would put its own address / DHCP server back on the port:
@@ -419,8 +426,60 @@ class AccessPoint:
             self.r.run(["networkctl", "reload"])
             self.nd_unmanaged.append(iface)
 
+    def is_gadget(self, iface):
+        """The board itself is the USB device (BeagleBone, Pi Zero: usb0 to the PC), not an adapter plugged in."""
+        return "DEVTYPE=gadget" in (self.r.read(f"/sys/class/net/{iface}/uevent") or "")
+
+    def _nm_own_profile(self, iface):
+        """NetworkManager runs the USB gadget with a profile somebody made (fixed or shared address). Otherwise it
+        only holds it because "managed yes" was set once (its own udev rule leaves gadgets alone) and would
+        look for a DHCP server on the PC: the address and with it SSH would be gone."""
+        code, con = self.r.run(["nmcli", "-g", "GENERAL.CONNECTION", "device", "show", iface])
+        if code != 0 or not con.strip():
+            return False
+        code, m = self.r.run(["nmcli", "-g", "ipv4.method", "connection", "show", con.strip()])
+        return code == 0 and m.strip() in ("manual", "shared")
+
+    def _ipv4(self, iface):
+        """IPv4 addresses on the port now, as ["192.168.7.2/24"]."""
+        code, out = self.r.run(["ip", "-j", "-4", "addr", "show", "dev", iface])
+        try:
+            return [f"{a['local']}/{a['prefixlen']}" for i in (json.loads(out or "[]") if code == 0 else [])
+                    for a in i.get("addr_info", []) if a.get("local")]
+        except (ValueError, KeyError, TypeError):
+            return []
+
+    def guard_addresses(self):
+        """A LAN port lost PocketAP's address (another network service touched it): put it back."""
+        for n in self.nets:
+            if n.kind != "lan" or n.iface not in self._addr or not self.iface_exists(n.iface) or self.r.simulate:
+                continue
+            cidr = self._addr[n.iface][0]
+            if cidr not in self._ipv4(n.iface):
+                self.log(f"{n.iface}: Adresse {cidr} war weg – wieder gesetzt")
+                self._addr.pop(n.iface)
+                self._address(n.iface, cidr, n.ula)
+
+    def _free_lan(self, iface):
+        """Ends a LAN port. The USB port to the PC keeps its address: SSH over the cable must survive."""
+        if not self.is_gadget(iface):
+            self.r.run(["ip", "addr", "flush", "dev", iface])
+
+    def _keep_gadgets(self, ports):
+        """After giving ports back: a USB gadget port must have an address again. systemd-networkd sets its own
+        within a second or two; if nobody does, PocketAP's stays."""
+        left = {i: c for i, c in ports.items() if c and self.is_gadget(i) and self.iface_exists(i)}
+        for wait in (0, 1, 2):   # networkd may take the address away a moment later
+            if wait and left and not self.r.simulate:
+                time.sleep(wait)
+            for i, cidr in left.items():
+                if not self._ipv4(i):
+                    self.r.run(["ip", "addr", "replace", cidr, "dev", i])
+                    self.r.run(["ip", "link", "set", i, "up"])
+
     def _manage_again(self, ifaces):
         """Gives ports back to NetworkManager / systemd-networkd."""
+        self._taken -= set(ifaces)
         for i in ifaces:
             if i in self.nm_unmanaged:
                 self.r.run(["nmcli", "device", "set", i, "managed", "yes"])
@@ -463,14 +522,16 @@ class AccessPoint:
             self.nets = [n for n in self.nets if n.kind not in ("ap", "guest")]
             self.iface, self.virtual, self.phys, self.guest, self.info, self._hostapd_want = None, False, None, None, {}, None
         lans = {n for n, _ in lan_defs}
-        for n in [n for n in self.lans if n not in lans]:
-            self.r.run(["ip", "addr", "flush", "dev", n])
+        keep = {n: (self._addr.get(n) or ("",))[0] for n in self.lans if n not in lans}
+        for n in keep:
+            self._free_lan(n)
             freed.append(n)
             self.lans.remove(n)
             self.nets = [x for x in self.nets if x.iface != n]
         for n in freed:
             self._addr.pop(n, None)
         self._manage_again(freed)
+        self._keep_gadgets(keep)
         return freed
 
     def start(self, s, protect=None, seed="pocketap", extra=None, servers=None, switch=False):
@@ -485,6 +546,7 @@ class AccessPoint:
         if not switch:
             self.nm_unmanaged = []
             self.nd_unmanaged = []
+            self._taken = set()
             self._addr, self._hostapd_want = {}, None
         self.waiting_wifi = False
         self.ap_failed = False
@@ -755,8 +817,12 @@ class AccessPoint:
         if self._addr.get(iface) == (cidr, ula):
             return  # unchanged: connected devices notice nothing
         self._addr[iface] = (cidr, ula)
-        self.r.run(["ip", "addr", "flush", "dev", iface])
-        self.r.run(["ip", "addr", "add", cidr, "dev", iface])
+        if self._ipv4(iface) == [cidr]:
+            # after an update or restart the address is still there: do not cut the connections over it
+            self.r.run(["ip", "addr", "replace", cidr, "dev", iface])
+        else:
+            self.r.run(["ip", "addr", "flush", "dev", iface])
+            self.r.run(["ip", "addr", "add", cidr, "dev", iface])
         if ula:
             self.r.run(["ip", "-6", "addr", "add", f"{ula}::1/64", "dev", iface])
         self.r.run(["ip", "link", "set", iface, "up"])
@@ -882,13 +948,15 @@ class AccessPoint:
         for k, v in self.sysctl_old.items():
             self.r.run(["sysctl", "-q", "-w", f"{k}={v}"])
         self.sysctl_old.clear()
+        keep = {n: (self._addr.get(n) or ("",))[0] for n in self.lans}
         for lan in self.lans:
-            self.r.run(["ip", "addr", "flush", "dev", lan])
+            self._free_lan(lan)
         if self.iface:
             self.r.run(["ip", "addr", "flush", "dev", self.iface])
             if self.virtual:
                 self.r.run(["iw", "dev", self.iface, "del"])
-        self._manage_again(list(dict.fromkeys(self.nm_unmanaged + self.nd_unmanaged)))
+        self._manage_again(sorted(self._taken))
+        self._keep_gadgets(keep)
         if self.iface or self.lans:
             self.log("Netzwerk beendet, Einstellungen zurückgesetzt")
         self.nm_unmanaged, self.lans, self.nets = [], [], []

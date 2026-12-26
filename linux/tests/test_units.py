@@ -741,6 +741,105 @@ class WifiScanTest(unittest.TestCase):
         self.assertFalse(r.commands("hostapd"))
 
 
+class UsbGadgetTest(unittest.TestCase):
+    """BeagleBone: usb0 is the cable to the PC. 192.168.7.2 (SSH, web GUI) must survive stop, restart and update."""
+    CIDR = "192.168.7.2/24"
+
+    class R(SimRunner):
+        """Keeps the addresses of usb0; systemd-networkd takes the address away on "reconfigure" ([networkd])."""
+        def __init__(self, answers=None, networkd=None, addr=()):
+            super().__init__(answers)
+            self.addrs, self.networkd = list(addr), networkd
+            self.files["/sys/class/net/usb0/uevent"] = "DEVTYPE=gadget\nINTERFACE=usb0\nIFINDEX=4\n"
+
+        def run(self, args, **kw):
+            res = super().run(args, **kw)
+            if args[-1:] == ["usb0"] and args[:2] == ["ip", "addr"]:
+                if args[2] == "flush":
+                    self.addrs = []
+                elif args[3] not in self.addrs:
+                    self.addrs.append(args[3])
+            if args == ["ip", "-j", "-4", "addr", "show", "dev", "usb0"]:
+                return 0, json.dumps([{"addr_info": [{"local": a.split("/")[0], "prefixlen": int(a.split("/")[1])} for a in self.addrs]}])
+            if args == ["networkctl", "reconfigure", "usb0"] and self.networkd is not None:
+                self.addrs = list(self.networkd)
+            return res
+
+    def ap(self, r):
+        a = ap.AccessPoint(r, "/run/pa", lambda t: None)
+        self.assertTrue(a.start(settings(apEnabled=False, ifaceRoles={"usb0": {"role": "lan", "ip": self.CIDR}}), seed="m"))
+        self.assertEqual(r.addrs, [self.CIDR])
+        return a
+
+    def test_stop_keeps_the_address(self):
+        r = self.R()
+        a = self.ap(r)
+        r.calls.clear()
+        a.stop()
+        self.assertEqual(r.addrs, [self.CIDR])
+        self.assertNotIn(["ip", "addr", "flush", "dev", "usb0"], r.calls)
+
+    def test_networkmanager_never_gets_the_gadget(self):
+        """NetworkManager holds usb0 with its automatic DHCP profile (left behind by PocketAP up to 0.8.4)."""
+        r = self.R({"nmcli -t -f RUNNING general": (0, "running"), "nmcli -g GENERAL.STATE device show usb0": (0, "70 (connecting)"),
+                    "nmcli -g GENERAL.CONNECTION device show usb0": (0, "Wired connection 1"),
+                    "nmcli -g ipv4.method connection show Wired connection 1": (0, "auto")})
+        a = self.ap(r)
+        self.assertIn(["nmcli", "device", "set", "usb0", "managed", "no"], r.calls)
+        a.stop()
+        self.assertNotIn(["nmcli", "device", "set", "usb0", "managed", "yes"], r.calls)
+        self.assertEqual(r.addrs, [self.CIDR])
+
+    def test_unmanaged_port_is_left_alone(self):
+        """NetworkManager's own rule: gadgets are unmanaged. PocketAP must not change that (any port)."""
+        r = self.R({"nmcli -t -f RUNNING general": (0, "running"), "nmcli -g GENERAL.STATE device show": (0, "10 (unmanaged)")})
+        a = self.ap(r)
+        a.stop()
+        self.assertFalse([c for c in r.calls if c[:3] == ["nmcli", "device", "set"]])
+
+    def test_own_networkmanager_profile_is_given_back(self):
+        r = self.R({"nmcli -t -f RUNNING general": (0, "running"), "nmcli -g GENERAL.STATE device show usb0": (0, "100 (connected)"),
+                    "nmcli -g GENERAL.CONNECTION device show usb0": (0, "usb-pc"), "nmcli -g ipv4.method connection show usb-pc": (0, "shared")})
+        a = self.ap(r)
+        a.stop()
+        self.assertIn(["nmcli", "device", "set", "usb0", "managed", "yes"], r.calls)
+
+    def test_networkd(self):
+        active = {"systemctl is-active systemd-networkd": (0, "active")}
+        r = self.R(active, networkd=["192.168.7.2/30"])     # BeagleBone image: its own configuration comes back
+        self.ap(r).stop()
+        self.assertEqual(r.addrs, ["192.168.7.2/30"])
+        r = self.R(active, networkd=[])                     # networkd only clears the port: PocketAP's address stays
+        self.ap(r).stop()
+        self.assertEqual(r.addrs, [self.CIDR])
+
+    def test_restart_does_not_cut_connections(self):
+        r = self.R(addr=[self.CIDR])
+        self.ap(r)
+        self.assertNotIn(["ip", "addr", "flush", "dev", "usb0"], r.calls)
+
+    def test_switched_off_while_running(self):
+        r = self.R()
+        a = self.ap(r)
+        a.release(settings(apEnabled=False, ifaceRoles={"usb0": {"role": "off"}}))
+        self.assertEqual(r.addrs, [self.CIDR])
+
+    def test_lost_address_comes_back(self):
+        r = self.R()
+        a = self.ap(r)
+        r.addrs = []
+        r.simulate = False
+        a.iface_exists = lambda n: True
+        a.guard_addresses()
+        self.assertEqual(r.addrs, [self.CIDR])
+
+    def test_usb_network_card_is_no_gadget(self):
+        r = self.R()
+        r.files["/sys/class/net/usb0/uevent"] = "INTERFACE=usb0\n"
+        self.ap(r).stop()
+        self.assertEqual(r.addrs, [], "Adapter wird aufgeräumt")
+
+
 class LikeLnxrouterTest(unittest.TestCase):
     """Taken over from linux-router: power saving off, IPv6 address after hostapd, own MAC for the second network."""
 
